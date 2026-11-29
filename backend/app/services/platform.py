@@ -332,6 +332,7 @@ def update_user(
     display_name: str | None = None,
     role: str | None = None,
     is_active: bool | None = None,
+    can_edit_ledger_operator: bool | None = None,
     ip: str = "",
 ) -> User:
     _ensure_superadmin(actor)
@@ -365,6 +366,8 @@ def update_user(
         user.role = role
     if is_active is not None:
         user.is_active = is_active
+    if can_edit_ledger_operator is not None:
+        user.can_edit_ledger_operator = bool(can_edit_ledger_operator)
     user.updated_at = now_text()
     write_audit(
         session,

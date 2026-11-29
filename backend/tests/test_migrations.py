@@ -302,6 +302,14 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 18:
+            statement = re.sub(
+                r"^\s*summary_operator_id[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+        if version < 17:
+            statement = re.sub(
+                r"^\s*can_edit_ledger_operator[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 14:
             statement = re.sub(
                 r"^\s*voided_(at|by)\s+[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -993,6 +1001,113 @@ def test_v15_to_v16_migration_preserves_ledger_and_enables_session_void(tmp_path
         # 幂等：再跑一次不重复备份不报错
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v16-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v16_adds_can_edit_ledger_operator(tmp_path) -> None:
+    """v16 → v17 仅给 users 加 can_edit_ledger_operator 列，默认 0，非破坏且幂等。"""
+    path = tmp_path / "v16.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(16)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 16")
+        conn.execute(
+            "INSERT INTO merchants (name, note, status, created_at, updated_at)"
+            " VALUES ('老商家', '', 'active', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (merchant_id, username, password_hash, display_name, role,"
+            " is_active, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 'old-boss', 'x', '老店长', 'admin', 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            assert "can_edit_ledger_operator" in cols
+            assert (
+                conn.execute("SELECT can_edit_ledger_operator FROM users").fetchone()[0]
+                == 0
+            )
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v17-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v17-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v17_adds_summary_operator_id(tmp_path) -> None:
+    """v17 → v18 仅给 ledger 加可空列 summary_operator_id，原流水完整保留且幂等。"""
+    path = tmp_path / "v17.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(17)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 17")
+        conn.execute(
+            "INSERT INTO merchants (name, note, status, created_at, updated_at)"
+            " VALUES ('老商家', '', 'active', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (merchant_id, username, password_hash, display_name, role,"
+            " is_active, can_edit_ledger_operator, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 'old-boss', 'x', '老店长', 'admin', 1, 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (merchant_id, game_id, deposit_cents, bonus_cents,"
+            " games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, '玩家甲', 6000, 0, 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO ledger (id, merchant_id, player_id, reason, amount_cents,"
+            " balance_before_cents, balance_after_cents, bonus_amount_cents,"
+            " deposit_after_cents, bonus_after_cents, operator_id, note, created_at)"
+            " VALUES (10, 1, 1, 'add_deposit', 6000, 0, 6000, 0, 6000, 0, 1, '', ?)",
+            (STAMP,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(ledger)").fetchall()
+            }
+            assert "summary_operator_id" in cols
+            assert conn.execute(
+                "SELECT operator_id, summary_operator_id FROM ledger WHERE id = 10"
+            ).fetchone() == (1, None)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v18-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v18-*.db"))) == 1
     finally:
         dbmod.dispose()
 

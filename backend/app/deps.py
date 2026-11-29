@@ -27,6 +27,7 @@ class Actor:
     merchant_id: int
     merchant_name: str
     is_superadmin: bool = False
+    can_edit_ledger_operator: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -120,6 +121,7 @@ def get_current_user(
         merchant_id=merchant.id,
         merchant_name=merchant.name,
         is_superadmin=bool(user.is_superadmin),
+        can_edit_ledger_operator=bool(user.can_edit_ledger_operator),
     )
 
 

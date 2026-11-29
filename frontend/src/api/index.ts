@@ -107,6 +107,10 @@ export const moneyApi = {
     http
       .post(`/ledger/entries/${entryId}/void-bonus`, { note })
       .then((res) => res.data as { entry: LedgerEntryRow; player: PlayerRow }),
+  changeOperator: (entryId: number, operator_id: number) =>
+    http
+      .patch(`/ledger/entries/${entryId}/operator`, { operator_id })
+      .then((res) => res.data as { entry: LedgerEntryRow }),
   deleteBonus: (id: number, note = '') =>
     http
       .post(`/players/${id}/bonus/delete`, { note })

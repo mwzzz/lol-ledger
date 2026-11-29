@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.deps import Actor, get_current_user, get_write_db, require_admin
-from app.schemas import AmountIn, BonusVoidIn, TransferIn
+from app.schemas import AmountIn, BonusVoidIn, LedgerOperatorUpdateIn, TransferIn
 from app.services import deposits as deposit_service
 
 router = APIRouter(tags=["押金"])
@@ -44,6 +44,18 @@ def void_bonus(
     session: Session = Depends(get_write_db),
 ) -> dict:
     return deposit_service.void_bonus(session, actor, entry_id, payload.note)
+
+
+@router.patch("/ledger/entries/{entry_id}/operator")
+def change_deposit_operator(
+    entry_id: int,
+    payload: LedgerOperatorUpdateIn,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return deposit_service.change_deposit_operator(
+        session, actor, entry_id, payload.operator_id
+    )
 
 
 @router.post("/players/{player_id}/bonus/delete", status_code=201)

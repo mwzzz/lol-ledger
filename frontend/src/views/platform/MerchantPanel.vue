@@ -167,7 +167,7 @@
     <el-drawer
       v-model="drawerVisible"
       :title="current ? `账号管理 · ${current.name}` : '账号管理'"
-      size="760px"
+      size="860px"
     >
       <div class="toolbar">
         <el-button type="primary" :icon="Plus" @click="openCreateAccount">新增账号</el-button>
@@ -202,6 +202,15 @@
               :model-value="row.is_active"
               :disabled="busyId === row.id"
               @change="(value: boolean) => toggleActive(row, value)"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="改操作人" width="96">
+          <template #default="{ row }">
+            <el-switch
+              :model-value="Boolean(row.can_edit_ledger_operator)"
+              :disabled="busyId === row.id"
+              @change="(value: boolean) => toggleEditOperator(row, value)"
             />
           </template>
         </el-table-column>
@@ -614,6 +623,17 @@ async function toggleActive(row: AccountRow, value: boolean) {
   try {
     await platformApi.updateUser(row.id, { is_active: value })
     ElMessage.success(value ? '已启用' : '已停用')
+  } finally {
+    busyId.value = null
+    await loadAccounts()
+  }
+}
+
+async function toggleEditOperator(row: AccountRow, value: boolean) {
+  busyId.value = row.id
+  try {
+    await platformApi.updateUser(row.id, { can_edit_ledger_operator: value })
+    ElMessage.success(value ? '已开启改操作人权限' : '已关闭改操作人权限')
   } finally {
     busyId.value = null
     await loadAccounts()

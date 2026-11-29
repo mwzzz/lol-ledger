@@ -137,6 +137,27 @@
                 <span class="muted">{{ row.session?.name || '-' }}</span>
               </template>
             </el-table-column>
+            <el-table-column
+              v-if="auth.canEditLedgerOperator"
+              label="操作"
+              width="116"
+              align="right"
+            >
+              <template #default="{ row }">
+                <template v-if="canEditOperator(row)">
+                  <el-button
+                    link
+                    type="primary"
+                    @click="openChangeOperator(row)"
+                  >
+                    改操作人
+                  </el-button>
+                  <div v-if="row.summary_operator" class="cell-sub">
+                    归属：{{ row.summary_operator.display_name }}
+                  </div>
+                </template>
+              </template>
+            </el-table-column>
           </el-table>
           <div v-if="!loading && !entries.length" class="empty-hint">没有记录</div>
         </div>
@@ -163,6 +184,12 @@
                 </span>
                 <span>{{ row.operator?.display_name || '-' }}</span>
                 <span v-if="row.session">{{ row.session.name }}</span>
+              </div>
+              <div v-if="canEditOperator(row)" class="record-card-actions">
+                <span v-if="row.summary_operator" class="muted small" style="margin-right: auto">
+                  归属：{{ row.summary_operator.display_name }}
+                </span>
+                <el-button link type="primary" @click="openChangeOperator(row)">改操作人</el-button>
               </div>
             </div>
             <div v-if="!loading && !entries.length" class="empty-hint">没有记录</div>
@@ -349,6 +376,12 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <ChangeOperatorDialog
+      v-model="opDialogVisible"
+      :entry="opTarget"
+      @saved="load"
+    />
   </div>
 </template>
 
@@ -361,12 +394,15 @@ import { useRoute } from 'vue-router'
 import { recordApi, sessionApi } from '@/api'
 import type { LedgerEntryRow, OperatorCashSummary, OperatorOption, SessionRow } from '@/api/types'
 import MoneyText from '@/components/common/MoneyText.vue'
+import ChangeOperatorDialog from '@/components/players/ChangeOperatorDialog.vue'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { formatFull, formatShort, momentShortcuts } from '@/utils/datetime'
 import { formatCents } from '@/utils/money'
 
 const route = useRoute()
 const app = useAppStore()
+const auth = useAuthStore()
 
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
@@ -388,6 +424,21 @@ const voidDialogOpen = ref(false)
 const voidTarget = ref<SessionRow | null>(null)
 const voidNote = ref('')
 const submittingVoid = ref(false)
+const opDialogVisible = ref(false)
+const opTarget = ref<LedgerEntryRow | null>(null)
+
+function canEditOperator(row: LedgerEntryRow) {
+  return (
+    auth.canEditLedgerOperator &&
+    row.reason === 'add_deposit' &&
+    row.operator?.id === auth.user?.id
+  )
+}
+
+function openChangeOperator(row: LedgerEntryRow) {
+  opTarget.value = row
+  opDialogVisible.value = true
+}
 const restoringId = ref<number | null>(null)
 
 async function loadOperators() {

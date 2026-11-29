@@ -38,6 +38,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(16))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_edit_ledger_operator: Mapped[bool] = mapped_column(Boolean, default=False)
     salary_player_id: Mapped[int | None] = mapped_column(
         ForeignKey("players.id"), nullable=True
     )
@@ -165,6 +166,9 @@ class LedgerEntry(Base):
     )
     transfer_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    summary_operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
     note: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[str] = mapped_column(String(40))
 

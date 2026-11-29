@@ -12,8 +12,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
-from app.errors import AppError, NotFoundError
-from app.models import Batch, LedgerEntry, Player, RechargeCampaign
+from app.errors import AppError, ForbiddenError, NotFoundError
+from app.models import Batch, LedgerEntry, Player, RechargeCampaign, SalaryPayment, User
 from app.serializers import entry_payload, player_row
 from app.services import campaigns as campaign_service
 from app.services import options
@@ -481,3 +481,58 @@ def transfer(
         "from_player": _player_payload(session, from_player_id, merchant_id),
         "to_player": _player_payload(session, to_player_id, merchant_id),
     }
+
+
+def change_deposit_operator(
+    session: Session,
+    actor: Actor,
+    entry_id: int,
+    operator_id: int,
+) -> dict:
+    """定向授权账号静默修改自己名下「加押金」流水的看板汇总归属人。
+
+    原流水 operator_id 保持不变（玩家流水、账本押金记录仍显示原操作人），
+    仅写入 summary_operator_id 影响经营看板「时段操作人汇总」与顶部本班差额；
+    选回本人时清空 summary_operator_id 恢复默认归属。
+    """
+    if actor.is_superadmin or not actor.can_edit_ledger_operator:
+        raise ForbiddenError("无权修改流水操作人")
+
+    merchant_id = actor.merchant_id
+    entry = session.get(LedgerEntry, int(entry_id))
+    if entry is None or int(entry.merchant_id) != merchant_id:
+        raise NotFoundError("找不到这笔流水")
+    if entry.reason != "add_deposit":
+        raise AppError("只能修改「加押金」流水的操作人")
+    if int(entry.operator_id) != actor.id:
+        raise ForbiddenError("只能修改自己名下的加押金流水")
+
+    salary_linked = session.scalar(
+        select(SalaryPayment.id).where(
+            SalaryPayment.merchant_id == merchant_id,
+            SalaryPayment.ledger_entry_id == entry.id,
+        )
+    )
+    if salary_linked is not None:
+        raise AppError("发工资生成的押金流水不能修改操作人")
+
+    target = session.get(User, int(operator_id))
+    if (
+        target is None
+        or int(target.merchant_id) != merchant_id
+        or target.is_superadmin
+        or not target.is_active
+    ):
+        raise AppError("目标操作人不存在或已停用")
+
+    current_summary_op_id = (
+        int(entry.summary_operator_id)
+        if entry.summary_operator_id is not None
+        else int(entry.operator_id)
+    )
+    if target.id == current_summary_op_id:
+        raise AppError("目标操作人不能与当前汇总归属相同")
+
+    entry.summary_operator_id = None if target.id == int(entry.operator_id) else target.id
+    session.flush()
+    return {"entry": entry_payload(session, entry, include_summary_operator=True)}

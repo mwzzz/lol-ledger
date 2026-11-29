@@ -110,7 +110,7 @@ def list_merchant_users(
     session: Session = Depends(get_read_db),
 ) -> list[dict]:
     return [
-        user_row(user)
+        user_row(user, include_special_perms=True)
         for user in platform_service.list_users(session, actor, merchant_id)
     ]
 
@@ -133,7 +133,7 @@ def create_merchant_user(
         role=payload.role,
         ip=client_ip(request),
     )
-    return user_row(user)
+    return user_row(user, include_special_perms=True)
 
 
 @router.patch("/users/{user_id}")
@@ -151,9 +151,10 @@ def update_user(
         display_name=payload.display_name,
         role=payload.role,
         is_active=payload.is_active,
+        can_edit_ledger_operator=payload.can_edit_ledger_operator,
         ip=client_ip(request),
     )
-    return user_row(user)
+    return user_row(user, include_special_perms=True)
 
 
 @router.post("/users/{user_id}/password", status_code=204)

@@ -28,6 +28,7 @@ class UserUpdateIn(BaseModel):
     display_name: str | None = Field(default=None, max_length=64)
     role: Literal["admin", "staff"] | None = None
     is_active: bool | None = None
+    can_edit_ledger_operator: bool | None = None
 
 
 class PasswordResetIn(BaseModel):
@@ -154,6 +155,10 @@ class AmountIn(BaseModel):
 
 class BonusVoidIn(BaseModel):
     note: str = Field(default="", max_length=200)
+
+
+class LedgerOperatorUpdateIn(BaseModel):
+    operator_id: int
 
 
 class SessionVoidIn(BaseModel):

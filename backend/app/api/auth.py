@@ -27,7 +27,7 @@ def login(
         "access_token": token,
         "token_type": "bearer",
         "expires_in": expires_in,
-        "user": user_service.user_row(user, merchant),
+        "user": user_service.user_row(user, merchant, include_special_perms=True),
     }
 
 
@@ -40,6 +40,7 @@ def me(actor: Actor = Depends(get_current_user)) -> dict:
         "role": actor.role,
         "is_admin": actor.is_admin,
         "is_superadmin": actor.is_superadmin,
+        "can_edit_ledger_operator": actor.can_edit_ledger_operator,
         "merchant_id": actor.merchant_id,
         "merchant": {"id": actor.merchant_id, "name": actor.merchant_name},
     }

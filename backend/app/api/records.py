@@ -45,6 +45,7 @@ def deposit_records(
         sort=sort,
         page=page,
         page_size=page_size,
+        summary_operator_viewer_id=actor.id if actor.can_edit_ledger_operator else None,
     )
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
@@ -84,9 +84,16 @@ def operator_summary(
         item["player_times"] = int(times)
         item["tea_cents"] = int(tea)
 
+    effective_op = case(
+        (
+            LedgerEntry.reason == "add_deposit",
+            func.coalesce(LedgerEntry.summary_operator_id, LedgerEntry.operator_id),
+        ),
+        else_=LedgerEntry.operator_id,
+    )
     cash_rows = session.execute(
         select(
-            LedgerEntry.operator_id,
+            effective_op.label("effective_operator_id"),
             LedgerEntry.reason,
             func.coalesce(func.sum(LedgerEntry.amount_cents), 0),
         )
@@ -96,7 +103,7 @@ def operator_summary(
             LedgerEntry.created_at >= start_text,
             LedgerEntry.created_at <= end_text,
         )
-        .group_by(LedgerEntry.operator_id, LedgerEntry.reason)
+        .group_by(effective_op, LedgerEntry.reason)
     ).all()
     for user_id, reason, amount in cash_rows:
         item = bucket(user_id)

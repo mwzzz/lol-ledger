@@ -75,7 +75,7 @@ Authorization: Bearer <access_token>
 | POST | `/platform/merchants/{id}/purge` | `{confirm_name, note?}`，清空该店玩家/场次/流水/分红结算（旧版班次、交接残留一并清理）；`confirm_name` 必须与商家名完全一致，删除前自动整库备份，写审计 |
 | GET | `/platform/merchants/{id}/users` | 指定商家的账号（不含开发者账号） |
 | POST | `/platform/merchants/{id}/users` | `{username, password, display_name?, role}`，商家停用时拒绝 |
-| PATCH | `/platform/users/{id}` | 改显示名 / 角色 / 启停；最后一个启用的管理员不能降级或停用 |
+| PATCH | `/platform/users/{id}` | 改显示名 / 角色 / 启停 / 定向权限 `can_edit_ledger_operator`；最后一个启用的管理员不能降级或停用 |
 | POST | `/platform/users/{id}/password` | 重置密码；目标为开发者账号时 404 |
 
 ## 账号（仅管理员）
@@ -116,6 +116,7 @@ Authorization: Bearer <access_token>
 | POST | `/players/{id}/deposits` | 加押金，`{amount_cents, note?}`，必须 > 0；命中充值活动时同事务追加 `add_bonus` 流水，返回 `{entry, bonus_entry, campaign, player}` |
 | POST | `/players/{id}/bonus` | 手动加赠金，`{amount_cents, note?}`，必须 > 0；管理员和店员都可用 |
 | POST | `/ledger/entries/{entry_id}/void-bonus` | 撤销一笔误加的赠金，`{note?}`，**管理员和店员都可用**；写一条反向 `bonus_void` 流水只回退赠金、不动现金；要求该笔 `add_bonus` 未被茶水消耗且未撤销过，否则 400；跨商家 404 |
+| PATCH | `/ledger/entries/{entry_id}/operator` | 定向授权账号（`can_edit_ledger_operator=true`）静默修改**自己名下**非发薪「加押金」流水的看板汇总归属（`summary_operator_id`），`{operator_id}`；原流水展示操作人（`operator_id`）不变，仅经营看板时段汇总与本班差额按新归属统计；选回本人可恢复默认；未授权 403 |
 | POST | `/players/{id}/bonus/delete` | **仅管理员**一键删除该玩家当前剩余的全部赠金，`{note?}`；写一条反向 `bonus_void` 流水（`amount_cents` = 当前赠金）只清赠金、不动现金；赠金为 0 时 400，跨商家 404。用于误加赠金且已被茶水部分消耗、单笔撤销不了的收尾 |
 | POST | `/players/{id}/refunds` | 退押金，只退**现金押金**，不能超过现金押金；玩家有赠金时照样可退现金，赠金不动 |
 | POST | `/transfers` | `{from_player_id, to_player_id, amount_cents, note?}`；只动现金押金，有赠金时不能超过现金部分 |

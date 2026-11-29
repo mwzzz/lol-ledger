@@ -18,6 +18,7 @@ export interface AuthUser {
   role: 'admin' | 'staff'
   is_admin?: boolean
   is_superadmin?: boolean
+  can_edit_ledger_operator?: boolean
   merchant_id?: number
   merchant?: { id: number; name: string }
 }
@@ -198,6 +199,7 @@ export interface LedgerEntryRow {
   counterparty: { id: number; game_id: string } | null
   session: { id: number; name: string } | null
   operator: UserBrief | null
+  summary_operator?: UserBrief | null
   transfer_group_id: string | null
   reverses_ledger_id: number | null
   voided?: boolean
@@ -382,6 +384,7 @@ export interface AccountRow {
   role: 'admin' | 'staff'
   is_active: boolean
   is_superadmin?: boolean
+  can_edit_ledger_operator?: boolean
   merchant_id?: number
   last_login_at: string | null
   created_at: string

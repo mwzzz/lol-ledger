@@ -70,12 +70,13 @@ def entry_row(
     *,
     player: Player | None = None,
     operator: User | None = None,
+    summary_operator: User | None = None,
     session: GameSession | None = None,
     counterparty: Player | None = None,
     player_game_id: str | None = None,
 ) -> dict:
     game_id = player_game_id or (player.game_id if player else "")
-    return {
+    data = {
         "id": entry.id,
         "created_at": entry.created_at,
         "reason": entry.reason,
@@ -101,6 +102,9 @@ def entry_row(
         "operator": user_brief(operator),
         "transfer_group_id": entry.transfer_group_id,
     }
+    if summary_operator is not None:
+        data["summary_operator"] = user_brief(summary_operator)
+    return data
 
 
 def session_player_row(item: SessionPlayer) -> dict:
@@ -151,12 +155,22 @@ def audit_row(log: AuditLog) -> dict:
     }
 
 
-def entry_payload(session, entry: LedgerEntry) -> dict:
+def entry_payload(
+    session,
+    entry: LedgerEntry,
+    *,
+    include_summary_operator: bool = False,
+) -> dict:
     """单条流水的完整返回。调用时会话必须开着。"""
     from app.models import GameSession, Player, User
 
     player = session.get(Player, entry.player_id)
     operator = session.get(User, entry.operator_id)
+    summary_operator = (
+        session.get(User, entry.summary_operator_id)
+        if include_summary_operator and entry.summary_operator_id is not None
+        else None
+    )
     counterparty = (
         session.get(Player, entry.counterparty_player_id)
         if entry.counterparty_player_id
@@ -167,6 +181,7 @@ def entry_payload(session, entry: LedgerEntry) -> dict:
         entry,
         player=player,
         operator=operator,
+        summary_operator=summary_operator,
         session=game_session,
         counterparty=counterparty,
     )

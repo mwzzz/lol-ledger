@@ -49,7 +49,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 18
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -387,6 +387,7 @@ CREATE TABLE IF NOT EXISTS ledger (
     counterparty_player_id INTEGER REFERENCES players(id),
     transfer_group_id      TEXT,
     operator_id            INTEGER NOT NULL REFERENCES users(id),
+    summary_operator_id    INTEGER REFERENCES users(id),
     note                   TEXT    NOT NULL DEFAULT '',
     created_at             TEXT    NOT NULL,
 
@@ -449,6 +450,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         role                TEXT    NOT NULL CHECK (role IN ('admin', 'staff')),
         is_active           INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
         is_superadmin       INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
+        can_edit_ledger_operator INTEGER NOT NULL DEFAULT 0 CHECK (can_edit_ledger_operator IN (0, 1)),
         salary_player_id    INTEGER REFERENCES players(id),
         password_changed_at TEXT    NOT NULL,
         last_login_at       TEXT,
@@ -1661,6 +1663,51 @@ def _upgrade_v15_to_v16(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v16_to_v17(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v17：users 增加 can_edit_ledger_operator 定向权限列（仅加列、非破坏）。"""
+    _backup(conn, db_path, "pre-v17")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "can_edit_ledger_operator" not in cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN can_edit_ledger_operator "
+                "INTEGER NOT NULL DEFAULT 0 CHECK (can_edit_ledger_operator IN (0, 1))"
+            )
+        conn.execute("PRAGMA user_version = 17")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v16 → v17 迁移完成：账号定向改流水操作人权限列就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _upgrade_v17_to_v18(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v18：ledger 增加可空列 summary_operator_id，拆分流水显示操作人与看板汇总归属（仅加列、非破坏）。"""
+    _backup(conn, db_path, "pre-v18")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(ledger)").fetchall()}
+        if "summary_operator_id" not in cols:
+            conn.execute(
+                "ALTER TABLE ledger ADD COLUMN summary_operator_id INTEGER REFERENCES users(id)"
+            )
+        conn.execute("PRAGMA user_version = 18")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v17 → v18 迁移完成：流水看板汇总归属列就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -1703,6 +1750,10 @@ def ensure_schema() -> None:
             _upgrade_v14_to_v15(conn, path)
         if version < 16:
             _upgrade_v15_to_v16(conn, path)
+        if version < 17:
+            _upgrade_v16_to_v17(conn, path)
+        if version < 18:
+            _upgrade_v17_to_v18(conn, path)
     finally:
         conn.close()
 

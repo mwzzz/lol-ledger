@@ -42,6 +42,7 @@ def list_deposit_records(
     sort: str = "created_at_desc",
     page: int = 1,
     page_size: int = 20,
+    summary_operator_viewer_id: int | None = None,
 ) -> dict:
     page = max(1, int(page))
     page_size = min(200, max(1, int(page_size)))
@@ -101,8 +102,40 @@ def list_deposit_records(
         base = base.order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
 
     rows = session.execute(base.offset((page - 1) * page_size).limit(page_size)).all()
+    summary_ops: dict[int, User] = {}
+    if summary_operator_viewer_id is not None:
+        summary_op_ids = {
+            int(entry.summary_operator_id)
+            for entry, _player, _user, _game, _peer in rows
+            if int(entry.operator_id) == summary_operator_viewer_id
+            and entry.summary_operator_id is not None
+        }
+        if summary_op_ids:
+            summary_ops = {
+                u.id: u
+                for u in session.scalars(
+                    select(User).where(
+                        User.merchant_id == merchant_id, User.id.in_(summary_op_ids)
+                    )
+                )
+            }
     items = [
-        entry_row(entry, player=player, operator=user, session=game, counterparty=peer)
+        entry_row(
+            entry,
+            player=player,
+            operator=user,
+            summary_operator=(
+                summary_ops.get(int(entry.summary_operator_id))
+                if (
+                    summary_operator_viewer_id is not None
+                    and int(entry.operator_id) == summary_operator_viewer_id
+                    and entry.summary_operator_id is not None
+                )
+                else None
+            ),
+            session=game,
+            counterparty=peer,
+        )
         for entry, player, user, game, peer in rows
     ]
     _mark_bonus_voided(session, merchant_id, items)
@@ -236,6 +269,7 @@ def player_ledger(
     *,
     page: int = 1,
     page_size: int = 20,
+    summary_operator_viewer_id: int | None = None,
 ) -> dict:
     get_player(session, player_id, merchant_id)
     return list_deposit_records(
@@ -244,6 +278,7 @@ def player_ledger(
         player_id=player_id,
         page=page,
         page_size=page_size,
+        summary_operator_viewer_id=summary_operator_viewer_id,
     )
 
 

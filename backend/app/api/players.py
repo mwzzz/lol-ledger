@@ -130,7 +130,12 @@ def get_player_ledger(
     session: Session = Depends(get_read_db),
 ) -> dict:
     return player_ledger(
-        session, player_id, actor.merchant_id, page=page, page_size=page_size
+        session,
+        player_id,
+        actor.merchant_id,
+        page=page,
+        page_size=page_size,
+        summary_operator_viewer_id=actor.id if actor.can_edit_ledger_operator else None,
     )
 
 

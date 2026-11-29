@@ -105,7 +105,12 @@ def authenticate(session: Session, username: str, password: str, ip: str = "") -
     return user
 
 
-def user_row(user: User, merchant: Merchant | None = None) -> dict:
+def user_row(
+    user: User,
+    merchant: Merchant | None = None,
+    *,
+    include_special_perms: bool = False,
+) -> dict:
     data = {
         "id": user.id,
         "username": user.username,
@@ -117,6 +122,8 @@ def user_row(user: User, merchant: Merchant | None = None) -> dict:
         "last_login_at": user.last_login_at,
         "created_at": user.created_at,
     }
+    if include_special_perms:
+        data["can_edit_ledger_operator"] = bool(user.can_edit_ledger_operator)
     if merchant is not None:
         data["merchant"] = {"id": merchant.id, "name": merchant.name}
     return data

@@ -54,10 +54,22 @@
           <span class="muted">{{ row.operator?.display_name || '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="72" align="right">
+      <el-table-column label="操作" width="108" align="right">
         <template #default="{ row }">
+          <template v-if="canEditOperator(row)">
+            <el-button
+              link
+              type="primary"
+              @click="openChangeOperator(row)"
+            >
+              改操作人
+            </el-button>
+            <div v-if="row.summary_operator" class="cell-sub summary-owner-tag">
+              归属：{{ row.summary_operator.display_name }}
+            </div>
+          </template>
           <el-button
-            v-if="canVoid(row)"
+            v-else-if="canVoid(row)"
             link
             type="warning"
             @click="onVoid(row)"
@@ -86,6 +98,12 @@
         @current-change="load"
       />
     </div>
+
+    <ChangeOperatorDialog
+      v-model="opDialogVisible"
+      :entry="opTarget"
+      @saved="onOperatorChanged"
+    />
   </el-drawer>
 </template>
 
@@ -97,8 +115,12 @@ import { moneyApi, playerApi } from '@/api'
 import type { LedgerEntryRow, PlayerRow } from '@/api/types'
 import DepositBadge from '@/components/common/DepositBadge.vue'
 import MoneyText from '@/components/common/MoneyText.vue'
+import ChangeOperatorDialog from '@/components/players/ChangeOperatorDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import { formatShort } from '@/utils/datetime'
 import { formatCents } from '@/utils/money'
+
+const auth = useAuthStore()
 
 const props = defineProps<{
   modelValue: boolean
@@ -124,6 +146,26 @@ const shownBalance = computed(
 const totalIn = ref(0)
 const totalOut = ref(0)
 const bonusIn = ref(0)
+const opDialogVisible = ref(false)
+const opTarget = ref<LedgerEntryRow | null>(null)
+
+function canEditOperator(row: LedgerEntryRow) {
+  return (
+    auth.canEditLedgerOperator &&
+    row.reason === 'add_deposit' &&
+    row.operator?.id === auth.user?.id
+  )
+}
+
+function openChangeOperator(row: LedgerEntryRow) {
+  opTarget.value = row
+  opDialogVisible.value = true
+}
+
+async function onOperatorChanged() {
+  await load()
+  emit('changed')
+}
 
 watch(
   () => props.modelValue,
