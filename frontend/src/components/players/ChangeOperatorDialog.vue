@@ -5,6 +5,8 @@
     width="420px"
     append-to-body
     :close-on-click-modal="false"
+    :close-on-press-escape="!saving"
+    :show-close="!saving"
     @update:model-value="close"
   >
     <div v-if="entry" class="entry-brief">
@@ -44,11 +46,11 @@
     </el-form>
 
     <div class="hint">
-      仅影响「经营看板 → 时段操作人汇总」及本班差额，玩家流水与账本押金记录仍显示原操作人。
+      仅影响「经营看板 → 时段操作人汇总」，玩家流水、账本押金记录与顶部本班打卡仍按原操作人统计。
     </div>
 
     <template #footer>
-      <el-button @click="close">取消</el-button>
+      <el-button :disabled="saving" @click="close">取消</el-button>
       <el-button
         type="primary"
         :loading="saving"
@@ -117,22 +119,25 @@ watch(
 )
 
 function close() {
+  if (saving.value) return
   emit('update:modelValue', false)
 }
 
 async function submit() {
   if (!props.entry || !targetId.value) return
   saving.value = true
+  let succeeded = false
   try {
     const res = await moneyApi.changeOperator(props.entry.id, targetId.value)
     ElMessage.success('看板汇总归属已更新')
     void app.refreshToday()
     void app.refreshMyShift()
     emit('saved', res.entry)
-    close()
+    succeeded = true
   } finally {
     saving.value = false
   }
+  if (succeeded) close()
 }
 </script>
 

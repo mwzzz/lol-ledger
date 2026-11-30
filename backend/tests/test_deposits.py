@@ -289,11 +289,19 @@ def test_change_deposit_operator_requires_superadmin_grant_and_is_silent(
     ).json()
     assert rec_op_sum["add_deposit_cents"] == 3000
 
-    # 经营看板「时段操作人汇总」（及本班统计）中 +30 已完全归属到 staff，admin 变为 0
+    # 经营看板「时段操作人汇总」中 +30 已归属到 staff，admin 变为 0
     summary = client.get("/api/v1/summary/operators", headers=admin_headers).json()["rows"]
     by_id = {row["user"]["id"]: row for row in summary}
     assert by_id[admin["id"]]["add_deposit_cents"] == 0
     assert by_id[staff["id"]]["add_deposit_cents"] == 3000
+
+    # 顶部打卡（actual=true）仍按实际操作人（admin）统计
+    actual_summary = client.get(
+        "/api/v1/summary/operators?actual=true", headers=admin_headers
+    ).json()["rows"]
+    actual_by_id = {row["user"]["id"]: row for row in actual_summary}
+    assert actual_by_id[admin["id"]]["add_deposit_cents"] == 3000
+    assert actual_by_id[staff["id"]]["add_deposit_cents"] == 0
 
     # 重复改给同一个汇总归属人报错 400
     assert (

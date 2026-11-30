@@ -162,6 +162,9 @@ function onGlobalKeydown(event: KeyboardEvent) {
 onMounted(() => {
   app.applyTheme()
   window.addEventListener('keydown', onGlobalKeydown)
+  if (auth.isLoggedIn) {
+    void auth.fetchMe().catch(() => {})
+  }
   if (!auth.isSuperadmin) {
     void app.refreshToday()
     void app.refreshMyShift()

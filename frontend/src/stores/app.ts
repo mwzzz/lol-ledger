@@ -176,7 +176,7 @@ export const useAppStore = defineStore('app', {
       this.shiftStartText = start
       this.myShiftLoading = true
       try {
-        const data = await summaryApi.operators(start, end)
+        const data = await summaryApi.operators(start, end, true)
         const me = data.rows.find((r) => r.user?.id === auth.user?.id)
         this.myShift = me
           ? {

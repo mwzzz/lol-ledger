@@ -17,9 +17,14 @@ def operator_summary(
         default=None, max_length=25, description="YYYY-MM-DD 或 YYYY-MM-DDTHH:MM"
     ),
     date_to: str | None = Query(default=None, max_length=25),
+    actual: bool = Query(default=False),
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
     return summary_service.operator_summary(
-        session, actor.merchant_id, date_from, date_to
+        session,
+        actor.merchant_id,
+        date_from,
+        date_to,
+        use_summary_operator=not actual,
     )

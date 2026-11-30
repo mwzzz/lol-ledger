@@ -138,9 +138,11 @@ export const campaignApi = {
 }
 
 export const summaryApi = {
-  operators: (date_from?: string, date_to?: string) =>
+  operators: (date_from?: string, date_to?: string, actual?: boolean) =>
     http
-      .get('/summary/operators', { params: { date_from, date_to } })
+      .get('/summary/operators', {
+        params: { date_from, date_to, ...(actual ? { actual: true } : {}) },
+      })
       .then((res) => res.data as OperatorSummary),
 }
 

@@ -491,8 +491,8 @@ def change_deposit_operator(
 ) -> dict:
     """定向授权账号静默修改自己名下「加押金」流水的看板汇总归属人。
 
-    原流水 operator_id 保持不变（玩家流水、账本押金记录仍显示原操作人），
-    仅写入 summary_operator_id 影响经营看板「时段操作人汇总」与顶部本班差额；
+    原流水 operator_id 保持不变（玩家流水、账本押金记录及顶部本班打卡仍按原操作人显示/统计），
+    仅写入 summary_operator_id 影响经营看板「时段操作人汇总」；
     选回本人时清空 summary_operator_id 恢复默认归属。
     """
     if actor.is_superadmin or not actor.can_edit_ledger_operator:

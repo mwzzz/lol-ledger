@@ -41,6 +41,8 @@ def operator_summary(
     merchant_id: int,
     date_from: str | None = None,
     date_to: str | None = None,
+    *,
+    use_summary_operator: bool = True,
 ) -> dict:
     start_text, end_text = parse_bounds(date_from, date_to)
 
@@ -84,12 +86,16 @@ def operator_summary(
         item["player_times"] = int(times)
         item["tea_cents"] = int(tea)
 
-    effective_op = case(
-        (
-            LedgerEntry.reason == "add_deposit",
-            func.coalesce(LedgerEntry.summary_operator_id, LedgerEntry.operator_id),
-        ),
-        else_=LedgerEntry.operator_id,
+    effective_op = (
+        case(
+            (
+                LedgerEntry.reason == "add_deposit",
+                func.coalesce(LedgerEntry.summary_operator_id, LedgerEntry.operator_id),
+            ),
+            else_=LedgerEntry.operator_id,
+        )
+        if use_summary_operator
+        else LedgerEntry.operator_id
     )
     cash_rows = session.execute(
         select(
