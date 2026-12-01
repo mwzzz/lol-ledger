@@ -12,7 +12,7 @@ from app.services.records import list_deposit_records
 from app.services.summary import operator_summary
 
 
-def overview(session: Session, merchant_id: int) -> dict:
+def overview(session: Session, merchant_id: int, *, is_admin: bool = True) -> dict:
     low, high = thresholds(session, merchant_id)
     total_deposit = int(
         session.scalar(
@@ -59,7 +59,11 @@ def overview(session: Session, merchant_id: int) -> dict:
     today = operator_summary(session, merchant_id)
     recent = list_deposit_records(session, merchant_id=merchant_id, page=1, page_size=10)
 
-    return {
+    today_totals = dict(today["totals"])
+    if not is_admin:
+        today_totals.pop("dividend_cents", None)
+
+    data: dict = {
         "date": today["date_from"],
         "total_deposit_cents": total_deposit,
         "total_bonus_cents": total_bonus,
@@ -67,10 +71,12 @@ def overview(session: Session, merchant_id: int) -> dict:
         "low_deposit_count": low_count,
         "deposit_low_cents": low,
         "deposit_high_cents": high,
-        "dividend_mode": options.dividend_mode(session, merchant_id),
-        "dividend_rate_percent": options.dividend_rate(session, merchant_id),
-        "dividend_fixed_cents": options.dividend_fixed_cents(session, merchant_id),
-        "today": today["totals"],
-        "today_operators": today["rows"],
+        "today": today_totals,
+        "today_operators": today["rows"] if is_admin else [],
         "recent_records": recent["items"],
     }
+    if is_admin:
+        data["dividend_mode"] = options.dividend_mode(session, merchant_id)
+        data["dividend_rate_percent"] = options.dividend_rate(session, merchant_id)
+        data["dividend_fixed_cents"] = options.dividend_fixed_cents(session, merchant_id)
+    return data

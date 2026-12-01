@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { overviewApi, summaryApi } from '@/api'
-import type { SummaryTotals } from '@/api/types'
+import type { OverviewTodayTotals, SummaryTotals } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { todayText } from '@/utils/datetime'
 import { getThemeMeta, normalizeTheme, THEMES, type ThemeId } from '@/utils/themes'
@@ -59,7 +59,7 @@ export const useAppStore = defineStore('app', {
     changelogVisible: false,
     passwordDialogVisible: false,
     posFocusSearchTick: 0,
-    today: null as SummaryTotals | null,
+    today: null as OverviewTodayTotals | null,
     todayLoaded: false,
     todayLoading: false,
     todayError: false,

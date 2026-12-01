@@ -90,3 +90,80 @@ def test_reset_password_invalidates_token(client, admin_headers, staff) -> None:
 
 def test_staff_cannot_list_users(client, staff_headers) -> None:
     assert client.get("/api/v1/users", headers=staff_headers).status_code == 403
+
+
+def test_admin_manages_per_user_dividend_rate(client, admin_headers, admin, staff) -> None:
+    # 创建带自定义分红比例的新员工
+    created = client.post(
+        "/api/v1/users",
+        json={
+            "username": "rate_staff",
+            "password": DEFAULT_PASSWORD,
+            "display_name": "高比例店员",
+            "role": "staff",
+            "dividend_rate_percent": 65,
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    assert created.json()["dividend_rate_percent"] == 65
+
+    # 修改已有店员与管理员自己的分红比例
+    upd_staff = client.patch(
+        f"/api/v1/users/{staff['id']}",
+        json={"dividend_rate_percent": 35},
+        headers=admin_headers,
+    )
+    assert upd_staff.status_code == 200
+    assert upd_staff.json()["dividend_rate_percent"] == 35
+
+    upd_admin = client.patch(
+        f"/api/v1/users/{admin['id']}",
+        json={"dividend_rate_percent": 70},
+        headers=admin_headers,
+    )
+    assert upd_admin.status_code == 200
+    assert upd_admin.json()["dividend_rate_percent"] == 70
+
+    # 修改 display_name 时不传 dividend_rate_percent，不能把已设置的专属比例清掉
+    rename_only = client.patch(
+        f"/api/v1/users/{staff['id']}",
+        json={"display_name": "改名不掉比例"},
+        headers=admin_headers,
+    )
+    assert rename_only.status_code == 200
+    assert rename_only.json()["display_name"] == "改名不掉比例"
+    assert rename_only.json()["dividend_rate_percent"] == 35
+
+    # 显式传 null 恢复跟随全店默认
+    reset_rate = client.patch(
+        f"/api/v1/users/{staff['id']}",
+        json={"dividend_rate_percent": None},
+        headers=admin_headers,
+    )
+    assert reset_rate.status_code == 200
+    assert reset_rate.json()["dividend_rate_percent"] is None
+
+    # 非法范围（<0 或 >100）被拦截
+    assert (
+        client.patch(
+            f"/api/v1/users/{staff['id']}",
+            json={"dividend_rate_percent": 101},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/v1/users/{staff['id']}",
+            json={"dividend_rate_percent": -1},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+
+    # 列表返回每个账号的分红比例字段
+    listed = {row["id"]: row for row in client.get("/api/v1/users", headers=admin_headers).json()}
+    assert listed[admin["id"]]["dividend_rate_percent"] == 70
+    assert listed[staff["id"]]["dividend_rate_percent"] is None
+    assert listed[created.json()["id"]]["dividend_rate_percent"] == 65

@@ -82,12 +82,20 @@
       <section class="panel summary-section">
         <div class="sum-head">
           <div class="sh-left">
-            <span class="section-title">时段操作人汇总</span>
+            <span class="section-title">{{ auth.isAdmin ? '时段操作人汇总' : '我的时段汇总' }}</span>
+            <span v-if="auth.isAdmin" class="admin-only-pill">
+              <el-icon><Lock /></el-icon>
+              <span>仅管理员看全员</span>
+            </span>
             <span class="rule-pill">
               {{
-                data.dividend_mode === 'fixed'
-                  ? `每局固定 ¥${formatCents(data.dividend_fixed_cents)}`
-                  : `茶水比例 ${data.dividend_rate_percent}%`
+                auth.isAdmin
+                  ? data.dividend_mode === 'fixed'
+                    ? `全店默认：每局固定 ¥${formatCents(data.dividend_fixed_cents)}`
+                    : `全店默认：茶水比例 ${data.dividend_rate_percent}%`
+                  : data.dividend_mode === 'fixed'
+                    ? `我的分红：每局固定 ¥${formatCents(data.dividend_fixed_cents)}`
+                    : `我的分红：茶水比例 ${data.dividend_rate_percent}%`
               }}
             </span>
           </div>
@@ -109,11 +117,18 @@
             <el-button v-if="auth.isAdmin" size="small" @click="continueFromLastPay">
               续接上次发薪
             </el-button>
-            <el-button size="small" @click="generateReport">复制工资单</el-button>
+            <el-button v-if="auth.isAdmin" size="small" @click="generateReport">复制工资单</el-button>
             <el-button v-if="auth.isAdmin" size="small" type="primary" @click="payVisible = true">
               发工资
             </el-button>
           </div>
+        </div>
+
+        <div v-if="auth.isAdmin" class="admin-scope-tip">
+          <span class="scope-badge">仅管理员可见</span>
+          <span>
+            下方全店各操作人数据、每人的专属分红比例、全店分红合计、以及「续接上次发薪 / 复制工资单 / 发工资」按钮仅当前管理员账号可见；店员登录看板时只能查看自己的汇总记录和本人分红比例，看不到全店默认比例及其他成员数据。
+          </span>
         </div>
 
         <!-- 区间合计条 -->
@@ -137,14 +152,15 @@
             </b>
           </div>
           <div class="ps-item">
-            <span>分红合计</span><b class="div">¥{{ formatCents(data.totals.dividend_cents) }}</b>
+            <span>{{ auth.isAdmin ? '分红合计' : '我的分红' }}</span>
+            <b class="div">¥{{ formatCents(data.totals.dividend_cents) }}</b>
           </div>
         </div>
 
         <el-table
           v-if="displayRows.length"
           :data="displayRows"
-          show-summary
+          :show-summary="auth.isAdmin"
           :summary-method="summaryMethod"
           class="desktop-only"
           style="width: 100%"
@@ -180,9 +196,12 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="分红" width="118" align="right">
+          <el-table-column label="分红" width="132" align="right">
             <template #default="{ row }">
               <b class="div mono">¥{{ formatCents(row.dividend_cents) }}</b>
+              <div class="cell-sub" :class="{ 'rate-custom': auth.isAdmin && row.dividend_rate_custom }">
+                {{ rowRateLabel(row) }}
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -201,7 +220,10 @@
               <div><span>茶水</span><b>¥{{ formatCents(row.tea_cents) }}</b></div>
               <div><span>收押金</span><b>¥{{ formatCents(row.add_deposit_cents) }}</b></div>
               <div><span>退押金</span><b>¥{{ formatCents(row.refund_cents) }}</b></div>
-              <div><span>分红</span><b class="div">¥{{ formatCents(row.dividend_cents) }}</b></div>
+              <div>
+                <span>分红（{{ rowRateLabel(row) }}）</span>
+                <b class="div">¥{{ formatCents(row.dividend_cents) }}</b>
+              </div>
             </div>
           </div>
         </div>
@@ -292,7 +314,7 @@
 </template>
 
 <script setup lang="ts">
-import { Refresh } from '@element-plus/icons-vue'
+import { Lock, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -440,7 +462,14 @@ async function continueFromLastPay() {
 
 const displayRows = computed<OperatorSummaryRow[]>(() =>
   data.value.rows
-    .filter((row) => !(row.cash_diff_cents === 0 && row.dividend_cents === 0))
+    .filter(
+      (row) =>
+        row.session_count !== 0 ||
+        row.add_deposit_cents !== 0 ||
+        row.refund_cents !== 0 ||
+        row.cash_diff_cents !== 0 ||
+        row.dividend_cents !== 0,
+    )
     .slice()
     .sort(
       (a, b) =>
@@ -449,6 +478,13 @@ const displayRows = computed<OperatorSummaryRow[]>(() =>
         (a.user?.id ?? 0) - (b.user?.id ?? 0),
     ),
 )
+
+function rowRateLabel(row: OperatorSummaryRow): string {
+  if (data.value.dividend_mode === 'fixed') return '每局固定'
+  const rate = row.dividend_rate_percent ?? data.value.dividend_rate_percent
+  if (!auth.isAdmin) return `${rate}%`
+  return `${rate}% · ${row.dividend_rate_custom ? '自定义' : '默认'}`
+}
 
 function summaryMethod({ columns }: { columns: unknown[] }): string[] {
   const t = data.value.totals
@@ -716,6 +752,47 @@ watch(
   background: var(--app-primary-soft);
   color: var(--app-primary);
   font-size: 11.5px;
+  font-weight: 600;
+}
+
+.admin-only-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--app-warning-soft);
+  color: var(--el-color-warning);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.admin-scope-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid rgba(245, 181, 68, 0.35);
+  background: var(--app-warning-soft);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+}
+
+.scope-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(245, 181, 68, 0.22);
+  color: var(--el-color-warning);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rate-custom {
+  color: var(--app-primary);
   font-weight: 600;
 }
 

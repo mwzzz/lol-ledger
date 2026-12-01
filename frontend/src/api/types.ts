@@ -261,9 +261,9 @@ export interface SettingsPayload {
   last_tea_cents: number
   deposit_low_cents: number
   deposit_high_cents: number
-  dividend_rate_percent: number
-  dividend_mode: DividendMode
-  dividend_fixed_cents: number
+  dividend_rate_percent?: number
+  dividend_mode?: DividendMode
+  dividend_fixed_cents?: number
   shop_name: string
 }
 
@@ -277,8 +277,14 @@ export interface SummaryTotals {
   dividend_cents: number
 }
 
+export type OverviewTodayTotals = Omit<SummaryTotals, 'dividend_cents'> & {
+  dividend_cents?: number
+}
+
 export interface OperatorSummaryRow extends SummaryTotals {
   user: UserBrief | null
+  dividend_rate_percent?: number
+  dividend_rate_custom?: boolean
 }
 
 export interface OperatorSummary {
@@ -390,10 +396,10 @@ export interface OverviewPayload {
   low_deposit_count: number
   deposit_low_cents: number
   deposit_high_cents: number
-  dividend_mode: DividendMode
-  dividend_rate_percent: number
-  dividend_fixed_cents: number
-  today: SummaryTotals
+  dividend_mode?: DividendMode
+  dividend_rate_percent?: number
+  dividend_fixed_cents?: number
+  today: OverviewTodayTotals
   today_operators: OperatorSummaryRow[]
   recent_records: LedgerEntryRow[]
 }
@@ -406,6 +412,7 @@ export interface AccountRow {
   is_active: boolean
   is_superadmin?: boolean
   can_edit_ledger_operator?: boolean
+  dividend_rate_percent?: number | null
   merchant_id?: number
   last_login_at: string | null
   created_at: string

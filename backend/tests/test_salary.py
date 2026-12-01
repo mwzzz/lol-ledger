@@ -347,3 +347,38 @@ def test_records_list_filters_void_and_isolation(
     assert p1["total"] == 2
     assert len(p1["items"]) == 1
     assert p1["items"][0]["batch_id"] == batch2["batch_id"]
+
+
+def test_salary_uses_per_user_dividend_rate(client, admin_headers, admin, staff) -> None:
+    """发工资与发薪预览直接按各自生效的个人分红比例重算金额。"""
+    client.patch(
+        f"/api/v1/users/{staff['id']}",
+        json={"dividend_rate_percent": 30},
+        headers=admin_headers,
+    )
+    client.patch(
+        f"/api/v1/users/{admin['id']}",
+        json={"dividend_rate_percent": 70},
+        headers=admin_headers,
+    )
+    a = new_player(client, admin_headers, "工资比例客A")
+    b = new_player(client, admin_headers, "工资比例客B")
+    # 各开 1 局 2 人 * 500 = 1000 茶水
+    create_session(client, staff["headers"], [a["id"], b["id"]], tea=500)
+    create_session(client, admin_headers, [a["id"], b["id"]], tea=500)
+
+    w_staff = new_player(client, admin_headers, "员工比例钱包")
+    w_admin = new_player(client, admin_headers, "店长比例钱包")
+    _bind(client, admin_headers, staff["id"], w_staff["id"])
+    _bind(client, admin_headers, admin["id"], w_admin["id"])
+
+    prev = _preview(client, admin_headers).json()
+    prev_map = {item["user_id"]: item["amount_cents"] for item in prev["items"]}
+    assert prev_map[staff["id"]] == 300
+    assert prev_map[admin["id"]] == 700
+
+    paid = _pay(client, admin_headers, [staff["id"], admin["id"]]).json()
+    paid_map = {line["user_id"]: line["amount_cents"] for line in paid["lines"]}
+    assert paid_map == {staff["id"]: 300, admin["id"]: 700}
+    assert _wallet_balance(client, admin_headers, "员工比例钱包") == (300, 0)
+    assert _wallet_balance(client, admin_headers, "店长比例钱包") == (700, 0)

@@ -304,6 +304,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 20 and "CREATE TABLE IF NOT EXISTS users" in statement:
+            statement = re.sub(
+                r"^\s*dividend_rate_percent[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 18:
             statement = re.sub(
                 r"^\s*summary_operator_id[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -1169,6 +1173,56 @@ def test_upgrade_v18_to_v19_seeds_jiguang_only(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v19_to_v20_adds_user_dividend_rate(tmp_path) -> None:
+    """v19 → v20：users 增加可空列 dividend_rate_percent，既有账号默认 NULL（跟随全店默认）。"""
+    path = tmp_path / "v19_rate.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(19)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 19")
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (1, '测试店', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (merchant_id, username, password_hash, display_name, role, "
+            "is_active, password_changed_at, created_at, updated_at) "
+            "VALUES (1, 'boss', 'x', '店长', 'admin', 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.commit()
+        assert "dividend_rate_percent" not in {
+            row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            assert "dividend_rate_percent" in cols
+            assert conn.execute(
+                "SELECT dividend_rate_percent FROM users WHERE username = 'boss'"
+            ).fetchone() == (None,)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v20-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v20-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1184,6 +1238,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
                 row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
             }
             assert "is_superadmin" in user_columns
+            assert "dividend_rate_percent" in user_columns
             assert _table_exists(path, "cash_handovers")
             assert _table_exists(path, "dividend_settlements")
             assert _table_exists(path, "dividend_settlement_batches")

@@ -17,7 +17,7 @@ def get_overview(
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
-    return overview(session, actor.merchant_id)
+    return overview(session, actor.merchant_id, is_admin=actor.is_admin)
 
 
 @router.get("/reconcile")

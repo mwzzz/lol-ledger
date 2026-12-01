@@ -20,6 +20,8 @@ v14 分红幂等从区间去重改为按场次认领（dividend_settlement_sessi
 仅加表/加可空列 + 回填认领，历史结算金额与区间不动。
 v15 引入「发工资」：users.salary_player_id 绑定工资账户，新增 salary_payments 记录
 每人每「工资日」的发放（未冲销行里 (merchant,user,wage_date) 唯一，DB 级防重复发）。
+v20 引入个人分红比例：users 增加可空列 dividend_rate_percent（0~100 整数，NULL 表示跟随全店默认），
+仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -55,7 +57,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -487,6 +489,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         is_superadmin       INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
         can_edit_ledger_operator INTEGER NOT NULL DEFAULT 0 CHECK (can_edit_ledger_operator IN (0, 1)),
         salary_player_id    INTEGER REFERENCES players(id),
+        dividend_rate_percent INTEGER CHECK (dividend_rate_percent IS NULL OR (dividend_rate_percent >= 0 AND dividend_rate_percent <= 100)),
         password_changed_at TEXT    NOT NULL,
         last_login_at       TEXT,
         created_at          TEXT    NOT NULL,
@@ -1800,6 +1803,29 @@ def _upgrade_v18_to_v19(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v19_to_v20(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v20：users 增加可空列 dividend_rate_percent，支持按账号配置分红比例（仅加列、非破坏）。"""
+    _backup(conn, db_path, "pre-v20")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "dividend_rate_percent" not in cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN dividend_rate_percent INTEGER "
+                "CHECK (dividend_rate_percent IS NULL OR (dividend_rate_percent >= 0 AND dividend_rate_percent <= 100))"
+            )
+        conn.execute("PRAGMA user_version = 20")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v19 → v20 迁移完成：账号分红比例列就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -1848,6 +1874,8 @@ def ensure_schema() -> None:
             _upgrade_v17_to_v18(conn, path)
         if version < 19:
             _upgrade_v18_to_v19(conn, path)
+        if version < 20:
+            _upgrade_v19_to_v20(conn, path)
     finally:
         conn.close()
 

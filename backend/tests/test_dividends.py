@@ -473,3 +473,91 @@ def test_summary_supports_minutes(client, admin_headers, admin) -> None:
         headers=admin_headers,
     ).json()
     assert outside["totals"]["session_count"] == 0
+
+
+def test_per_user_dividend_rates_and_staff_isolation(
+    client, admin_headers, admin, staff
+) -> None:
+    """管理员可设个人分红比例；看板汇总按各人比例结算，店员只见自己且不知他人与全店默认。"""
+    # 店员B 留空跟随全店默认 50%，staff 设为 30%，admin 设为 60%
+    from tests.conftest import DEFAULT_PASSWORD
+
+    staff_b = client.post(
+        "/api/v1/users",
+        json={
+            "username": "staff_b_rate",
+            "password": DEFAULT_PASSWORD,
+            "display_name": "默认比例店员",
+            "role": "staff",
+        },
+        headers=admin_headers,
+    ).json()
+    staff_b_headers = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'username': 'staff_b_rate', 'password': DEFAULT_PASSWORD}).json()['access_token']}"
+    }
+
+    client.patch(
+        f"/api/v1/users/{staff['id']}",
+        json={"dividend_rate_percent": 30},
+        headers=admin_headers,
+    )
+    client.patch(
+        f"/api/v1/users/{admin['id']}",
+        json={"dividend_rate_percent": 60},
+        headers=admin_headers,
+    )
+
+    p1 = new_player(client, admin_headers, "个人分红客1")
+    p2 = new_player(client, admin_headers, "个人分红客2")
+    # admin 开 1 局 2 人 * 500 = 1000 茶水 -> 60% = 600
+    create_session(client, admin_headers, [p1["id"], p2["id"]], tea=500)
+    # staff 开 1 局 2 人 * 500 = 1000 茶水 -> 30% = 300
+    create_session(client, staff["headers"], [p1["id"], p2["id"]], tea=500)
+    # staff_b 开 1 局 2 人 * 500 = 1000 茶水 -> 默认 50% = 500
+    create_session(client, staff_b_headers, [p1["id"], p2["id"]], tea=500)
+
+    # 管理员看全部 3 人、全店默认 50% 与各人自定义/默认标记
+    admin_sum = client.get("/api/v1/summary/operators", headers=admin_headers).json()
+    assert admin_sum["dividend_rate_percent"] == 50
+    by_id = {row["user"]["id"]: row for row in admin_sum["rows"]}
+    assert set(by_id) == {admin["id"], staff["id"], staff_b["id"]}
+    assert by_id[admin["id"]]["dividend_cents"] == 600
+    assert by_id[admin["id"]]["dividend_rate_percent"] == 60
+    assert by_id[admin["id"]]["dividend_rate_custom"] is True
+    assert by_id[staff["id"]]["dividend_cents"] == 300
+    assert by_id[staff["id"]]["dividend_rate_percent"] == 30
+    assert by_id[staff["id"]]["dividend_rate_custom"] is True
+    assert by_id[staff_b["id"]]["dividend_cents"] == 500
+    assert by_id[staff_b["id"]]["dividend_rate_percent"] == 50
+    assert by_id[staff_b["id"]]["dividend_rate_custom"] is False
+    assert admin_sum["totals"]["dividend_cents"] == 1400
+
+    # 分红结算预览也必须同步按各人比例算
+    prev = _preview(client, admin_headers)
+    prev_by_id = {item["user"]["id"]: item["pending"]["dividend_cents"] for item in prev["items"]}
+    assert prev_by_id[admin["id"]] == 600
+    assert prev_by_id[staff["id"]] == 300
+    assert prev_by_id[staff_b["id"]] == 500
+
+    # 店员调 summary/operators（含 actual=true）：只见自己一行、只见自己的比例、不透出 default/custom
+    for url in ("/api/v1/summary/operators", "/api/v1/summary/operators?actual=true"):
+        staff_sum = client.get(url, headers=staff["headers"]).json()
+        assert len(staff_sum["rows"]) == 1
+        only_row = staff_sum["rows"][0]
+        assert only_row["user"]["id"] == staff["id"]
+        assert only_row["dividend_cents"] == 300
+        assert only_row["dividend_rate_percent"] == 30
+        assert "dividend_rate_custom" not in only_row
+        assert staff_sum["dividend_rate_percent"] == 30
+        assert staff_sum["totals"]["dividend_cents"] == 300
+        assert staff_sum["totals"]["tea_cents"] == 1000
+
+    # 切回每局固定模式后，统一按每局固定金额计算
+    client.patch(
+        "/api/v1/settings",
+        json={"dividend_mode": "fixed", "dividend_fixed_cents": 400},
+        headers=admin_headers,
+    )
+    fixed_sum = client.get("/api/v1/summary/operators", headers=admin_headers).json()
+    fixed_by_id = {row["user"]["id"]: row["dividend_cents"] for row in fixed_sum["rows"]}
+    assert fixed_by_id == {admin["id"]: 400, staff["id"]: 400, staff_b["id"]: 400}

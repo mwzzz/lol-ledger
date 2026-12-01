@@ -17,9 +17,10 @@
           type="button"
           class="pos-seg-btn"
           :class="{ active: activeTab === 'salary' }"
+          title="仅管理员可见"
           @click="onTabChange('salary')"
         >
-          发薪记录
+          <el-icon style="margin-right: 4px; vertical-align: -1px"><Lock /></el-icon>发薪记录
         </button>
       </div>
     </div>
@@ -30,6 +31,7 @@
 </template>
 
 <script setup lang="ts">
+import { Lock } from '@element-plus/icons-vue'
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 

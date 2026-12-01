@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v19**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v20**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`deploy/`、`docs/`
 
@@ -59,7 +59,7 @@ cd frontend && npm run typecheck && npm run build
 | --- | --- |
 | 金额 | 一律**整数分**，字段名带 `_cents`，展示时再除 100 |
 | 茶水 | `sessions.tea_fee_cents` 是**每人**茶水，一局总额 = 每人 × `player_count` |
-| 分红 | 两种模式：`percent`（茶水总额 × 比例）/ `fixed`（局数 × 每局金额），存在 `merchant_settings` |
+| 分红 | 两种模式：`percent`（茶水总额 × 比例）/ `fixed`（局数 × 每局金额），全店默认存在 `merchant_settings`；`percent` 模式下 `users.dividend_rate_percent`（可空 0~100）支持按账号覆盖（`NULL` 跟随全店默认）。看板汇总按个人比例实时算，店员只看自己的汇总与比例、看不到他人数据及全店默认比例/设置 |
 | 差额 | 收押金 − 退押金，按 `operator_id` 汇总；**正数=店员应交，负数=店长应补**，划转不计入 |
 | 时间归属 | 场次按 `played_at`，押金与分红按 `created_at`；统一东八区，字符串字典序即时序 |
 | 赠金 | `players.bonus_cents`，只能被 `normal_deduct` 扣茶水消耗，先扣赠金再扣现金；不能退款、不能划押。误加的赠金可由管理员或店员撤销（reason `bonus_void`，写一条反向流水只回退赠金、不动现金），仅限**未被茶水消耗且未撤销过**的 `add_bonus` 流水；已被茶水消耗撤不掉时，**仅门店管理员**可对玩家一键删除全部剩余赠金（`POST /players/{id}/bonus/delete`，同样写 `bonus_void`，只清赠金、不动现金） |

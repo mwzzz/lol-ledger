@@ -18,7 +18,7 @@ def read_settings(
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
-    return options.snapshot(session, actor.merchant_id)
+    return options.snapshot(session, actor.merchant_id, include_dividend=actor.is_admin)
 
 
 @router.patch("")

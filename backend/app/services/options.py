@@ -96,18 +96,20 @@ def dividend_fixed_cents(session: Session, merchant_id: int) -> int:
     return max(0, min(MAX_DIVIDEND_FIXED_CENTS, value))
 
 
-def snapshot(session: Session, merchant_id: int) -> dict:
+def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = True) -> dict:
     merchant = get_merchant(session, merchant_id)
     low, high = thresholds(session, merchant_id)
-    return {
+    data = {
         "last_tea_cents": last_tea_cents(session, merchant_id),
         "deposit_low_cents": low,
         "deposit_high_cents": high,
-        "dividend_rate_percent": dividend_rate(session, merchant_id),
-        "dividend_mode": dividend_mode(session, merchant_id),
-        "dividend_fixed_cents": dividend_fixed_cents(session, merchant_id),
         "shop_name": merchant.name,
     }
+    if include_dividend:
+        data["dividend_rate_percent"] = dividend_rate(session, merchant_id)
+        data["dividend_mode"] = dividend_mode(session, merchant_id)
+        data["dividend_fixed_cents"] = dividend_fixed_cents(session, merchant_id)
+    return data
 
 
 def set_text(

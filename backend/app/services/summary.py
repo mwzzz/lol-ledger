@@ -16,7 +16,7 @@ from app.errors import AppError
 from app.models import GameSession, LedgerEntry, User
 from app.serializers import user_brief
 from app.services import options
-from app.services.dividend_math import dividend_by_mode
+from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
 from app.timeutil import moment_bounds, now_cn, parse_moment
 
 CASH_REASONS = ("add_deposit", "refund")
@@ -43,6 +43,8 @@ def operator_summary(
     date_to: str | None = None,
     *,
     use_summary_operator: bool = True,
+    only_user_id: int | None = None,
+    include_rate_meta: bool = True,
 ) -> dict:
     start_text, end_text = parse_bounds(date_from, date_to)
 
@@ -125,44 +127,60 @@ def operator_summary(
         user = users.get(user_id)
         if user is None:
             continue
+        user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
         dividend = dividend_by_mode(
             item["session_count"],
             item["tea_cents"],
             mode,
-            rate,
+            user_rate,
             fixed,
         )
-        rows.append(
-            {
-                "user": user_brief(user),
-                "session_count": item["session_count"],
-                "player_times": item["player_times"],
-                "tea_cents": item["tea_cents"],
-                "add_deposit_cents": item["add_deposit_cents"],
-                "refund_cents": item["refund_cents"],
-                "cash_diff_cents": item["add_deposit_cents"] - item["refund_cents"],
-                "dividend_cents": dividend,
-            }
-        )
+        row_data: dict = {
+            "user": user_brief(user),
+            "session_count": item["session_count"],
+            "player_times": item["player_times"],
+            "tea_cents": item["tea_cents"],
+            "add_deposit_cents": item["add_deposit_cents"],
+            "refund_cents": item["refund_cents"],
+            "cash_diff_cents": item["add_deposit_cents"] - item["refund_cents"],
+            "dividend_cents": dividend,
+            "dividend_rate_percent": user_rate,
+        }
+        if include_rate_meta:
+            row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None
+        rows.append(row_data)
 
     # 没开过局但还在职的店员也列出来，方便对账
     for user_id, user in users.items():
         if user_id in buckets or not user.is_active:
             continue
-        rows.append(
-            {
-                "user": user_brief(user),
-                "session_count": 0,
-                "player_times": 0,
-                "tea_cents": 0,
-                "add_deposit_cents": 0,
-                "refund_cents": 0,
-                "cash_diff_cents": 0,
-                "dividend_cents": 0,
-            }
-        )
+        user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
+        row_data = {
+            "user": user_brief(user),
+            "session_count": 0,
+            "player_times": 0,
+            "tea_cents": 0,
+            "add_deposit_cents": 0,
+            "refund_cents": 0,
+            "cash_diff_cents": 0,
+            "dividend_cents": 0,
+            "dividend_rate_percent": user_rate,
+        }
+        if include_rate_meta:
+            row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None
+        rows.append(row_data)
 
     rows.sort(key=lambda row: (-row["cash_diff_cents"], -row["session_count"], row["user"]["id"]))
+
+    top_rate = rate
+    if only_user_id is not None:
+        rows = [row for row in rows if row["user"] and int(row["user"]["id"]) == int(only_user_id)]
+        target_user = users.get(int(only_user_id))
+        top_rate = (
+            effective_dividend_rate(target_user.dividend_rate_percent, rate)
+            if target_user is not None
+            else rate
+        )
 
     totals = {
         "session_count": sum(row["session_count"] for row in rows),
@@ -181,7 +199,7 @@ def operator_summary(
         "start_text": start_text,
         "end_text": end_text,
         "dividend_mode": mode,
-        "dividend_rate_percent": rate,
+        "dividend_rate_percent": top_rate,
         "dividend_fixed_cents": fixed,
         "rows": rows,
         "totals": totals,

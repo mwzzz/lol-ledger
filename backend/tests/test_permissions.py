@@ -69,7 +69,43 @@ def test_staff_cannot_reconcile(client, staff_headers) -> None:
 def test_staff_can_read_settings(client, staff_headers) -> None:
     response = client.get("/api/v1/settings", headers=staff_headers)
     assert response.status_code == 200
-    assert response.json()["last_tea_cents"] == 200
+    body = response.json()
+    assert body["last_tea_cents"] == 200
+    # 店员读取设置时不得暴露任何分红模式/比例字段
+    assert "dividend_mode" not in body
+    assert "dividend_rate_percent" not in body
+    assert "dividend_fixed_cents" not in body
+
+
+def test_admin_can_read_dividend_settings(client, admin_headers) -> None:
+    body = client.get("/api/v1/settings", headers=admin_headers).json()
+    assert body["dividend_mode"] == "percent"
+    assert body["dividend_rate_percent"] == 50
+    assert body["dividend_fixed_cents"] == 0
+
+
+def test_overview_hides_dividend_and_operator_details_from_staff(
+    client, admin_headers, staff_headers, staff
+) -> None:
+    player = new_player(client, admin_headers, "总览隔离客")
+    client.post(
+        "/api/v1/sessions",
+        json={"player_ids": [player["id"]], "tea_fee_cents": 400},
+        headers=staff_headers,
+    )
+
+    admin_ov = client.get("/api/v1/overview", headers=admin_headers).json()
+    assert admin_ov["dividend_rate_percent"] == 50
+    assert len(admin_ov["today_operators"]) >= 1
+    assert "dividend_cents" in admin_ov["today"]
+
+    staff_ov = client.get("/api/v1/overview", headers=staff_headers).json()
+    assert staff_ov["today_operators"] == []
+    assert "dividend_mode" not in staff_ov
+    assert "dividend_rate_percent" not in staff_ov
+    assert "dividend_fixed_cents" not in staff_ov
+    assert "dividend_cents" not in staff_ov["today"]
+    assert staff_ov["today"]["tea_cents"] == 400
 
 
 def test_admin_can_update_settings(client, admin_headers) -> None:

@@ -22,6 +22,7 @@ class UserCreateIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
     display_name: str = Field(default="", max_length=64)
     role: Literal["admin", "staff"] = "staff"
+    dividend_rate_percent: int | None = Field(default=None, ge=0, le=100)
 
 
 class UserUpdateIn(BaseModel):
@@ -29,6 +30,7 @@ class UserUpdateIn(BaseModel):
     role: Literal["admin", "staff"] | None = None
     is_active: bool | None = None
     can_edit_ledger_operator: bool | None = None
+    dividend_rate_percent: int | None = Field(default=None, ge=0, le=100)
 
 
 class PasswordResetIn(BaseModel):

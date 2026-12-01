@@ -105,11 +105,20 @@ def authenticate(session: Session, username: str, password: str, ip: str = "") -
     return user
 
 
+def _validate_dividend_rate(rate: int | None) -> int | None:
+    if rate is None:
+        return None
+    if isinstance(rate, bool) or not isinstance(rate, int) or rate < 0 or rate > 100:
+        raise AppError("分红比例要在 0~100 之间")
+    return int(rate)
+
+
 def user_row(
     user: User,
     merchant: Merchant | None = None,
     *,
     include_special_perms: bool = False,
+    include_dividend_rate: bool = False,
 ) -> dict:
     data = {
         "id": user.id,
@@ -124,6 +133,12 @@ def user_row(
     }
     if include_special_perms:
         data["can_edit_ledger_operator"] = bool(user.can_edit_ledger_operator)
+    if include_dividend_rate:
+        data["dividend_rate_percent"] = (
+            int(user.dividend_rate_percent)
+            if user.dividend_rate_percent is not None
+            else None
+        )
     if merchant is not None:
         data["merchant"] = {"id": merchant.id, "name": merchant.name}
     return data
@@ -148,6 +163,7 @@ def create_user(
     password: str,
     display_name: str = "",
     role: str = "staff",
+    dividend_rate_percent: int | None = None,
     ip: str = "",
 ) -> User:
     if not actor.is_admin:
@@ -157,6 +173,7 @@ def create_user(
     validate_password_strength(password, name)
     if role not in ("admin", "staff"):
         raise AppError("角色不正确")
+    rate = _validate_dividend_rate(dividend_rate_percent)
     exists = session.scalar(select(User).where(User.username == name))
     if exists is not None:
         raise AppError("用户名已存在")
@@ -169,6 +186,7 @@ def create_user(
         display_name=(display_name or "").strip()[:64],
         role=role,
         is_active=True,
+        dividend_rate_percent=rate,
         password_changed_at=stamp,
         last_login_at=None,
         created_at=stamp,
@@ -200,6 +218,8 @@ def update_user(
     display_name: str | None = None,
     role: str | None = None,
     is_active: bool | None = None,
+    dividend_rate_percent: int | None = None,
+    update_dividend_rate: bool = False,
     ip: str = "",
 ) -> User:
     if not actor.is_admin:
@@ -225,6 +245,17 @@ def update_user(
         if int(active_admins or 0) <= 1:
             raise AppError("至少要保留一个启用的管理员")
 
+    rate_detail = ""
+    if update_dividend_rate:
+        validated_rate = _validate_dividend_rate(dividend_rate_percent)
+        if validated_rate != user.dividend_rate_percent:
+            user.dividend_rate_percent = validated_rate
+            rate_detail = (
+                f"（分红比例改为 {validated_rate}%）"
+                if validated_rate is not None
+                else "（分红比例恢复跟随全店默认）"
+            )
+
     if display_name is not None:
         user.display_name = display_name.strip()[:64]
     if role is not None:
@@ -239,7 +270,7 @@ def update_user(
         action="update_user",
         target_type="user",
         target_id=user.id,
-        detail=f"修改账号 {user.username}",
+        detail=f"修改账号 {user.username}{rate_detail}",
         ip=ip,
     )
     return user

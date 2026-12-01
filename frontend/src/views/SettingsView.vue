@@ -17,30 +17,39 @@
           type="button"
           class="pos-seg-btn"
           :class="{ active: tab === 'recharge' }"
+          title="仅管理员可见"
           @click="tab = 'recharge'"
         >
-          充值活动
+          <el-icon class="tab-lock"><Lock /></el-icon>充值活动
         </button>
         <button
           type="button"
           class="pos-seg-btn"
           :class="{ active: tab === 'accounts' }"
+          title="仅管理员可见"
           @click="tab = 'accounts'"
         >
-          账号管理
+          <el-icon class="tab-lock"><Lock /></el-icon>账号管理
         </button>
         <button
           type="button"
           class="pos-seg-btn"
           :class="{ active: tab === 'check' }"
+          title="仅管理员可见"
           @click="tab = 'check'"
         >
-          数据自检
+          <el-icon class="tab-lock"><Lock /></el-icon>数据自检
         </button>
       </div>
     </div>
 
     <div v-if="tab === 'basic'" class="panel form-panel">
+          <div v-if="auth.isAdmin" class="admin-scope-tip">
+            <span class="scope-badge">仅管理员可见</span>
+            <span>
+              店员打开店铺设置只能只读查看「店名 / 默认茶水 / 押金不足线 / 押金充足线」；下方分红规则与比例设置，以及顶部「充值活动 / 账号管理 / 数据自检」标签页仅当前管理员可见、可改。
+            </span>
+          </div>
           <el-form label-width="120px" style="max-width: 560px">
             <el-form-item label="店名">
               <el-input v-model="form.shop_name" maxlength="64" :disabled="!auth.isAdmin" />
@@ -63,31 +72,39 @@
                 <template #suffix>高于这个数显示绿色</template>
               </el-input>
             </el-form-item>
-            <el-form-item label="分红方式">
-              <el-radio-group v-model="form.dividend_mode" :disabled="!auth.isAdmin">
-                <el-radio-button value="percent">按茶水比例</el-radio-button>
-                <el-radio-button value="fixed">每局固定</el-radio-button>
-              </el-radio-group>
-            </el-form-item>
-            <el-form-item v-if="form.dividend_mode === 'percent'" label="分红比例">
-              <el-input
-                v-model="form.dividend_rate"
-                :disabled="!auth.isAdmin"
-                autocomplete="off"
-              >
-                <template #suffix>% · 按操作人茶水计算</template>
-              </el-input>
-            </el-form-item>
-            <el-form-item v-else label="每局分红">
-              <el-input
-                v-model="form.dividend_fixed"
-                :disabled="!auth.isAdmin"
-                autocomplete="off"
-              >
-                <template #prefix>¥</template>
-                <template #suffix>每局 · 按操作人局数计算</template>
-              </el-input>
-            </el-form-item>
+            <template v-if="auth.isAdmin">
+              <div class="sub-head">
+                <span class="sub-title">全店默认分红</span>
+                <span class="scope-badge">仅管理员可见</span>
+                <div class="spacer"></div>
+                <el-button link type="primary" size="small" @click="tab = 'accounts'">
+                  按账号单独设置分红比例 →
+                </el-button>
+              </div>
+              <el-form-item label="分红方式">
+                <el-radio-group v-model="form.dividend_mode">
+                  <el-radio-button value="percent">按茶水比例</el-radio-button>
+                  <el-radio-button value="fixed">每局固定</el-radio-button>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item v-if="form.dividend_mode === 'percent'" label="默认分红比例">
+                <el-input
+                  v-model="form.dividend_rate"
+                  autocomplete="off"
+                >
+                  <template #suffix>% · 未单设比例的账号默认用这个数</template>
+                </el-input>
+              </el-form-item>
+              <el-form-item v-else label="每局分红">
+                <el-input
+                  v-model="form.dividend_fixed"
+                  autocomplete="off"
+                >
+                  <template #prefix>¥</template>
+                  <template #suffix>每局 · 按操作人局数计算</template>
+                </el-input>
+              </el-form-item>
+            </template>
             <el-form-item>
               <el-button v-if="auth.isAdmin" type="primary" :loading="saving" @click="saveSettings">
                 保存设置
@@ -96,8 +113,11 @@
             </el-form-item>
           </el-form>
           <div class="note">
-            押金颜色规则：低于不足线红色，介于两者之间黄色，高于充足线绿色。开局扣茶水时如果余额不够会扣成负数。<br />
-            分红方式：按茶水比例时，操作人分红 = 本人茶水 × 比例；每局固定时，操作人分红 = 本人局数 × 每局金额，与茶水多少无关。改动只影响之后开局的场次，已开局场次的金额不变。
+            押金颜色规则：低于不足线红色，介于两者之间黄色，高于充足线绿色。开局扣茶水时如果余额不够会扣成负数。
+            <template v-if="auth.isAdmin">
+              <br />
+              分红规则：按茶水比例时，可在「账号管理」里为每个店员和管理员单独设置分红比例（留空则跟随全店默认 {{ form.dividend_rate }}%）；每局固定时统一按本人局数 × 每局金额计算。改动会实时影响看板汇总与未发工资，已发放/已结算记录保持不变。
+            </template>
           </div>
         </div>
 
@@ -151,6 +171,16 @@
           </span>
         </div>
 
+        <div class="admin-scope-tip">
+          <span class="scope-badge">仅管理员可见</span>
+          <span>
+            可为每位店员和管理员单独设置「分红比例」（留空则跟随全店默认
+            <b>{{ form.dividend_rate }}%</b>
+            <template v-if="form.dividend_mode === 'fixed'">；当前全店为每局固定分红，切回按比例后生效</template>
+            ）。店员看不到其他人的比例，也看不到「账号管理」和全店默认比例，在看板仅见自己的实际比例与分红。
+          </span>
+        </div>
+
         <div class="panel desktop-only">
           <el-table v-loading="accountLoading" :data="accounts">
             <el-table-column label="用户名" min-width="150">
@@ -170,14 +200,24 @@
                 <span v-else>{{ row.display_name }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="角色" width="110">
+            <el-table-column label="角色" width="96">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.role === 'admin' ? 'warning' : 'info'" effect="plain">
                   {{ row.role === 'admin' ? '管理员' : '店员' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="100">
+            <el-table-column label="分红比例" width="160">
+              <template #default="{ row }">
+                <template v-if="row.dividend_rate_percent !== null && row.dividend_rate_percent !== undefined">
+                  <span class="rate-custom-val">{{ row.dividend_rate_percent }}%</span>
+                  <el-tag size="small" type="primary" effect="plain" style="margin-left: 6px">自定义</el-tag>
+                </template>
+                <span v-else class="muted">跟随默认 ({{ form.dividend_rate }}%)</span>
+                <div v-if="form.dividend_mode === 'fixed'" class="cell-sub">当前每局固定</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-switch
                   :model-value="row.is_active"
@@ -186,13 +226,14 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="最后登录" width="150">
+            <el-table-column label="最后登录" width="140">
               <template #default="{ row }">
                 <span class="muted">{{ row.last_login_at ? formatShort(row.last_login_at) : '从未登录' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="220" align="right">
+            <el-table-column label="操作" width="240" align="right">
               <template #default="{ row }">
+                <el-button link type="primary" @click="openRateDialog(row)">改分红</el-button>
                 <el-button link type="primary" @click="startEditName(row)">改显示名</el-button>
                 <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
               </template>
@@ -228,6 +269,15 @@
                 </div>
               </div>
               <div class="account-card-row">
+                <span class="muted">分红比例</span>
+                <span>
+                  <template v-if="row.dividend_rate_percent !== null && row.dividend_rate_percent !== undefined">
+                    <b class="rate-custom-val">{{ row.dividend_rate_percent }}%</b>（自定义）
+                  </template>
+                  <span v-else class="muted">跟随默认 ({{ form.dividend_rate }}%)</span>
+                </span>
+              </div>
+              <div class="account-card-row">
                 <span class="muted">状态</span>
                 <el-switch
                   :model-value="row.is_active"
@@ -240,6 +290,7 @@
                 <span>{{ row.last_login_at ? formatShort(row.last_login_at) : '从未登录' }}</span>
               </div>
               <div class="account-card-ops">
+                <el-button size="small" @click="openRateDialog(row)">改分红</el-button>
                 <el-button size="small" @click="startEditName(row)">改显示名</el-button>
                 <el-button size="small" @click="openReset(row)">重置密码</el-button>
               </div>
@@ -317,10 +368,53 @@
         <el-form-item label="初始密码" required>
           <el-input v-model="accountForm.password" type="password" show-password autocomplete="off" />
         </el-form-item>
+        <el-form-item label="分红比例">
+          <el-input
+            v-model="accountForm.dividend_rate"
+            placeholder="留空则跟随全店默认"
+            autocomplete="off"
+          >
+            <template #suffix>% · 当前全店默认 {{ form.dividend_rate }}%</template>
+          </el-input>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="accountVisible = false">取消</el-button>
         <el-button type="primary" :loading="accountSaving" @click="createAccount">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="rateVisible" title="设置分红比例" width="420px" :close-on-click-modal="false">
+      <div class="reset-who">
+        为 <b>{{ rateTarget?.display_name || rateTarget?.username }}</b>
+        （{{ rateTarget?.role === 'admin' ? '管理员' : '店员' }}）设置专属分红比例
+      </div>
+      <el-form label-width="92px">
+        <el-form-item label="分红比例">
+          <el-input
+            v-model="rateValue"
+            placeholder="0~100 整数，留空跟随全店默认"
+            autocomplete="off"
+            @keyup.enter="saveRate()"
+          >
+            <template #suffix>%</template>
+          </el-input>
+        </el-form-item>
+      </el-form>
+      <div class="campaign-tip">
+        留空或点击「恢复跟随默认」将使用全店默认比例（{{ form.dividend_rate }}%）。
+        仅管理员可见并可修改，店员在看板仅看到自己的比例与分红金额。
+      </div>
+      <template #footer>
+        <el-button
+          v-if="rateTarget?.dividend_rate_percent !== null && rateTarget?.dividend_rate_percent !== undefined"
+          :loading="rateSaving"
+          @click="saveRate(true)"
+        >
+          恢复跟随默认
+        </el-button>
+        <el-button @click="rateVisible = false">取消</el-button>
+        <el-button type="primary" :loading="rateSaving" @click="saveRate(false)">保存</el-button>
       </template>
     </el-dialog>
 
@@ -365,7 +459,7 @@
 </template>
 
 <script setup lang="ts">
-import { CircleCheck, Plus, Refresh, Warning } from '@element-plus/icons-vue'
+import { CircleCheck, Lock, Plus, Refresh, Warning } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, reactive, ref, watch } from 'vue'
 
@@ -393,7 +487,18 @@ const accounts = ref<AccountRow[]>([])
 const accountLoading = ref(false)
 const accountVisible = ref(false)
 const accountSaving = ref(false)
-const accountForm = reactive({ username: '', display_name: '', role: 'staff', password: '' })
+const accountForm = reactive({
+  username: '',
+  display_name: '',
+  role: 'staff',
+  password: '',
+  dividend_rate: '',
+})
+
+const rateVisible = ref(false)
+const rateTarget = ref<AccountRow | null>(null)
+const rateValue = ref('')
+const rateSaving = ref(false)
 
 const editingId = ref<number | null>(null)
 const editingName = ref('')
@@ -420,9 +525,15 @@ async function loadSettings() {
   form.last_tea = formatCents(data.last_tea_cents)
   form.low = formatCents(data.deposit_low_cents)
   form.high = formatCents(data.deposit_high_cents)
-  form.dividend_mode = data.dividend_mode
-  form.dividend_rate = String(data.dividend_rate_percent)
-  form.dividend_fixed = formatCents(data.dividend_fixed_cents)
+  if (data.dividend_mode !== undefined) {
+    form.dividend_mode = data.dividend_mode
+  }
+  if (data.dividend_rate_percent !== undefined) {
+    form.dividend_rate = String(data.dividend_rate_percent)
+  }
+  if (data.dividend_fixed_cents !== undefined) {
+    form.dividend_fixed = formatCents(data.dividend_fixed_cents)
+  }
 }
 
 async function saveSettings() {
@@ -550,17 +661,31 @@ async function removeCampaign(row: RechargeCampaign) {
   await loadCampaigns()
 }
 
+function parseOptionalRate(raw: string): number | null | 'invalid' {
+  const text = raw.trim()
+  if (!text) return null
+  const rate = Number(text)
+  if (!Number.isInteger(rate) || rate < 0 || rate > 100) return 'invalid'
+  return rate
+}
+
 function openCreateAccount() {
   accountForm.username = ''
   accountForm.display_name = ''
   accountForm.role = 'staff'
   accountForm.password = ''
+  accountForm.dividend_rate = ''
   accountVisible.value = true
 }
 
 async function createAccount() {
   if (!accountForm.username.trim() || !accountForm.password) {
     ElMessage.warning('用户名和密码都要填')
+    return
+  }
+  const rate = parseOptionalRate(accountForm.dividend_rate)
+  if (rate === 'invalid') {
+    ElMessage.warning('分红比例要填 0~100 的整数，或留空跟随全店默认')
     return
   }
   accountSaving.value = true
@@ -570,12 +695,42 @@ async function createAccount() {
       display_name: accountForm.display_name.trim(),
       role: accountForm.role,
       password: accountForm.password,
+      ...(rate !== null ? { dividend_rate_percent: rate } : {}),
     })
     ElMessage.success('账号已创建')
     accountVisible.value = false
     await loadAccounts()
   } finally {
     accountSaving.value = false
+  }
+}
+
+function openRateDialog(row: AccountRow) {
+  rateTarget.value = row
+  rateValue.value =
+    row.dividend_rate_percent !== null && row.dividend_rate_percent !== undefined
+      ? String(row.dividend_rate_percent)
+      : ''
+  rateVisible.value = true
+}
+
+async function saveRate(resetDefault = false) {
+  if (!rateTarget.value) return
+  const parsed = resetDefault ? null : parseOptionalRate(rateValue.value)
+  if (parsed === 'invalid') {
+    ElMessage.warning('分红比例要填 0~100 的整数，或留空恢复跟随全店默认')
+    return
+  }
+  rateSaving.value = true
+  try {
+    await accountApi.update(rateTarget.value.id, { dividend_rate_percent: parsed })
+    ElMessage.success(
+      parsed === null ? '已恢复跟随全店默认比例' : `分红比例已设为 ${parsed}%`,
+    )
+    rateVisible.value = false
+    await loadAccounts()
+  } finally {
+    rateSaving.value = false
   }
 }
 
@@ -653,6 +808,56 @@ onMounted(async () => {
 
 .small {
   font-size: 12px;
+}
+
+.tab-lock {
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.admin-scope-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid rgba(245, 181, 68, 0.35);
+  background: var(--app-warning-soft);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+}
+
+.scope-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(245, 181, 68, 0.22);
+  color: var(--el-color-warning);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--app-border);
+}
+
+.sub-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text-main);
+}
+
+.rate-custom-val {
+  color: var(--app-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .reset-who {

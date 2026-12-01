@@ -27,4 +27,6 @@ def operator_summary(
         date_from,
         date_to,
         use_summary_operator=not actual,
+        only_user_id=None if actor.is_admin else actor.id,
+        include_rate_meta=actor.is_admin,
     )

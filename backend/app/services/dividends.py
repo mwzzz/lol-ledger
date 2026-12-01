@@ -21,7 +21,7 @@ from app.models import (
 from app.serializers import user_brief
 from app.services import options
 from app.services.audit import write_audit
-from app.services.dividend_math import dividend_by_mode
+from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
 from app.services.players import clean_text
 from app.services.summary import parse_bounds
 from app.timeutil import bound_end_text_safe, bound_start_text_safe, now_text
@@ -149,11 +149,12 @@ def _aggregate(session: Session, merchant_id: int, start: str, end: str) -> tupl
         if user is None:
             continue
         tea = sum(_tea_of(game) for game in games)
+        user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
         pending = {
             "session_count": len(games),
             "player_times": sum(int(game.player_count or 0) for game in games),
             "tea_cents": tea,
-            "dividend_cents": dividend_by_mode(len(games), tea, mode, rate, fixed),
+            "dividend_cents": dividend_by_mode(len(games), tea, mode, user_rate, fixed),
         }
         result[user_id] = {
             "user": user_brief(user),

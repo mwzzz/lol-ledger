@@ -23,7 +23,7 @@ def list_users(
     session: Session = Depends(get_write_db),
 ) -> list[dict]:
     return [
-        user_service.user_row(user)
+        user_service.user_row(user, include_dividend_rate=True)
         for user in user_service.list_users(session, actor.merchant_id)
     ]
 
@@ -42,9 +42,10 @@ def create_user(
         password=payload.password,
         display_name=payload.display_name,
         role=payload.role,
+        dividend_rate_percent=payload.dividend_rate_percent,
         ip=client_ip(request),
     )
-    return user_service.user_row(user)
+    return user_service.user_row(user, include_dividend_rate=True)
 
 
 @router.patch("/{user_id}")
@@ -62,9 +63,11 @@ def update_user(
         display_name=payload.display_name,
         role=payload.role,
         is_active=payload.is_active,
+        dividend_rate_percent=payload.dividend_rate_percent,
+        update_dividend_rate="dividend_rate_percent" in payload.model_fields_set,
         ip=client_ip(request),
     )
-    return user_service.user_row(user)
+    return user_service.user_row(user, include_dividend_rate=True)
 
 
 @router.post("/{user_id}/password", status_code=204)

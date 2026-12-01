@@ -6,6 +6,12 @@ MODE_PERCENT = "percent"
 MODE_FIXED = "fixed"
 
 
+def effective_dividend_rate(user_rate: int | None, default_rate: int) -> int:
+    """个人分红比例优先；未单独设置（None）时回落到全店默认比例。"""
+    raw = default_rate if user_rate is None else user_rate
+    return min(100, max(0, int(raw)))
+
+
 def dividend_cents(tea_cents: int, rate_percent: int) -> int:
     """按茶水比例分红，按分计算，四舍五入到分。"""
     return (int(tea_cents) * int(rate_percent) + 50) // 100

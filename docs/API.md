@@ -84,9 +84,9 @@ Authorization: Bearer <access_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/users` | 本商家账号列表 |
-| POST | `/users` | `{username, password, display_name, role}`，自动归属当前商家 |
-| PATCH | `/users/{id}` | 改显示名 / 角色 / 启停；别家账号 404 |
+| GET | `/users` | 本商家账号列表，含个人分红比例 `dividend_rate_percent`（`null` 表示跟随全店默认） |
+| POST | `/users` | `{username, password, display_name, role, dividend_rate_percent?}`，自动归属当前商家 |
+| PATCH | `/users/{id}` | 改显示名 / 角色 / 启停 / 个人分红比例 `dividend_rate_percent`（传 `null` 恢复跟随默认）；别家账号 404 |
 | POST | `/users/{id}/password` | 重置密码；别家账号 404 |
 
 ## 玩家
@@ -157,10 +157,11 @@ Authorization: Bearer <access_token>
 | GET | `/records/operators` | 本店操作人（含已停用），供筛选下拉 |
 | GET | `/records/operator-summary` | `operator_id, date_from, date_to`；返回收押金、退押金、差额、笔数，划转不计入 |
 | GET | `/records/transfers/{group_id}` | 一笔划转的两条流水 |
-| GET | `/overview` | 现金押金合计、赠金合计、在用玩家、低押金人数、今日统计、最近 10 条 |
+| GET | `/overview` | 现金押金合计、赠金合计、在用玩家、低押金人数、今日统计、最近 10 条；非管理员会剔除 `today_operators`、`dividend_*` 与 `today.dividend_cents` |
 | GET | `/reconcile` | 对账，仅管理员；同时校验现金押金和赠金两条恒等式 |
-| GET | `/settings` | 读设置，含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents` |
+| GET | `/settings` | 读设置；管理员返回含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents`，店员仅返回基础门店与押金线设置（隐藏所有分红配置） |
 | PATCH | `/settings` | 改设置，仅管理员；`dividend_rate_percent` 0~100；`dividend_mode` 为 `percent`/`fixed`；`dividend_fixed_cents` 0~1000000，`fixed` 模式下必须大于 0 |
+| GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例，非管理员仅返回本人一行、本人汇总与本人实际生效 `dividend_rate_percent`（隐藏其他人数据、默认/自定义标识与全店默认比例） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |
 | POST | `/settings/recharge-campaigns` | 新增档位 `{threshold_cents, bonus_cents}`，仅管理员 |
 | PATCH | `/settings/recharge-campaigns/{id}` | 修改档位，仅管理员 |
