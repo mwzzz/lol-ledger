@@ -1,0 +1,536 @@
+"""小工具「报名名单」：多商家隔离、同店共享的可编辑报名表，支持自定义列与排序落库。"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.defaults import DEFAULT_ROSTER_TITLE
+from app.deps import Actor
+from app.errors import AppError, NotFoundError
+from app.models import RosterConfig, RosterEntry
+from app.services.audit import write_audit
+from app.timeutil import now_text
+
+MAX_ENTRIES = 500
+MAX_EXTRA_COLUMNS = 15
+MAX_CELL_LEN = 120
+RESERVED_COLUMN_LABELS = {"序号", "游戏 id", "游戏id", "段位", "位置", "操作"}
+
+_LP_RE = re.compile(r"(\d+)\s*分")
+_NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_NUM_UNIT_RE = re.compile(r"^([+-]?\d+(?:\.\d+)?)\s*(?:分|pt|pts|分值)?$", re.IGNORECASE)
+
+
+def _parse_columns(raw: str | None) -> list[dict[str, str]]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    result: list[dict[str, str]] = []
+    for item in data:
+        if isinstance(item, dict):
+            key = str(item.get("key") or "").strip()
+            label = str(item.get("label") or "").strip()
+            if key and label:
+                result.append({"key": key, "label": label})
+    return result
+
+
+def _parse_extra_values(raw: str | None) -> dict[str, str]:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if v is not None}
+
+
+def _dump_json(obj: object) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _clean_text(value: str | None, limit: int, field: str) -> str:
+    text = (value or "").strip()
+    if len(text) > limit:
+        raise AppError(f"{field}不能超过 {limit} 个字")
+    return text
+
+
+def _clean_required(value: str | None, limit: int, field: str) -> str:
+    text = _clean_text(value, limit, field)
+    if not text:
+        raise AppError(f"{field}不能为空")
+    return text
+
+
+def _entry_row(row: RosterEntry, valid_keys: set[str]) -> dict:
+    raw_extra = _parse_extra_values(row.extra_values)
+    extra = {k: raw_extra.get(k, "") for k in valid_keys}
+    return {
+        "id": row.id,
+        "sort_order": row.sort_order,
+        "game_id": row.game_id,
+        "rank_text": row.rank_text,
+        "role_text": row.role_text,
+        "extra_values": extra,
+        "updated_at": row.updated_at,
+    }
+
+
+def _ensure_config(session: Session, merchant_id: int) -> RosterConfig:
+    cfg = session.get(RosterConfig, merchant_id)
+    if cfg is None:
+        cfg = RosterConfig(
+            merchant_id=merchant_id,
+            title=DEFAULT_ROSTER_TITLE,
+            extra_columns="[]",
+            updated_at=now_text(),
+        )
+        session.add(cfg)
+        session.flush()
+    return cfg
+
+
+def get_roster(session: Session, merchant_id: int) -> dict:
+    cfg = session.get(RosterConfig, merchant_id)
+    title = cfg.title if cfg is not None else DEFAULT_ROSTER_TITLE
+    columns = _parse_columns(cfg.extra_columns if cfg is not None else "[]")
+    valid_keys = {c["key"] for c in columns}
+    rows = session.scalars(
+        select(RosterEntry)
+        .where(RosterEntry.merchant_id == merchant_id)
+        .order_by(RosterEntry.sort_order, RosterEntry.id)
+    ).all()
+    return {
+        "title": title,
+        "extra_columns": columns,
+        "entries": [_entry_row(row, valid_keys) for row in rows],
+    }
+
+
+def update_title(session: Session, actor: Actor, title: str, *, ip: str = "") -> dict:
+    cleaned = _clean_required(title, 64, "名单标题")
+    cfg = _ensure_config(session, actor.merchant_id)
+    old = cfg.title
+    cfg.title = cleaned
+    cfg.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_title_update",
+        target_type="roster_config",
+        target_id=actor.merchant_id,
+        detail=f"报名名单标题：{old} → {cleaned}",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)
+
+
+def _validate_column_label(
+    label: str, existing: list[dict[str, str]], *, ignore_key: str | None = None
+) -> str:
+    cleaned = _clean_required(label, 32, "列名")
+    if cleaned.lower() in RESERVED_COLUMN_LABELS:
+        raise AppError("不能与内置列名重复")
+    for col in existing:
+        if col["key"] != ignore_key and col["label"].lower() == cleaned.lower():
+            raise AppError(f"列「{cleaned}」已经存在了")
+    return cleaned
+
+
+def add_column(session: Session, actor: Actor, label: str, *, ip: str = "") -> dict:
+    cfg = _ensure_config(session, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns)
+    if len(columns) >= MAX_EXTRA_COLUMNS:
+        raise AppError(f"最多新增 {MAX_EXTRA_COLUMNS} 个自定义列")
+    cleaned = _validate_column_label(label, columns)
+    existing_keys = {c["key"] for c in columns}
+    key = f"col_{secrets.token_hex(4)}"
+    while key in existing_keys:
+        key = f"col_{secrets.token_hex(4)}"
+    columns.append({"key": key, "label": cleaned})
+    cfg.extra_columns = _dump_json(columns)
+    cfg.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_column_add",
+        target_type="roster_config",
+        target_id=key,
+        detail=f"报名名单新增列：{cleaned}",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)
+
+
+def rename_column(
+    session: Session, actor: Actor, col_key: str, label: str, *, ip: str = ""
+) -> dict:
+    cfg = _ensure_config(session, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns)
+    target = next((c for c in columns if c["key"] == col_key), None)
+    if target is None:
+        raise NotFoundError("找不到这个自定义列")
+    cleaned = _validate_column_label(label, columns, ignore_key=col_key)
+    old = target["label"]
+    target["label"] = cleaned
+    cfg.extra_columns = _dump_json(columns)
+    cfg.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_column_rename",
+        target_type="roster_config",
+        target_id=col_key,
+        detail=f"报名名单列改名：{old} → {cleaned}",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)
+
+
+def delete_column(
+    session: Session, actor: Actor, col_key: str, *, ip: str = ""
+) -> dict:
+    cfg = _ensure_config(session, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns)
+    target = next((c for c in columns if c["key"] == col_key), None)
+    if target is None:
+        raise NotFoundError("找不到这个自定义列")
+    removed_label = target["label"]
+    columns = [c for c in columns if c["key"] != col_key]
+    stamp = now_text()
+    cfg.extra_columns = _dump_json(columns)
+    cfg.updated_at = stamp
+
+    rows = session.scalars(
+        select(RosterEntry).where(RosterEntry.merchant_id == actor.merchant_id)
+    ).all()
+    for row in rows:
+        extra = _parse_extra_values(row.extra_values)
+        if col_key in extra:
+            extra.pop(col_key, None)
+            row.extra_values = _dump_json(extra)
+            row.updated_at = stamp
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_column_delete",
+        target_type="roster_config",
+        target_id=col_key,
+        detail=f"报名名单删除列：{removed_label}",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)
+
+
+def _get_entry(session: Session, entry_id: int, merchant_id: int) -> RosterEntry:
+    row = session.scalar(
+        select(RosterEntry).where(
+            RosterEntry.id == entry_id, RosterEntry.merchant_id == merchant_id
+        )
+    )
+    if row is None:
+        raise NotFoundError("找不到这条报名记录")
+    return row
+
+
+def _sanitize_extra(
+    extra_values: dict[str, str] | None, valid_keys: set[str]
+) -> dict[str, str]:
+    if not extra_values:
+        return {}
+    result: dict[str, str] = {}
+    for k, v in extra_values.items():
+        if k not in valid_keys:
+            continue
+        text = _clean_text(str(v), MAX_CELL_LEN, "单元格内容")
+        if text:
+            result[k] = text
+    return result
+
+
+def create_entry(
+    session: Session,
+    actor: Actor,
+    *,
+    game_id: str = "",
+    rank_text: str = "",
+    role_text: str = "",
+    extra_values: dict[str, str] | None = None,
+    ip: str = "",
+) -> dict:
+    count = int(
+        session.scalar(
+            select(func.count())
+            .select_from(RosterEntry)
+            .where(RosterEntry.merchant_id == actor.merchant_id)
+        )
+        or 0
+    )
+    if count >= MAX_ENTRIES:
+        raise AppError(f"报名名单最多 {MAX_ENTRIES} 行")
+
+    cfg = session.get(RosterConfig, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns if cfg is not None else "[]")
+    valid_keys = {c["key"] for c in columns}
+
+    max_order = session.scalar(
+        select(func.max(RosterEntry.sort_order)).where(
+            RosterEntry.merchant_id == actor.merchant_id
+        )
+    )
+    next_order = 0 if max_order is None else int(max_order) + 1
+    stamp = now_text()
+    row = RosterEntry(
+        merchant_id=actor.merchant_id,
+        sort_order=next_order,
+        game_id=_clean_text(game_id, 80, "游戏 ID"),
+        rank_text=_clean_text(rank_text, 40, "段位"),
+        role_text=_clean_text(role_text, 80, "位置"),
+        extra_values=_dump_json(_sanitize_extra(extra_values, valid_keys)),
+        created_at=stamp,
+        updated_at=stamp,
+    )
+    session.add(row)
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_entry_create",
+        target_type="roster_entry",
+        target_id=row.id,
+        detail=f"报名名单新增：{row.game_id or '（空行）'}",
+        ip=ip,
+    )
+    return _entry_row(row, valid_keys)
+
+
+def update_entry(
+    session: Session,
+    actor: Actor,
+    entry_id: int,
+    *,
+    game_id: str | None = None,
+    rank_text: str | None = None,
+    role_text: str | None = None,
+    extra_values: dict[str, str] | None = None,
+    ip: str = "",
+) -> dict:
+    row = _get_entry(session, entry_id, actor.merchant_id)
+    cfg = session.get(RosterConfig, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns if cfg is not None else "[]")
+    valid_keys = {c["key"] for c in columns}
+
+    if game_id is not None:
+        row.game_id = _clean_text(game_id, 80, "游戏 ID")
+    if rank_text is not None:
+        row.rank_text = _clean_text(rank_text, 40, "段位")
+    if role_text is not None:
+        row.role_text = _clean_text(role_text, 80, "位置")
+    if extra_values is not None:
+        merged = _parse_extra_values(row.extra_values)
+        for k, v in extra_values.items():
+            if k not in valid_keys:
+                continue
+            text = _clean_text(str(v), MAX_CELL_LEN, "单元格内容")
+            if text:
+                merged[k] = text
+            else:
+                merged.pop(k, None)
+        merged = {k: v for k, v in merged.items() if k in valid_keys and v}
+        row.extra_values = _dump_json(merged)
+
+    row.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_entry_update",
+        target_type="roster_entry",
+        target_id=row.id,
+        detail=f"报名名单更新：{row.game_id or f'#{row.id}'}",
+        ip=ip,
+    )
+    return _entry_row(row, valid_keys)
+
+
+def delete_entry(
+    session: Session, actor: Actor, entry_id: int, *, ip: str = ""
+) -> dict:
+    row = _get_entry(session, entry_id, actor.merchant_id)
+    label = row.game_id or f"#{row.id}"
+    session.delete(row)
+    session.flush()
+    remaining = session.scalars(
+        select(RosterEntry)
+        .where(RosterEntry.merchant_id == actor.merchant_id)
+        .order_by(RosterEntry.sort_order, RosterEntry.id)
+    ).all()
+    for order, item in enumerate(remaining):
+        item.sort_order = order
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_entry_delete",
+        target_type="roster_entry",
+        target_id=entry_id,
+        detail=f"报名名单删除：{label}",
+        ip=ip,
+    )
+    return {"ok": True}
+
+
+def rank_score(rank_str: str) -> int:
+    """与原版极光杯名单一致的段位评分，用于从高到低排序。"""
+    s = (
+        (rank_str or "")
+        .strip()
+        .replace("一", "1")
+        .replace("二", "2")
+        .replace("两", "2")
+        .replace("三", "3")
+        .replace("四", "4")
+    )
+    if not s:
+        return -1
+    if "千分" in s or "王者" in s:
+        return 10000
+    lp_match = _LP_RE.search(s)
+    if lp_match:
+        return 5000 + int(lp_match.group(1))
+    if "宗师" in s:
+        return 5400
+    if "大师" in s:
+        return 5000
+    if "钻" in s:
+        if "1" in s:
+            return 4400
+        if "2-3" in s or "23" in s:
+            return 4250
+        if "2" in s:
+            return 4300
+        if "3" in s:
+            return 4200
+        if "4" in s:
+            return 4100
+        return 4050
+    if "翡翠" in s:
+        if "1" in s:
+            return 3400
+        if "2" in s:
+            return 3300
+        if "3" in s:
+            return 3200
+        if "4" in s:
+            return 3100
+        return 3050
+    if "白金" in s or "铂金" in s:
+        if "1" in s:
+            return 2400
+        if "2" in s:
+            return 2300
+        if "3" in s:
+            return 2200
+        if "4" in s:
+            return 2100
+        return 2050
+    if "黄金" in s:
+        if "1" in s:
+            return 1400
+        if "2" in s:
+            return 1300
+        if "3" in s:
+            return 1200
+        if "4" in s:
+            return 1100
+        return 1050
+    if "白银" in s:
+        return 500
+    if "青铜" in s:
+        return 200
+    if "黑铁" in s:
+        return 100
+    return 0
+
+
+def _custom_col_sort_key(value: str) -> tuple[int, float, str]:
+    """自定义列降序排序键：数值优先（按大小），其次非空文本，最后空值。"""
+    text = (value or "").strip()
+    if not text:
+        return (0, 0.0, "")
+    if _NUM_RE.match(text):
+        return (2, float(text), "")
+    unit_match = _NUM_UNIT_RE.match(text)
+    if unit_match:
+        return (2, float(unit_match.group(1)), "")
+    return (1, 0.0, text.lower())
+
+
+def sort_entries(
+    session: Session, actor: Actor, by: str, *, ip: str = ""
+) -> dict:
+    key = (by or "").strip()
+    cfg = session.get(RosterConfig, actor.merchant_id)
+    columns = _parse_columns(cfg.extra_columns if cfg is not None else "[]")
+    col_map = {c["key"]: c["label"] for c in columns}
+
+    if key != "rank" and key not in col_map:
+        raise AppError("不支持的排序字段")
+
+    rows = list(
+        session.scalars(
+            select(RosterEntry)
+            .where(RosterEntry.merchant_id == actor.merchant_id)
+            .order_by(RosterEntry.sort_order, RosterEntry.id)
+        )
+    )
+    if key == "rank":
+        rows.sort(key=lambda r: rank_score(r.rank_text), reverse=True)
+        label = "段位"
+    else:
+        rows.sort(
+            key=lambda r: _custom_col_sort_key(
+                _parse_extra_values(r.extra_values).get(key, "")
+            ),
+            reverse=True,
+        )
+        label = col_map[key]
+
+    for order, item in enumerate(rows):
+        item.sort_order = order
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_sort",
+        target_type="roster_config",
+        target_id=key,
+        detail=f"报名名单按「{label}」排序",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)

@@ -287,6 +287,8 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             continue
         if version < 10 and ("tool_lists" in statement or "tool_items" in statement):
             continue
+        if version < 19 and ("roster_configs" in statement or "roster_entries" in statement):
+            continue
         if version < 7 and "queue_entries" in statement:
             continue
         if version < 9 and "zj_" in statement:
@@ -642,6 +644,8 @@ def test_upgrade_v9_adds_tool_lists(tmp_path) -> None:
         try:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             assert _table_exists(path, "tool_lists")
+            assert _table_exists(path, "roster_configs")
+            assert _table_exists(path, "roster_entries")
             assert _table_exists(path, "tool_items")
             names = [
                 row[0]
@@ -1112,6 +1116,59 @@ def test_upgrade_v17_adds_summary_operator_id(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v18_to_v19_seeds_jiguang_only(tmp_path) -> None:
+    """v18 → v19：新增报名名单表，且只对「极光电竞」预置 54 条初始名单，其他商家留空。"""
+    path = tmp_path / "v18_roster.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(18)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 18")
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (2, '面包人', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert _table_exists(path, "roster_configs")
+            assert _table_exists(path, "roster_entries")
+            assert conn.execute(
+                "SELECT title FROM roster_configs WHERE merchant_id = 1"
+            ).fetchone() == ("极光杯 S2 报名名单",)
+            assert conn.execute(
+                "SELECT COUNT(*) FROM roster_entries WHERE merchant_id = 1"
+            ).fetchone()[0] == 54
+            assert conn.execute(
+                "SELECT game_id, rank_text FROM roster_entries WHERE merchant_id = 1 ORDER BY sort_order LIMIT 1"
+            ).fetchone() == ("yuumi", "千分")
+            assert conn.execute(
+                "SELECT COUNT(*) FROM roster_entries WHERE merchant_id = 2"
+            ).fetchone()[0] == 0
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v19-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v19-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1132,6 +1189,8 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "dividend_settlement_batches")
             assert _table_exists(path, "queue_entries")
             assert _table_exists(path, "tool_lists")
+            assert _table_exists(path, "roster_configs")
+            assert _table_exists(path, "roster_entries")
             assert conn.execute("SELECT COUNT(*) FROM tool_lists").fetchone()[0] == 4
             assert conn.execute("SELECT COUNT(*) FROM tool_items").fetchone()[0] == 17
             assert _table_exists(path, "zj_users")

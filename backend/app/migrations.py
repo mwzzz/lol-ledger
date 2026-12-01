@@ -40,7 +40,13 @@ from datetime import datetime
 from pathlib import Path
 
 from app import db
-from app.defaults import DEFAULT_TOOL_LISTS
+from app.defaults import (
+    DEFAULT_ROSTER_TITLE,
+    DEFAULT_TOOL_LISTS,
+    JIGUANG_MERCHANT_NAME,
+    JIGUANG_ROSTER_TITLE,
+    JIGUANG_S2_ROSTER_ENTRIES,
+)
 from app.timeutil import (
     bound_end_text_safe,
     bound_start_text_safe,
@@ -49,7 +55,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -365,6 +371,35 @@ TOOL_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 小工具：报名名单（v19）
+ROSTER_STATEMENTS: tuple[str, ...] = (
+    f"""
+    CREATE TABLE IF NOT EXISTS roster_configs (
+        merchant_id   INTEGER PRIMARY KEY REFERENCES merchants(id),
+        title         TEXT    NOT NULL DEFAULT '{DEFAULT_ROSTER_TITLE}',
+        extra_columns TEXT    NOT NULL DEFAULT '[]',
+        updated_at    TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS roster_entries (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id  INTEGER NOT NULL REFERENCES merchants(id),
+        sort_order   INTEGER NOT NULL DEFAULT 0,
+        game_id      TEXT    NOT NULL DEFAULT '',
+        rank_text    TEXT    NOT NULL DEFAULT '',
+        role_text    TEXT    NOT NULL DEFAULT '',
+        extra_values TEXT    NOT NULL DEFAULT '{}',
+        created_at   TEXT    NOT NULL,
+        updated_at   TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_roster_entries_merchant
+        ON roster_entries(merchant_id, sort_order, id)
+    """,
+)
+
 # 玩家赠金与充值活动（v12）、撤销加赠金（v13）、红冲撤回场次（v16）
 LEDGER_TABLE_STATEMENT = """
 CREATE TABLE IF NOT EXISTS ledger (
@@ -564,6 +599,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     SALARY_PAYMENT_TABLE,
     *QUEUE_STATEMENTS,
     *TOOL_STATEMENTS,
+    *ROSTER_STATEMENTS,
     *RECHARGE_CAMPAIGN_STATEMENTS,
 )
 
@@ -880,6 +916,7 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
         merchant_id = _insert_merchant(conn, DEFAULT_MERCHANT_NAME)
         _seed_settings(conn, merchant_id)
         _seed_tool_lists(conn)
+        _seed_jiguang_roster(conn)
         platform_id = _ensure_platform_merchant(conn)
         for statement in (
             INDEX_STATEMENTS
@@ -957,6 +994,7 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
             conn.execute(statement)
+        _seed_jiguang_roster(conn)
 
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         _assert_foreign_keys(conn)
@@ -1708,6 +1746,60 @@ def _upgrade_v17_to_v18(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _seed_jiguang_roster(conn: sqlite3.Connection) -> None:
+    """v19：仅对「极光电竞」预置极光杯 S2 的 54 条初始报名名单，其他商家不预置。"""
+    row = conn.execute(
+        "SELECT id FROM merchants WHERE name = ? AND is_system = 0",
+        (JIGUANG_MERCHANT_NAME,),
+    ).fetchone()
+    if row is None:
+        return
+    merchant_id = int(row[0])
+    stamp = now_text()
+    conn.execute(
+        "INSERT OR IGNORE INTO roster_configs (merchant_id, title, extra_columns, updated_at) "
+        "VALUES (?, ?, '[]', ?)",
+        (merchant_id, JIGUANG_ROSTER_TITLE, stamp),
+    )
+    has_entries = conn.execute(
+        "SELECT 1 FROM roster_entries WHERE merchant_id = ? LIMIT 1",
+        (merchant_id,),
+    ).fetchone()
+    if has_entries is not None:
+        return
+    conn.executemany(
+        "INSERT INTO roster_entries "
+        "(merchant_id, sort_order, game_id, rank_text, role_text, extra_values, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, '{}', ?, ?)",
+        [
+            (merchant_id, idx, game_id, rank_text, role_text, stamp, stamp)
+            for idx, (game_id, rank_text, role_text) in enumerate(
+                JIGUANG_S2_ROSTER_ENTRIES
+            )
+        ],
+    )
+
+
+def _upgrade_v18_to_v19(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v19：新增小工具「报名名单」（roster_configs + roster_entries），仅新增表，非破坏。"""
+    _backup(conn, db_path, "pre-v19")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for statement in ROSTER_STATEMENTS:
+            conn.execute(statement)
+        _seed_jiguang_roster(conn)
+        conn.execute("PRAGMA user_version = 19")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v18 → v19 迁移完成：小工具报名名单表就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -1754,6 +1846,8 @@ def ensure_schema() -> None:
             _upgrade_v16_to_v17(conn, path)
         if version < 18:
             _upgrade_v17_to_v18(conn, path)
+        if version < 19:
+            _upgrade_v18_to_v19(conn, path)
     finally:
         conn.close()
 

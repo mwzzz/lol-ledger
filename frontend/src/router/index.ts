@@ -95,6 +95,11 @@ const router = createRouter({
           component: () => import('@/views/NameListView.vue'),
         },
         {
+          path: 'tools/roster',
+          name: 'roster',
+          component: () => import('@/views/RosterView.vue'),
+        },
+        {
           path: 'platform',
           name: 'platform',
           component: () => import('@/views/PlatformView.vue'),

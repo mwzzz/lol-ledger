@@ -36,6 +36,20 @@
         <el-icon class="tool-go"><ArrowRight /></el-icon>
       </button>
 
+      <button class="tool-card" type="button" @click="router.push({ name: 'roster' })">
+        <div class="tool-icon roster">
+          <el-icon><Trophy /></el-icon>
+        </div>
+        <div class="tool-body">
+          <div class="tool-title">
+            报名名单
+            <span class="tool-badge">已上线</span>
+          </div>
+          <p class="tool-desc">比赛 / 活动报名表，支持段位高亮、自定义列（如积分）、排序与导出。</p>
+        </div>
+        <el-icon class="tool-go"><ArrowRight /></el-icon>
+      </button>
+
       <div class="tool-card ghost">
         <div class="tool-icon"><el-icon><Plus /></el-icon></div>
         <div class="tool-body">
@@ -48,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, Notebook, Plus, Tickets } from '@element-plus/icons-vue'
+import { ArrowRight, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -114,6 +128,11 @@ const router = useRouter()
 .tool-icon.names {
   background: var(--app-success-soft);
   color: var(--el-color-success);
+}
+
+.tool-icon.roster {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
 }
 
 .tool-body {

@@ -14,6 +14,7 @@ from app.api import (
     players,
     queue,
     records,
+    roster,
     salary,
     sessions,
     settings as settings_api,
@@ -38,6 +39,7 @@ api_router.include_router(records.router)
 api_router.include_router(overview.router)
 api_router.include_router(queue.router)
 api_router.include_router(tool_lists.router)
+api_router.include_router(roster.router)
 api_router.include_router(settings_api.router)
 api_router.include_router(ai.router)
 api_router.include_router(zj.router)

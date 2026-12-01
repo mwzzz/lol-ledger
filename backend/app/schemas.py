@@ -255,3 +255,32 @@ class ZjUserUpdateIn(BaseModel):
 class ZjQuotaGrantIn(BaseModel):
     delta: int = Field(ge=-100_000, le=100_000)
     note: str = Field(default="", max_length=200)
+
+
+# ---------------- 小工具：报名名单 ----------------
+
+
+class RosterTitleUpdateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=64)
+
+
+class RosterColumnIn(BaseModel):
+    label: str = Field(min_length=1, max_length=32)
+
+
+class RosterEntryCreateIn(BaseModel):
+    game_id: str = Field(default="", max_length=80)
+    rank_text: str = Field(default="", max_length=40)
+    role_text: str = Field(default="", max_length=80)
+    extra_values: dict[str, str] = Field(default_factory=dict)
+
+
+class RosterEntryUpdateIn(BaseModel):
+    game_id: str | None = Field(default=None, max_length=80)
+    rank_text: str | None = Field(default=None, max_length=40)
+    role_text: str | None = Field(default=None, max_length=80)
+    extra_values: dict[str, str] | None = None
+
+
+class RosterSortIn(BaseModel):
+    by: str = Field(min_length=1, max_length=64)

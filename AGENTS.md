@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v18**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v19**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`deploy/`、`docs/`
 
@@ -97,7 +97,7 @@ cd frontend && npm run typecheck && npm run build
 ## 小工具约定
 
 `frontend/src/views/ToolsView.vue` 是工具入口，加新工具 = 加一张卡片 + 一个 `/tools/xxx` 路由 + 一个 `services/xxx.py`。
-已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）。
+已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）、报名名单（`/tools/roster`）。
 
 ## 文档索引
 

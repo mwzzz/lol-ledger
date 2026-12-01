@@ -22,6 +22,8 @@ import type {
   PreviewPayload,
   RechargeCampaign,
   ReconcilePayload,
+  RosterEntry,
+  RosterPayload,
   SalaryPreview,
   SalaryPayResult,
   SalaryNextWindow,
@@ -246,6 +248,43 @@ export const toolListApi = {
     http
       .post(`/tools/name-lists/${listId}/items/${itemId}/move`, { direction })
       .then((res) => res.data as ToolItemRow),
+}
+
+export const rosterApi = {
+  get: () => http.get('/tools/roster').then((res) => res.data as RosterPayload),
+  updateTitle: (title: string) =>
+    http.patch('/tools/roster/title', { title }).then((res) => res.data as RosterPayload),
+  addColumn: (label: string) =>
+    http.post('/tools/roster/columns', { label }).then((res) => res.data as RosterPayload),
+  renameColumn: (colKey: string, label: string) =>
+    http
+      .patch(`/tools/roster/columns/${encodeURIComponent(colKey)}`, { label })
+      .then((res) => res.data as RosterPayload),
+  deleteColumn: (colKey: string) =>
+    http
+      .delete(`/tools/roster/columns/${encodeURIComponent(colKey)}`)
+      .then((res) => res.data as RosterPayload),
+  createEntry: (payload: {
+    game_id?: string
+    rank_text?: string
+    role_text?: string
+    extra_values?: Record<string, string>
+  } = {}) => http.post('/tools/roster/entries', payload).then((res) => res.data as RosterEntry),
+  updateEntry: (
+    entryId: number,
+    payload: {
+      game_id?: string
+      rank_text?: string
+      role_text?: string
+      extra_values?: Record<string, string>
+    },
+  ) =>
+    http
+      .patch(`/tools/roster/entries/${entryId}`, payload)
+      .then((res) => res.data as RosterEntry),
+  deleteEntry: (entryId: number) => http.delete(`/tools/roster/entries/${entryId}`),
+  sort: (by: string) =>
+    http.post('/tools/roster/sort', { by }).then((res) => res.data as RosterPayload),
 }
 
 export const queueApi = {

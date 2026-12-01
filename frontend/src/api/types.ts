@@ -52,6 +52,27 @@ export interface ToolListsPayload {
   lists: ToolListRow[]
 }
 
+export interface RosterColumn {
+  key: string
+  label: string
+}
+
+export interface RosterEntry {
+  id: number
+  sort_order: number
+  game_id: string
+  rank_text: string
+  role_text: string
+  extra_values: Record<string, string>
+  updated_at: string
+}
+
+export interface RosterPayload {
+  title: string
+  extra_columns: RosterColumn[]
+  entries: RosterEntry[]
+}
+
 export type QueueStatus = 'waiting' | 'playing' | 'done' | 'cancelled'
 
 export interface QueueEntry {

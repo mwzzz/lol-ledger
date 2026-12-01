@@ -479,3 +479,32 @@ class ZjGrant(Base):
     created_at: Mapped[str] = mapped_column(String(40))
 
     operator: Mapped[User | None] = relationship(User, lazy="joined")
+
+
+class RosterConfig(Base):
+    """小工具「报名名单」每商家配置：页内标题与自定义列定义。"""
+
+    __tablename__ = "roster_configs"
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchants.id"), primary_key=True
+    )
+    title: Mapped[str] = mapped_column(String(64), default="报名名单")
+    extra_columns: Mapped[str] = mapped_column(Text, default="[]")
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class RosterEntry(Base):
+    """小工具「报名名单」单条报名记录：固定三列 + 自定义列 JSON。"""
+
+    __tablename__ = "roster_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    game_id: Mapped[str] = mapped_column(String(80), default="")
+    rank_text: Mapped[str] = mapped_column(String(40), default="")
+    role_text: Mapped[str] = mapped_column(String(80), default="")
+    extra_values: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))

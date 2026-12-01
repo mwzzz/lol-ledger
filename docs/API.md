@@ -193,6 +193,20 @@ Authorization: Bearer <access_token>
 
 新商家会自动预置「打手 / 免茶水 / 每天up / 免押金」四类及条目。
 
+## 小工具 · 报名名单（店员和管理员都可用）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/tools/roster` | 读取本店报名名单 `{title, extra_columns, entries}`（按 `sort_order` 排好） |
+| PATCH | `/tools/roster/title` | `{title}` 修改页内标题 |
+| POST | `/tools/roster/columns` | `{label}` 新增自定义列（如「积分」），重名或与内置列冲突返回 400 |
+| PATCH | `/tools/roster/columns/{col_key}` | `{label}` 重命名自定义列 |
+| DELETE | `/tools/roster/columns/{col_key}` | 删除自定义列，同步清理各行该列数据 |
+| POST | `/tools/roster/entries` | `{game_id?, rank_text?, role_text?, extra_values?}` 新增一行 |
+| PATCH | `/tools/roster/entries/{id}` | 行内编辑更新（支持更新固定三列和 `extra_values`） |
+| DELETE | `/tools/roster/entries/{id}` | 删除一行并重排 `sort_order` |
+| POST | `/tools/roster/sort` | `{by}` 按段位（`by="rank"`）或任意自定义列（`by=col_key`，数字优先按数值降序）排序并落库同步全店 |
+
 ## 时间参数（重要）
 
 `date_from` / `date_to` 同时接受三种写法，后端统一成带 `+08:00` 的闭区间：
