@@ -150,7 +150,7 @@ def list_users(session: Session, merchant_id: int) -> list[User]:
         session.scalars(
             select(User)
             .where(User.merchant_id == merchant_id, User.is_superadmin.is_(False))
-            .order_by(User.id)
+            .order_by(User.is_active.desc(), User.id.asc())
         )
     )
 

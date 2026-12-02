@@ -182,7 +182,7 @@
         </div>
 
         <div class="panel desktop-only">
-          <el-table v-loading="accountLoading" :data="accounts">
+          <el-table v-loading="accountLoading" :data="accounts" :row-class-name="accountRowClass">
             <el-table-column label="用户名" min-width="150">
               <template #default="{ row }">
                 <span class="cell-main">{{ row.username }}</span>
@@ -243,7 +243,12 @@
 
         <div class="mobile-only">
           <div v-loading="accountLoading" class="account-cards">
-            <div v-for="row in accounts" :key="row.id" class="account-card">
+            <div
+              v-for="row in accounts"
+              :key="row.id"
+              class="account-card"
+              :class="{ 'is-inactive-card': !row.is_active }"
+            >
               <div class="account-card-head">
                 <div>
                   <div class="cell-main">{{ row.username }}</div>
@@ -746,6 +751,10 @@ async function saveName(row: AccountRow) {
   await loadAccounts()
 }
 
+function accountRowClass({ row }: { row: AccountRow }) {
+  return row.is_active ? '' : 'is-inactive-row'
+}
+
 async function toggleActive(row: AccountRow, value: boolean) {
   try {
     await accountApi.update(row.id, { is_active: value })
@@ -955,6 +964,11 @@ onMounted(async () => {
   background: var(--app-bg-panel);
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-md);
+}
+
+.is-inactive-card,
+:deep(.is-inactive-row) {
+  opacity: 0.55;
 }
 
 .account-card-head {

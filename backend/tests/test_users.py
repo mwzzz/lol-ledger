@@ -167,3 +167,71 @@ def test_admin_manages_per_user_dividend_rate(client, admin_headers, admin, staf
     assert listed[admin["id"]]["dividend_rate_percent"] == 70
     assert listed[staff["id"]]["dividend_rate_percent"] is None
     assert listed[created.json()["id"]]["dividend_rate_percent"] == 65
+
+
+def test_disabled_accounts_sorted_after_active(
+    client, superadmin_headers, admin_headers, admin, staff
+) -> None:
+    s1 = client.post(
+        "/api/v1/users",
+        json={"username": "sort_s1", "password": DEFAULT_PASSWORD, "role": "staff"},
+        headers=admin_headers,
+    ).json()
+    s2 = client.post(
+        "/api/v1/users",
+        json={"username": "sort_s2", "password": DEFAULT_PASSWORD, "role": "staff"},
+        headers=admin_headers,
+    ).json()
+
+    # 停用 id 较小的 staff 与 s1，保留 admin 和 s2 启用
+    assert (
+        client.patch(
+            f"/api/v1/users/{staff['id']}",
+            json={"is_active": False},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/v1/users/{s1['id']}",
+            json={"is_active": False},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    expected = [admin["id"], s2["id"], staff["id"], s1["id"]]
+    assert [u["id"] for u in client.get("/api/v1/users", headers=admin_headers).json()] == expected
+    assert [
+        u["id"] for u in client.get("/api/v1/records/operators", headers=admin_headers).json()
+    ] == expected
+    assert [
+        u["id"]
+        for u in client.get(
+            f"/api/v1/platform/merchants/{admin['merchant_id']}/users",
+            headers=superadmin_headers,
+        ).json()
+    ] == expected
+
+    # 重新启用 staff 后，按启用组内 id 升序回到 s2 之前，s1 仍在最后
+    assert (
+        client.patch(
+            f"/api/v1/users/{staff['id']}",
+            json={"is_active": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    expected_re_enabled = [admin["id"], staff["id"], s2["id"], s1["id"]]
+    assert [u["id"] for u in client.get("/api/v1/users", headers=admin_headers).json()] == expected_re_enabled
+    assert [
+        u["id"] for u in client.get("/api/v1/records/operators", headers=admin_headers).json()
+    ] == expected_re_enabled
+    assert [
+        u["id"]
+        for u in client.get(
+            f"/api/v1/platform/merchants/{admin['merchant_id']}/users",
+            headers=superadmin_headers,
+        ).json()
+    ] == expected_re_enabled

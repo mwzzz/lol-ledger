@@ -176,7 +176,12 @@
         <span class="muted small">停用账号会立即踢下线；改密码需要重新登录</span>
       </div>
 
-      <el-table v-loading="accountLoading" :data="accounts" empty-text="还没有账号">
+      <el-table
+        v-loading="accountLoading"
+        :data="accounts"
+        :row-class-name="accountRowClass"
+        empty-text="还没有账号"
+      >
         <el-table-column label="用户名" min-width="160">
           <template #default="{ row }">
             <div class="cell-main">{{ row.username }}</div>
@@ -618,6 +623,10 @@ async function changeRole(row: AccountRow, role: 'admin' | 'staff') {
   }
 }
 
+function accountRowClass({ row }: { row: AccountRow }) {
+  return row.is_active ? '' : 'is-inactive-row'
+}
+
 async function toggleActive(row: AccountRow, value: boolean) {
   busyId.value = row.id
   try {
@@ -840,5 +849,9 @@ onMounted(loadMerchants)
   background: var(--el-color-danger-light-9);
   color: var(--el-color-danger);
   font-size: 12.5px;
+}
+
+:deep(.is-inactive-row) {
+  opacity: 0.55;
 }
 </style>

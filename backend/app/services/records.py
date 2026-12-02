@@ -197,7 +197,7 @@ def list_operator_options(session: Session, merchant_id: int) -> list[dict]:
             User.merchant_id == merchant_id,
             User.is_superadmin.is_(False),
         )
-        .order_by(User.id)
+        .order_by(User.is_active.desc(), User.id.asc())
     )
     return [
         {
