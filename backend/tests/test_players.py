@@ -264,3 +264,77 @@ def test_export_players_xlsx(client, admin_headers, admin_b_headers) -> None:
     assert values["导出乙"] == 0
     assert "导出丙" not in values
     assert "别家玩家" not in values
+
+
+def test_negative_cash_filter_and_deposit_sum(client, admin_headers) -> None:
+    """level=negative 按现金押金 < 0 过滤（即使有赠金覆盖也计入），且返回跨分页现金欠款合计。"""
+    p_a = new_player(client, admin_headers, "欠现金甲")["id"]
+    p_b = new_player(client, admin_headers, "欠现金有赠金乙")["id"]
+    p_c = new_player(client, admin_headers, "欠现金黑名单丙")["id"]
+    p_d = new_player(client, admin_headers, "正常正余额丁")["id"]
+    add_money(client, admin_headers, p_d, 3000)
+
+    # 先让甲/乙/丙各自扣费成负现金，再标记丙为黑名单并给乙加赠金（总余额正、现金仍负）
+    for pid, tea in ((p_a, 2000), (p_b, 1000), (p_c, 500)):
+        r = client.post(
+            "/api/v1/sessions",
+            json={"tea_fee_cents": tea, "player_ids": [pid]},
+            headers=admin_headers,
+        )
+        assert r.status_code == 201, r.text
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_c}",
+            json={"is_blacklisted": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/players/{p_b}/bonus",
+            json={"amount_cents": 1600},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # 跨分页统计：page_size=2 时 total 仍为 3，deposit_sum_cents 为全部 3 人现金和 -3500
+    paged = client.get(
+        "/api/v1/players",
+        params={"level": "negative", "page": 1, "page_size": 2},
+        headers=admin_headers,
+    ).json()
+    assert paged["total"] == 3
+    assert len(paged["items"]) == 2
+    assert paged["deposit_sum_cents"] == -3500
+
+    # 联动正常玩家过滤
+    normal = client.get(
+        "/api/v1/players",
+        params={"level": "negative", "blacklisted": "false"},
+        headers=admin_headers,
+    ).json()
+    assert normal["total"] == 2
+    assert normal["deposit_sum_cents"] == -3000
+    assert {item["id"] for item in normal["items"]} == {p_a, p_b}
+
+    # 联动黑名单过滤
+    blocked = client.get(
+        "/api/v1/players",
+        params={"level": "negative", "blacklisted": "true"},
+        headers=admin_headers,
+    ).json()
+    assert blocked["total"] == 1
+    assert blocked["deposit_sum_cents"] == -500
+    assert [item["id"] for item in blocked["items"]] == [p_c]
+
+    # 联动关键词过滤
+    kw = client.get(
+        "/api/v1/players",
+        params={"level": "negative", "keyword": "赠金"},
+        headers=admin_headers,
+    ).json()
+    assert kw["total"] == 1
+    assert kw["deposit_sum_cents"] == -1000
+    assert [item["id"] for item in kw["items"]] == [p_b]

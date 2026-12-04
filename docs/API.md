@@ -93,7 +93,7 @@ Authorization: Bearer <access_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/players` | `keyword, level(low/warn/safe), sort, blacklisted(true/false), page, page_size` |
+| GET | `/players` | `keyword, level(negative/low/warn/safe), sort, blacklisted(true/false), page, page_size`（`negative` 按现金押金 < 0 过滤）；返回含 `deposit_sum_cents`（当前筛选全部匹配玩家的现金押金合计） |
 | GET | `/players/options` | `keyword, exclude_ids=1,2, limit`，给下拉框用，返回含 `is_blacklisted`、`deposit_cents`、`bonus_cents`、`balance_cents` |
 | POST | `/players` | `{game_id, account?, remark?, is_blacklisted?}` |
 | POST | `/players/import` | `multipart/form-data`，字段 `file`；仅 `.xls/.xlsx`，第一列玩家 id，第二列押金（元，可空）；导入不触发充值活动 |

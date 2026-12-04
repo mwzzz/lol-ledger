@@ -86,6 +86,14 @@
         </span>
       </div>
 
+      <div v-if="level === 'negative'" class="negative-summary">
+        <span class="ns-dot"></span>
+        <span>当前筛选共 <b>{{ total }}</b> 人欠费</span>
+        <span class="sep">·</span>
+        <span>现金欠款合计 <b class="ns-amount">¥{{ formatCents(depositSumCents) }}</b></span>
+        <span class="ns-hint muted">按现金押金 &lt; 0 统计（含赠金未抵现金部分），随上方状态与搜索联动</span>
+      </div>
+
       <!-- 桌面端：高密度定制玩家列表 -->
       <div v-loading="loading" class="pos-list-panel panel desktop-only">
         <div class="pl-header">
@@ -331,7 +339,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const VALID_LEVELS = ['', 'low', 'warn', 'safe'] as const
+const VALID_LEVELS = ['', 'negative', 'low', 'warn', 'safe'] as const
 type LevelFilter = (typeof VALID_LEVELS)[number]
 
 function parseLevel(val: unknown): LevelFilter {
@@ -342,6 +350,7 @@ function parseLevel(val: unknown): LevelFilter {
 
 const levelOptions: { value: LevelFilter; label: string; dot?: string }[] = [
   { value: '', label: '全部' },
+  { value: 'negative', label: '欠费', dot: 'low' },
   { value: 'low', label: '不足', dot: 'low' },
   { value: 'warn', label: '偏低', dot: 'warn' },
   { value: 'safe', label: '充足', dot: 'safe' },
@@ -350,6 +359,7 @@ const levelOptions: { value: LevelFilter; label: string; dot?: string }[] = [
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const rows = ref<PlayerRow[]>([])
 const total = ref(0)
+const depositSumCents = ref(0)
 const page = ref(1)
 const pageSize = ref(50)
 const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
@@ -408,6 +418,7 @@ async function load() {
     })
     rows.value = data.items
     total.value = data.total
+    depositSumCents.value = data.deposit_sum_cents ?? 0
   } finally {
     loading.value = false
   }
@@ -515,6 +526,7 @@ function onPlayerChanged(player: PlayerRow) {
   const index = rows.value.findIndex((item) => item.id === player.id)
   if (index >= 0) rows.value[index] = player
   if (active.value?.id === player.id) active.value = player
+  if (level.value === 'negative') void load()
   syncAllStats()
 }
 
@@ -714,6 +726,40 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.negative-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+  padding: 9px 14px;
+  border: 1px solid rgba(245, 108, 108, 0.35);
+  border-radius: var(--app-radius-md);
+  background: rgba(245, 108, 108, 0.08);
+  font-size: 13px;
+}
+
+.negative-summary b {
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+  flex: none;
+}
+
+.ns-amount {
+  color: var(--el-color-danger);
+  font-weight: 700;
+}
+
+.ns-hint {
+  font-size: 12px;
 }
 
 .wb-filters {

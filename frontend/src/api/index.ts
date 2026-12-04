@@ -17,6 +17,7 @@ import type {
   QueuePayload,
   QueueStatus,
   PlayerImportResult,
+  PlayerListPayload,
   PlayerOption,
   PlayerRow,
   PreviewPayload,
@@ -66,7 +67,7 @@ export const authApi = {
 }
 
 export const playerApi = {
-  list: (params: Query) => http.get('/players', { params }).then((res) => res.data as Paged<PlayerRow>),
+  list: (params: Query) => http.get('/players', { params }).then((res) => res.data as PlayerListPayload),
   options: (params: Query) =>
     http.get('/players/options', { params }).then((res) => res.data as PlayerOption[]),
   get: (id: number) => http.get(`/players/${id}`).then((res) => res.data as PlayerRow),

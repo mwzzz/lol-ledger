@@ -207,7 +207,9 @@ def _filters(
                 Player.remark.like(like),
             )
         )
-    if level == "low":
+    if level == "negative":
+        conditions.append(Player.deposit_cents < 0)
+    elif level == "low":
         conditions.append(Player.deposit_cents + Player.bonus_cents < low)
     elif level == "warn":
         conditions.append(Player.deposit_cents + Player.bonus_cents >= low)
@@ -235,9 +237,16 @@ def list_players(
     page_size = min(200, max(1, int(page_size)))
 
     conditions = _filters(keyword, level, merchant_id, low, high, blacklisted)
-    total = int(
-        session.scalar(select(func.count()).select_from(Player).where(*conditions)) or 0
-    )
+    agg = session.execute(
+        select(
+            func.count(),
+            func.coalesce(func.sum(Player.deposit_cents), 0),
+        )
+        .select_from(Player)
+        .where(*conditions)
+    ).one()
+    total = int(agg[0] or 0)
+    deposit_sum_cents = int(agg[1] or 0)
 
     last_active = func.max(LedgerEntry.created_at).label("last_active_at")
     stmt = (
@@ -273,7 +282,13 @@ def list_players(
         player_row(player, low_cents=low, high_cents=high, last_active_at=active)
         for player, active in rows
     ]
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    return {
+        "items": items,
+        "total": total,
+        "deposit_sum_cents": deposit_sum_cents,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 def list_options(

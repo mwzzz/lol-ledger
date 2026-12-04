@@ -145,6 +145,10 @@ export interface PlayerRow {
   entry_count?: number
 }
 
+export interface PlayerListPayload extends Paged<PlayerRow> {
+  deposit_sum_cents: number
+}
+
 export interface PlayerOption {
   id: number
   game_id: string
