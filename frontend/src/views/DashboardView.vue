@@ -587,7 +587,10 @@ function generateReport() {
   const head = `【${momentDate(from)}工资与差额明细】`
   const period = `统计时段：${momentLabel(from)} 至 ${momentLabel(to)}`
   const tail = `总计工资支出：${formatYuanShort(data.value.totals.dividend_cents)}元`
-  reportText.value = [head, period, ...lines, tail].join('\n')
+  const channelIncomeCents =
+    (data.value.totals.tea_cents || 0) - (data.value.totals.dividend_cents || 0)
+  const incomeLine = `${momentDate(from)}频道收入${formatYuanShort(channelIncomeCents)}元`
+  reportText.value = [head, period, ...lines, tail, incomeLine].join('\n')
   reportVisible.value = true
   void copyReport()
 }
