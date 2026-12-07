@@ -65,6 +65,7 @@ class Player(Base):
     is_blacklisted: Mapped[bool] = mapped_column(Boolean, default=False)
     deposit_cents: Mapped[int] = mapped_column(Integer, default=0)
     bonus_cents: Mapped[int] = mapped_column(Integer, default=0)
+    custom_tea_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     games_played: Mapped[int] = mapped_column(Integer, default=0)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))

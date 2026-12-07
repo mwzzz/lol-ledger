@@ -130,6 +130,7 @@ export interface PlayerRow {
   account: string
   remark: string
   is_blacklisted: boolean
+  custom_tea_cents?: number | null
   deposit_cents: number
   bonus_cents: number
   balance_cents: number
@@ -154,6 +155,7 @@ export interface PlayerOption {
   game_id: string
   account: string
   is_blacklisted: boolean
+  custom_tea_cents?: number | null
   deposit_cents: number
   bonus_cents: number
   balance_cents: number
@@ -245,6 +247,7 @@ export interface SessionRow {
   played_at: string
   tea_fee_cents: number
   tea_total_cents: number
+  has_custom_tea?: boolean
   note: string
   player_count: number
   operator: UserBrief | null
@@ -429,6 +432,7 @@ export interface PreviewPayload {
     account: string
     before_cents: number
     deduct_cents: number
+    custom_tea?: boolean
     after_cents: number
     deposit_before_cents: number
     deposit_after_cents: number

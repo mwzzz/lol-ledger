@@ -16,6 +16,7 @@ from app.models import (
     DividendSettlement,
     DividendSettlementSession,
     GameSession,
+    SessionPlayer,
     User,
 )
 from app.serializers import user_brief
@@ -43,9 +44,25 @@ def _empty_totals() -> dict:
     }
 
 
-def _tea_of(game: GameSession) -> int:
-    """`tea_fee_cents` 是每人茶水，一局总额要乘人数。"""
+def _tea_of(game: GameSession, tea_map: dict[int, int] | None = None) -> int:
+    """优先使用 session_players 实际每人茶水合计（含专属茶水），兜底按场次单价乘人数。"""
+    if tea_map is not None and int(game.id) in tea_map:
+        return int(tea_map[int(game.id)])
     return int(game.tea_fee_cents) * int(game.player_count or 0)
+
+
+def _session_tea_map(session: Session, session_ids: list[int]) -> dict[int, int]:
+    if not session_ids:
+        return {}
+    rows = session.execute(
+        select(
+            SessionPlayer.session_id,
+            func.coalesce(func.sum(SessionPlayer.tea_fee_cents), 0),
+        )
+        .where(SessionPlayer.session_id.in_(session_ids))
+        .group_by(SessionPlayer.session_id)
+    ).all()
+    return {int(sid): int(total) for sid, total in rows}
 
 
 def _pending_sessions(
@@ -136,8 +153,10 @@ def _aggregate(session: Session, merchant_id: int, start: str, end: str) -> tupl
         for user in session.scalars(select(User).where(User.merchant_id == merchant_id))
     }
 
+    pending_games = _pending_sessions(session, merchant_id, start, end)
+    tea_map = _session_tea_map(session, [int(g.id) for g in pending_games])
     grouped: dict[int, list[GameSession]] = {}
-    for game in _pending_sessions(session, merchant_id, start, end):
+    for game in pending_games:
         grouped.setdefault(int(game.operator_id), []).append(game)
 
     settled_map, overlaps = _overlapping_settlements(session, merchant_id, start, end)
@@ -148,7 +167,7 @@ def _aggregate(session: Session, merchant_id: int, start: str, end: str) -> tupl
         user = users.get(user_id)
         if user is None:
             continue
-        tea = sum(_tea_of(game) for game in games)
+        tea = sum(_tea_of(game, tea_map) for game in games)
         user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
         pending = {
             "session_count": len(games),
@@ -162,6 +181,7 @@ def _aggregate(session: Session, merchant_id: int, start: str, end: str) -> tupl
             "pending": pending,
             "settled": settled_map.get(user_id) or _empty_totals(),
             "sessions": games,
+            "tea_map": tea_map,
         }
 
     for user_id, settled in settled_map.items():
@@ -304,6 +324,7 @@ def settle(
         )
         session.add(row)
         session.flush()
+        tea_map = entry.get("tea_map") or {}
         for game in entry["sessions"]:
             session.add(
                 DividendSettlementSession(
@@ -311,7 +332,7 @@ def settle(
                     session_id=game.id,
                     user_id=user.id,
                     merchant_id=actor.merchant_id,
-                    tea_cents=_tea_of(game),
+                    tea_cents=_tea_of(game, tea_map),
                     created_at=stamp,
                 )
             )

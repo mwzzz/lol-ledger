@@ -338,3 +338,82 @@ def test_negative_cash_filter_and_deposit_sum(client, admin_headers) -> None:
     assert kw["total"] == 1
     assert kw["deposit_sum_cents"] == -1000
     assert [item["id"] for item in kw["items"]] == [p_b]
+
+
+def test_custom_tea_fee_admin_only_and_staff_safe_edit(
+    client, admin_headers, staff_headers
+) -> None:
+    """只有管理员能设置或清空玩家专属茶水；店员修改备注不会误清已有专属茶水。"""
+    # 店员新增玩家时传 custom_tea_cents 被 403 拦截
+    forbidden_create = client.post(
+        "/api/v1/players",
+        json={"game_id": "店员禁设", "custom_tea_cents": 100},
+        headers=staff_headers,
+    )
+    assert forbidden_create.status_code == 403
+
+    # 管理员新增带专属茶水 0 元的玩家（记局数不扣茶水）
+    created = client.post(
+        "/api/v1/players",
+        json={"game_id": "专属零元", "custom_tea_cents": 0},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+    p0 = created.json()
+    assert p0["custom_tea_cents"] == 0
+
+    # 管理员更新专属茶水为 150 分
+    upd = client.patch(
+        f"/api/v1/players/{p0['id']}",
+        json={"custom_tea_cents": 150},
+        headers=admin_headers,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["custom_tea_cents"] == 150
+
+    # 店员只改备注不传 custom_tea_cents：允许且保留原专属茶水 150
+    staff_edit = client.patch(
+        f"/api/v1/players/{p0['id']}",
+        json={"remark": "店员补备注"},
+        headers=staff_headers,
+    )
+    assert staff_edit.status_code == 200, staff_edit.text
+    assert staff_edit.json()["remark"] == "店员补备注"
+    assert staff_edit.json()["custom_tea_cents"] == 150
+
+    # 店员尝试修改或清空 custom_tea_cents 被 403 拦截
+    assert (
+        client.patch(
+            f"/api/v1/players/{p0['id']}",
+            json={"custom_tea_cents": 200},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p0['id']}",
+            json={"custom_tea_cents": None},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+
+    # 非法负数被 422 拦截
+    assert (
+        client.patch(
+            f"/api/v1/players/{p0['id']}",
+            json={"custom_tea_cents": -100},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+
+    # 管理员传 null 清空专属茶水，恢复跟随本局默认
+    cleared = client.patch(
+        f"/api/v1/players/{p0['id']}",
+        json={"custom_tea_cents": None},
+        headers=admin_headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["custom_tea_cents"] is None

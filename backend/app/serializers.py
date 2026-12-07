@@ -33,6 +33,9 @@ def player_row(
     deposit_cents = int(player.deposit_cents)
     bonus_cents = int(player.bonus_cents)
     balance_cents = deposit_cents + bonus_cents
+    custom_tea_cents = (
+        int(player.custom_tea_cents) if player.custom_tea_cents is not None else None
+    )
     return {
         "id": player.id,
         "game_id": player.game_id,
@@ -40,6 +43,7 @@ def player_row(
         "account": player.account,
         "remark": player.remark,
         "is_blacklisted": bool(player.is_blacklisted),
+        "custom_tea_cents": custom_tea_cents,
         "deposit_cents": deposit_cents,
         "bonus_cents": bonus_cents,
         "balance_cents": balance_cents,
@@ -54,11 +58,15 @@ def player_row(
 def player_option(player: Player) -> dict:
     deposit_cents = int(player.deposit_cents)
     bonus_cents = int(player.bonus_cents)
+    custom_tea_cents = (
+        int(player.custom_tea_cents) if player.custom_tea_cents is not None else None
+    )
     return {
         "id": player.id,
         "game_id": player.game_id,
         "account": player.account,
         "is_blacklisted": bool(player.is_blacklisted),
+        "custom_tea_cents": custom_tea_cents,
         "deposit_cents": deposit_cents,
         "bonus_cents": bonus_cents,
         "balance_cents": deposit_cents + bonus_cents,
@@ -123,12 +131,20 @@ def session_row(
     session: GameSession,
     players: list[SessionPlayer] | None = None,
 ) -> dict:
+    base_tea = int(session.tea_fee_cents)
+    tea_total_cents = (
+        sum(int(item.tea_fee_cents) for item in players)
+        if players is not None
+        else base_tea * int(session.player_count)
+    )
+    has_custom_tea = any(int(item.tea_fee_cents) != base_tea for item in (players or []))
     return {
         "id": session.id,
         "name": session.name,
         "played_at": session.played_at,
-        "tea_fee_cents": int(session.tea_fee_cents),
-        "tea_total_cents": int(session.tea_fee_cents) * int(session.player_count),
+        "tea_fee_cents": base_tea,
+        "tea_total_cents": tea_total_cents,
+        "has_custom_tea": has_custom_tea,
         "note": session.note,
         "player_count": int(session.player_count),
         "operator": user_brief(session.operator),

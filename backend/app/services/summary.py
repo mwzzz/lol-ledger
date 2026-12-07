@@ -13,7 +13,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
-from app.models import GameSession, LedgerEntry, User
+from app.models import GameSession, LedgerEntry, SessionPlayer, User
 from app.serializers import user_brief
 from app.services import options
 from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
@@ -66,14 +66,31 @@ def operator_summary(
             },
         )
 
+    sp_tea = (
+        select(
+            SessionPlayer.session_id.label("session_id"),
+            func.coalesce(func.sum(SessionPlayer.tea_fee_cents), 0).label("tea_total"),
+        )
+        .group_by(SessionPlayer.session_id)
+        .subquery()
+    )
     game_rows = session.execute(
         select(
             GameSession.operator_id,
             func.count(),
             func.coalesce(func.sum(GameSession.player_count), 0),
-            # tea_fee_cents 是每人茶水，总茶水要乘人数
-            func.coalesce(func.sum(GameSession.tea_fee_cents * GameSession.player_count), 0),
+            # 优先汇总 session_players 实际每人扣费（含专属茶水），兜底乘以场次默认单价
+            func.coalesce(
+                func.sum(
+                    func.coalesce(
+                        sp_tea.c.tea_total,
+                        GameSession.tea_fee_cents * GameSession.player_count,
+                    )
+                ),
+                0,
+            ),
         )
+        .outerjoin(sp_tea, sp_tea.c.session_id == GameSession.id)
         .where(
             GameSession.merchant_id == merchant_id,
             GameSession.voided_at.is_(None),

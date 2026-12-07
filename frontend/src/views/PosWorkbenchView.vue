@@ -124,6 +124,14 @@
                   {{ row.game_id }}
                 </button>
                 <span v-if="row.account" class="p-rank">{{ row.account }}</span>
+                <el-tag
+                  v-if="row.custom_tea_cents !== null && row.custom_tea_cents !== undefined"
+                  type="warning"
+                  size="small"
+                  effect="plain"
+                >
+                  茶水 ¥{{ formatCents(row.custom_tea_cents) }}
+                </el-tag>
                 <el-tag v-if="row.is_blacklisted" type="danger" size="small" effect="dark">
                   黑名单
                 </el-tag>
@@ -230,6 +238,14 @@
               <div class="mc-name">
                 <span>{{ row.game_id }}</span>
                 <span v-if="row.account" class="p-rank">{{ row.account }}</span>
+                <el-tag
+                  v-if="row.custom_tea_cents !== null && row.custom_tea_cents !== undefined"
+                  type="warning"
+                  size="small"
+                  effect="plain"
+                >
+                  茶水 ¥{{ formatCents(row.custom_tea_cents) }}
+                </el-tag>
                 <el-tag v-if="row.is_blacklisted" type="danger" size="small" effect="dark">黑名单</el-tag>
               </div>
               <div class="mc-meta">

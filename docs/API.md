@@ -95,11 +95,11 @@ Authorization: Bearer <access_token>
 | --- | --- | --- |
 | GET | `/players` | `keyword, level(negative/low/warn/safe), sort, blacklisted(true/false), page, page_size`（`negative` 按现金押金 < 0 过滤）；返回含 `deposit_sum_cents`（当前筛选全部匹配玩家的现金押金合计） |
 | GET | `/players/options` | `keyword, exclude_ids=1,2, limit`，给下拉框用，返回含 `is_blacklisted`、`deposit_cents`、`bonus_cents`、`balance_cents` |
-| POST | `/players` | `{game_id, account?, remark?, is_blacklisted?}` |
+| POST | `/players` | `{game_id, account?, remark?, is_blacklisted?, custom_tea_cents?}`；`custom_tea_cents` 仅管理员可设（≥0 整数分），店员传入返回 403 |
 | POST | `/players/import` | `multipart/form-data`，字段 `file`；仅 `.xls/.xlsx`，第一列玩家 id，第二列押金（元，可空）；导入不触发充值活动 |
 | GET | `/players/export` | 导出玩家库 `.xlsx`，两列：游戏名、押金(元)；押金只含现金部分，当前商家全部未删除玩家 |
 | GET | `/players/{id}` | 详情，含现金押金、赠金、总余额、累计充值/支出 |
-| PATCH | `/players/{id}` | 改游戏名 / 段位 / 备注 / 黑名单标记 `is_blacklisted` |
+| PATCH | `/players/{id}` | 改游戏名 / 段位 / 备注 / 黑名单标记 `is_blacklisted` / 专属茶水 `custom_tea_cents`（传 `null` 恢复跟随默认，仅管理员可改，店员传该字段返回 403） |
 | DELETE | `/players/{id}` | 软删除，现金押金和赠金都必须为 0，仅管理员 |
 | GET | `/players/{id}/ledger` | 个人流水，分页 |
 
@@ -146,7 +146,7 @@ Authorization: Bearer <access_token>
 | POST | `/sessions/{id}/void` | `{note?}`，撤回未发薪的一局（开这局的本人或门店管理员）。软标记该场 `voided_at`/`voided_by`/`void_note`，并为每位参与者写一条正向 `session_void` 红冲流水把原扣现金/赠金原路退回、局数 −1；不删除任何历史流水、不影响操作人差额。护栏：未重复撤回、所在时段未落入操作人未撤销发薪区间、参与玩家未被删除，否则 400；非本人非管理员 403；跨商家 404 |
 | POST | `/sessions/{id}/restore` | `{note?}`，**仅门店管理员**恢复已撤回场次。清除 `voided_at`/`voided_by`/`void_note`，按原每人茶水为每位参与者重扣茶水（新写 `normal_deduct` 流水并更新 `session_players.ledger_id`）、局数 +1，保留原操作人与开局时间，写审计 `restore_session`。护栏与撤回对称（须已撤回、未落入原操作人未撤销发薪区间、参与玩家未删除），否则 400；非管理员 403；跨商家 404 |
 
-规则：1~10 人、自动去重、每人扣相同茶水、允许扣成负数、整局一个事务。常用名单「免茶水」分类里的玩家会被自动排除（按游戏 id，忽略 `#后缀` 和大小写）；黑名单玩家不能开局，返回 400。
+规则：1~10 人、自动去重、默认每人扣本局茶水（若玩家设有 `custom_tea_cents` 专属茶水则固定按专属金额扣，含 0 元）、允许扣成负数、整局一个事务；`tea_total_cents` 为每位参与者实扣茶水合计。常用名单「免茶水」分类里的玩家优先被自动排除（按游戏 id，忽略 `#后缀` 和大小写）；黑名单玩家不能开局，返回 400。
 
 ## 记录与总览
 

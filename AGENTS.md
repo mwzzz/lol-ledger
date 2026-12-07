@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v20**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v21**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`deploy/`、`docs/`
 
@@ -58,7 +58,7 @@ cd frontend && npm run typecheck && npm run build
 | 概念 | 口径 |
 | --- | --- |
 | 金额 | 一律**整数分**，字段名带 `_cents`，展示时再除 100 |
-| 茶水 | `sessions.tea_fee_cents` 是**每人**茶水，一局总额 = 每人 × `player_count` |
+| 茶水 | `sessions.tea_fee_cents` 是**本局默认每人茶水**；若玩家设了专属茶水（`players.custom_tea_cents`，仅管理员可设/清空，支持 0 元），优先于本局默认并固定按该金额扣费（`session_players.tea_fee_cents` 落实扣额）；免茶水名单仍最优先排除。一局茶水总额与操作人汇总按 `session_players.tea_fee_cents` 求和 |
 | 分红 | 两种模式：`percent`（茶水总额 × 比例）/ `fixed`（局数 × 每局金额），全店默认存在 `merchant_settings`；`percent` 模式下 `users.dividend_rate_percent`（可空 0~100）支持按账号覆盖（`NULL` 跟随全店默认）。看板汇总按个人比例实时算，店员只看自己的汇总与比例、看不到他人数据及全店默认比例/设置 |
 | 差额 | 收押金 − 退押金，按 `operator_id` 汇总；**正数=店员应交，负数=店长应补**，划转不计入 |
 | 时间归属 | 场次按 `played_at`，押金与分红按 `created_at`；统一东八区，字符串字典序即时序 |

@@ -140,6 +140,7 @@ class PlayerCreateIn(BaseModel):
     account: str = Field(default="", max_length=64)
     remark: str = Field(default="", max_length=200)
     is_blacklisted: bool = False
+    custom_tea_cents: int | None = Field(default=None, ge=0, le=1000000)
 
 
 class PlayerUpdateIn(BaseModel):
@@ -148,6 +149,7 @@ class PlayerUpdateIn(BaseModel):
     account: str | None = Field(default=None, max_length=64)
     remark: str | None = Field(default=None, max_length=200)
     is_blacklisted: bool | None = None
+    custom_tea_cents: int | None = Field(default=None, ge=0, le=1000000)
 
 
 class AmountIn(BaseModel):

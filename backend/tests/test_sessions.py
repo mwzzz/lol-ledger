@@ -691,3 +691,91 @@ def test_restore_after_later_deposit_and_bonus_spend_passes_reconcile(
     assert d_b["games_played"] == 2
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
 
+
+def test_custom_tea_fee_in_preview_open_summary_void_and_restore(
+    client, admin_headers, staff_headers, staff
+) -> None:
+    """专属茶水优先级低于免茶水名单、高于本局默认茶水；汇总/分红/撤回/恢复与对账全部按实际扣费算。"""
+    p_std = new_player(client, admin_headers, "标准价玩家")["id"]
+    p_custom = new_player(client, admin_headers, "优惠玩家", custom_tea_cents=200)["id"]
+    p_zero = new_player(client, admin_headers, "零茶水记局", custom_tea_cents=0)["id"]
+    p_free = new_player(client, admin_headers, "免茶优先哥", custom_tea_cents=200)["id"]
+
+    list_id = _tea_free_list_id(client, admin_headers)
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{list_id}/items",
+            json={"content": "免茶优先哥"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    for pid in (p_std, p_custom, p_zero, p_free):
+        add_money(client, admin_headers, pid, 1000)
+
+    # 预览：本局默认 300，免茶优先哥被排除，实际合计 = 300 + 200 + 0 = 500
+    preview = client.post(
+        "/api/v1/sessions/preview",
+        json={"player_ids": [p_std, p_custom, p_zero, p_free], "tea_fee_cents": 300},
+        headers=staff_headers,
+    ).json()
+    assert preview["count"] == 3
+    assert preview["tea_fee_cents"] == 300
+    assert preview["tea_total_cents"] == 500
+    assert preview["tea_free_removed"] == ["免茶优先哥"]
+    by_pid = {item["player_id"]: item for item in preview["items"]}
+    assert (by_pid[p_std]["deduct_cents"], by_pid[p_std]["custom_tea"]) == (300, False)
+    assert (by_pid[p_custom]["deduct_cents"], by_pid[p_custom]["custom_tea"]) == (200, True)
+    assert (by_pid[p_zero]["deduct_cents"], by_pid[p_zero]["custom_tea"]) == (0, True)
+
+    # 即使整局手填 0 元茶水，设过专属茶水的依然按专属价 200 扣
+    preview_zero = client.post(
+        "/api/v1/sessions/preview",
+        json={"player_ids": [p_std, p_custom], "tea_fee_cents": 0},
+        headers=staff_headers,
+    ).json()
+    assert preview_zero["tea_total_cents"] == 200
+
+    # 店员正式开局（默认 300）
+    game = create_session(
+        client,
+        staff_headers,
+        [p_std, p_custom, p_zero, p_free],
+        tea=300,
+    )
+    assert game["player_count"] == 3
+    assert game["tea_fee_cents"] == 300
+    assert game["tea_total_cents"] == 500
+    assert game["has_custom_tea"] is True
+
+    assert client.get(f"/api/v1/players/{p_std}", headers=admin_headers).json()["deposit_cents"] == 700
+    assert client.get(f"/api/v1/players/{p_custom}", headers=admin_headers).json()["deposit_cents"] == 800
+    d_zero = client.get(f"/api/v1/players/{p_zero}", headers=admin_headers).json()
+    assert d_zero["deposit_cents"] == 1000
+    assert d_zero["games_played"] == 1
+    assert client.get(f"/api/v1/players/{p_free}", headers=admin_headers).json()["games_played"] == 0
+
+    # 看板汇总按实际茶水 500 计算，分红 50% = 250
+    summary = client.get("/api/v1/summary/operators", headers=admin_headers).json()
+    assert summary["totals"]["tea_cents"] == 500
+    assert summary["totals"]["dividend_cents"] == 250
+    staff_row = next(r for r in summary["rows"] if r["user"]["id"] == staff["id"])
+    assert staff_row["tea_cents"] == 500
+    assert staff_row["dividend_cents"] == 250
+
+    # 撤回后各自按原扣额（300/200/0）原路退回
+    assert void_session(client, admin_headers, game["id"]).status_code == 200
+    for pid in (p_std, p_custom, p_zero):
+        d = client.get(f"/api/v1/players/{pid}", headers=admin_headers).json()
+        assert d["deposit_cents"] == 1000
+        assert d["games_played"] == 0
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 恢复后再次按原 session_players 扣费（300/200/0）重扣
+    assert restore_session(client, admin_headers, game["id"]).status_code == 200
+    assert client.get(f"/api/v1/players/{p_std}", headers=admin_headers).json()["deposit_cents"] == 700
+    assert client.get(f"/api/v1/players/{p_custom}", headers=admin_headers).json()["deposit_cents"] == 800
+    assert client.get(f"/api/v1/players/{p_zero}", headers=admin_headers).json()["deposit_cents"] == 1000
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+

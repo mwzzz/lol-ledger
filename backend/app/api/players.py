@@ -154,6 +154,7 @@ def create_player(
         account=payload.account,
         remark=payload.remark,
         is_blacklisted=payload.is_blacklisted,
+        custom_tea_cents=payload.custom_tea_cents,
         ip=client_ip(request),
     )
     low, high = options.thresholds(session, actor.merchant_id)
@@ -177,6 +178,8 @@ def update_player(
         account=payload.account,
         remark=payload.remark,
         is_blacklisted=payload.is_blacklisted,
+        custom_tea_cents=payload.custom_tea_cents,
+        update_custom_tea="custom_tea_cents" in payload.model_fields_set,
         ip=client_ip(request),
     )
     low, high = options.thresholds(session, actor.merchant_id)

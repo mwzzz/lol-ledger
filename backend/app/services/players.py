@@ -51,6 +51,14 @@ def get_player(session: Session, player_id: int, merchant_id: int) -> Player:
     return player
 
 
+def _validate_custom_tea(cents: int | None) -> int | None:
+    if cents is None:
+        return None
+    if isinstance(cents, bool) or not isinstance(cents, int) or cents < 0 or cents > 1_000_000:
+        raise AppError("专属茶水金额不正确")
+    return int(cents)
+
+
 def create_player(
     session: Session,
     actor: Actor,
@@ -60,8 +68,12 @@ def create_player(
     account: str = "",
     remark: str = "",
     is_blacklisted: bool = False,
+    custom_tea_cents: int | None = None,
     ip: str = "",
 ) -> Player:
+    if custom_tea_cents is not None and not actor.is_admin:
+        raise ForbiddenError("只有管理员可以设置玩家专属茶水")
+    custom_tea = _validate_custom_tea(custom_tea_cents)
     merchant_id = actor.merchant_id
     name = normalize_game_id(game_id)
     exists = session.scalar(
@@ -82,6 +94,7 @@ def create_player(
         account=clean_text(account, "段位"),
         remark=clean_text(remark, "备注", 200),
         is_blacklisted=bool(is_blacklisted),
+        custom_tea_cents=custom_tea,
         deposit_cents=0,
         games_played=0,
         creator_id=actor.id,
@@ -114,8 +127,12 @@ def update_player(
     account: str | None = None,
     remark: str | None = None,
     is_blacklisted: bool | None = None,
+    custom_tea_cents: int | None = None,
+    update_custom_tea: bool = False,
     ip: str = "",
 ) -> Player:
+    if update_custom_tea and not actor.is_admin:
+        raise ForbiddenError("只有管理员可以设置玩家专属茶水")
     merchant_id = actor.merchant_id
     player = get_player(session, player_id, merchant_id)
 
@@ -141,6 +158,8 @@ def update_player(
         player.remark = clean_text(remark, "备注", 200)
     if is_blacklisted is not None:
         player.is_blacklisted = bool(is_blacklisted)
+    if update_custom_tea:
+        player.custom_tea_cents = _validate_custom_tea(custom_tea_cents)
 
     player.updated_at = now_text()
     write_audit(

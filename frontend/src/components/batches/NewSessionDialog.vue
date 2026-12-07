@@ -62,8 +62,11 @@
       <span v-if="bonusDeductTotal > 0" class="muted">
         其中赠金抵扣 ¥{{ formatCents(bonusDeductTotal) }}
       </span>
+      <span v-if="customTeaItems.length" class="warn">
+        含专属茶水：{{ customTeaItems.map((i) => `${i.game_id} ¥${formatCents(i.deduct_cents)}`).join('、') }}
+      </span>
       <span v-if="lowDepositPlayers.length" class="warn">
-        押金不足 ¥{{ formatCents((teaCents || 0) * 11) }}（茶水×11）：{{ lowDepositPlayers.join('、') }}
+        押金不足（&lt;11局）：{{ lowDepositPlayers.join('、') }}
       </span>
     </div>
 
@@ -109,17 +112,22 @@ const filledIds = computed(() => slots.value.filter((item): item is number => Bo
 const filledCount = computed(() => filledIds.value.length)
 const selectedIds = computed(() => filledIds.value)
 
-const teaTotalCents = computed(() => teaCents.value * filledCount.value)
+const teaTotalCents = computed(() =>
+  preview.value ? preview.value.tea_total_cents : teaCents.value * filledCount.value,
+)
+
+const customTeaItems = computed(() =>
+  (preview.value?.items || []).filter((item) => item.custom_tea),
+)
 
 const bonusDeductTotal = computed(
   () => preview.value?.items.reduce((sum, item) => sum + item.bonus_deduct_cents, 0) || 0,
 )
 
 const lowDepositPlayers = computed(() => {
-  if (!preview.value || !teaCents.value) return []
-  const threshold = teaCents.value * 11
+  if (!preview.value) return []
   return preview.value.items
-    .filter((item) => item.before_cents < threshold)
+    .filter((item) => item.deduct_cents > 0 && item.before_cents < item.deduct_cents * 11)
     .map((item) => item.game_id)
 })
 

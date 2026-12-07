@@ -225,6 +225,7 @@
             <el-table-column label="茶水/人" width="110" align="right">
               <template #default="{ row }">
                 <span class="mono">¥{{ formatCents(row.tea_fee_cents) }}</span>
+                <div v-if="row.has_custom_tea" class="cell-sub">含专属价</div>
               </template>
             </el-table-column>
             <el-table-column label="茶水合计" width="120" align="right">
@@ -294,7 +295,7 @@
                 <span class="mono">{{ row.player_count }} 人</span>
               </div>
               <div class="cell-sub">
-                茶水 ¥{{ formatCents(row.tea_fee_cents) }}/人 · 合计 ¥{{ formatCents(row.tea_total_cents) }}
+                茶水 ¥{{ formatCents(row.tea_fee_cents) }}/人<template v-if="row.has_custom_tea">（含专属价）</template> · 合计 ¥{{ formatCents(row.tea_total_cents) }}
               </div>
               <div class="record-card-meta">
                 <span>{{ formatShort(row.played_at) }}</span>
@@ -358,7 +359,7 @@
       <div v-if="voidTarget" class="void-dialog-body" @keydown.enter.prevent>
         <p class="void-dialog-desc">
           确定撤回<b>「{{ voidTarget.name }}」</b>（原操作人：{{ voidTarget.operator?.display_name || '-' }}）？
-          系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}）并局数 −1；不影响操作人差额。
+          系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（<template v-if="voidTarget.has_custom_tea">茶水合计 ¥{{ formatCents(voidTarget.tea_total_cents) }}，含专属茶水按原扣退回</template><template v-else>每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}</template>）并局数 −1；不影响操作人差额。
         </p>
         <el-input
           v-model="voidNote"
@@ -530,7 +531,11 @@ async function restoreSession(row: SessionRow) {
   try {
     await ElMessageBox.confirm(
       `确定恢复「${row.name}」（原操作人：${row.operator?.display_name || '-'}）？` +
-        `系统将为 ${row.player_count} 名玩家按原茶水（每人 ¥${formatCents(row.tea_fee_cents)}，先扣赠金再扣现金）重新扣费并局数 +1，` +
+        `系统将为 ${row.player_count} 名玩家按原茶水（` +
+        (row.has_custom_tea
+          ? `茶水合计 ¥${formatCents(row.tea_total_cents)}，含专属茶水按原扣重扣`
+          : `每人 ¥${formatCents(row.tea_fee_cents)}`) +
+        `，先扣赠金再扣现金）重新扣费并局数 +1，` +
         `同时恢复原操作人的场次、茶水与分红归属。`,
       '恢复已撤回的场次',
       {

@@ -73,6 +73,13 @@ def _unique_ids(player_ids: list[int]) -> list[int]:
     return result
 
 
+def _effective_tea_cents(player: Player, default_tea_cents: int) -> tuple[int, bool]:
+    """返回该玩家本局实际茶水及是否使用了专属茶水（已设专属价则优先覆盖本局默认）。"""
+    if player.custom_tea_cents is not None:
+        return int(player.custom_tea_cents), True
+    return int(default_tea_cents), False
+
+
 def preview_session(
     session: Session, merchant_id: int, player_ids: list[int], tea_fee_cents: int
 ) -> dict:
@@ -91,10 +98,11 @@ def preview_session(
         if base_name(player.game_id) in tea_free:
             removed.append(player.game_id)
             continue
+        player_tea, is_custom = _effective_tea_cents(player, tea_fee_cents)
         before = int(player.deposit_cents) + int(player.bonus_cents)
         bonus_before = int(player.bonus_cents)
-        bonus_used = min(bonus_before, int(tea_fee_cents))
-        cash_after = int(player.deposit_cents) - (int(tea_fee_cents) - bonus_used)
+        bonus_used = min(bonus_before, player_tea)
+        cash_after = int(player.deposit_cents) - (player_tea - bonus_used)
         bonus_after = bonus_before - bonus_used
         after = cash_after + bonus_after
         items.append(
@@ -103,7 +111,8 @@ def preview_session(
                 "game_id": player.game_id,
                 "account": player.account,
                 "before_cents": before,
-                "deduct_cents": int(tea_fee_cents),
+                "deduct_cents": player_tea,
+                "custom_tea": is_custom,
                 "after_cents": after,
                 "deposit_before_cents": int(player.deposit_cents),
                 "deposit_after_cents": cash_after,
@@ -119,7 +128,7 @@ def preview_session(
         "items": items,
         "count": len(items),
         "tea_fee_cents": int(tea_fee_cents),
-        "tea_total_cents": int(tea_fee_cents) * len(items),
+        "tea_total_cents": sum(int(item["deduct_cents"]) for item in items),
         "negative_count": len(negative),
         "negative_players": [item["game_id"] for item in negative],
         "tea_free_removed": removed,
@@ -188,8 +197,11 @@ def open_session(
     game_id = game.id
 
     members: list[SessionPlayer] = []
+    tea_total_cents = 0
     for player in players:
         player_id = player.id
+        player_tea, _ = _effective_tea_cents(player, tea_fee_cents)
+        tea_total_cents += player_tea
         (
             cash_before,
             cash_after,
@@ -199,7 +211,7 @@ def open_session(
         ) = apply_tea_deduction(
             session,
             player_id,
-            int(tea_fee_cents),
+            player_tea,
             merchant_id=merchant_id,
         )
         entry = _write_entry(
@@ -207,7 +219,7 @@ def open_session(
             actor=actor,
             player_id=player_id,
             reason="normal_deduct",
-            amount_cents=int(tea_fee_cents),
+            amount_cents=player_tea,
             deposit_before=cash_before,
             deposit_after=cash_after,
             bonus_before=bonus_before,
@@ -220,7 +232,7 @@ def open_session(
         member = SessionPlayer(
             session_id=game_id,
             player_id=player_id,
-            tea_fee_cents=int(tea_fee_cents),
+            tea_fee_cents=player_tea,
             balance_before_cents=cash_before + bonus_before,
             balance_after_cents=cash_after + bonus_after,
             ledger_id=entry.id,
@@ -238,7 +250,7 @@ def open_session(
         action="open_session",
         target_type="session",
         target_id=game_id,
-        detail=f"开局 {title}，{len(players)} 人，每人 {tea_fee_cents} 分",
+        detail=f"开局 {title}，{len(players)} 人，茶水合计 {tea_total_cents} 分",
         ip=ip,
     )
 
