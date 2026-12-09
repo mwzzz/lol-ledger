@@ -155,7 +155,7 @@ sleep 2
 sudo systemctl is-active lol-ledger-api
 curl -s http://127.0.0.1:8010/api/health
 echo
-curl -s -o /dev/null -w 'home %{http_code}\n' http://127.0.0.1/
+curl -sk -o /dev/null -w 'home %{http_code}\n' --resolve lol.mwdec25.cn:443:127.0.0.1 https://lol.mwdec25.cn/
 rm -f /tmp/backend.tar.gz /tmp/dist.tar.gz
 '@
 
@@ -168,7 +168,7 @@ rm -f /tmp/backend.tar.gz /tmp/dist.tar.gz
     ssh -i $Key -o BatchMode=yes $Server "sed -i 's/\r$//' /tmp/lol-push.sh && bash /tmp/lol-push.sh"
     if ($LASTEXITCODE -ne 0) { throw "远程部署失败（exit $LASTEXITCODE）" }
 
-    Write-Host "==> 完成：http://$hostOnly/" -ForegroundColor Green
+    Write-Host "==> 完成：https://lol.mwdec25.cn/ （或 http://$hostOnly/ 自动跳转）" -ForegroundColor Green
 } finally {
     if (Test-Path -LiteralPath $tmp) {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

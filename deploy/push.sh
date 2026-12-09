@@ -96,8 +96,8 @@ fi
 echo "==> 重启服务"
 ssh_run "$SERVER" "sudo systemctl restart lol-ledger-api && sleep 1 && curl -s http://127.0.0.1:8010/api/health && echo"
 
-echo "==> 检查 80 端口"
-ssh_run "$SERVER" "curl -s -o /dev/null -w '首页 HTTP %{http_code}\n' http://127.0.0.1/"
+echo "==> 检查 HTTPS 首页"
+ssh_run "$SERVER" "curl -sk -o /dev/null -w '首页 HTTP %{http_code}\n' --resolve lol.mwdec25.cn:443:127.0.0.1 https://lol.mwdec25.cn/"
 
 echo
-echo "完成。打开 http://${URL_HOST}/"
+echo "完成。打开 https://lol.mwdec25.cn/ （或 http://${URL_HOST}/）"
