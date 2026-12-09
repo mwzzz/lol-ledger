@@ -82,6 +82,7 @@ import {
   Setting,
   TrendCharts,
   User,
+  Wallet,
 } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -95,17 +96,24 @@ const route = useRoute()
 const auth = useAuthStore()
 const app = useAppStore()
 
-const navs = computed(() =>
-  auth.isSuperadmin
-    ? [{ name: 'platform', label: '平台', icon: Setting }]
-    : [
-        { name: 'pos', label: '玩家库', icon: User },
-        { name: 'dashboard', label: '看板', icon: DataAnalysis },
-        { name: 'reports', label: '账本', icon: TrendCharts },
-        { name: 'tools', label: '工具', icon: MagicStick },
-        { name: 'settings', label: '设置', icon: Setting },
-      ],
-)
+const navs = computed(() => {
+  if (auth.isSuperadmin) {
+    return [{ name: 'platform', label: '平台', icon: Setting }]
+  }
+  const base = [
+    { name: 'pos', label: '玩家库', icon: User },
+    { name: 'dashboard', label: '看板', icon: DataAnalysis },
+    { name: 'reports', label: '账本', icon: TrendCharts },
+  ]
+  if (auth.isAdmin) {
+    base.push({ name: 'channel-finance', label: '频道收支', icon: Wallet })
+  }
+  base.push(
+    { name: 'tools', label: '工具', icon: MagicStick },
+    { name: 'settings', label: '设置', icon: Setting },
+  )
+  return base
+})
 
 const avatarChar = computed(() => {
   const name = (auth.displayName || '用').trim()

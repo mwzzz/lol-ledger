@@ -24,6 +24,9 @@ v20 引入个人分红比例：users 增加可空列 dividend_rate_percent（0~1
 仅加列、非破坏。
 v21 引入玩家专属茶水：players 增加可空列 custom_tea_cents（≥0 整数分，NULL 表示跟随本局默认），
 仅加列、非破坏。
+v22 引入频道收支：新增 channel_finance_configs / channel_finance_entries /
+channel_finance_vouchers 三张表，支持发工资自动入账（按工资日去重）与手动收支、凭证图片。
+仅加表、非破坏，不回填历史发工资。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -59,7 +62,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -465,6 +468,71 @@ RECHARGE_CAMPAIGN_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 频道收支（v22）：期初结余配置 + 收支明细（发工资自动入账 / 手动收支） + 凭证图片
+CHANNEL_FINANCE_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS channel_finance_configs (
+        merchant_id           INTEGER PRIMARY KEY REFERENCES merchants(id),
+        opening_balance_cents INTEGER NOT NULL DEFAULT 0,
+        opening_note          TEXT    NOT NULL DEFAULT '',
+        expense_presets       TEXT    NOT NULL DEFAULT '',
+        updated_by            INTEGER REFERENCES users(id),
+        updated_at            TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS channel_finance_entries (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id            INTEGER NOT NULL REFERENCES merchants(id),
+        kind                   TEXT    NOT NULL CHECK (kind IN ('income', 'expense')),
+        source                 TEXT    NOT NULL CHECK (source IN ('salary', 'manual')),
+        amount_cents           INTEGER NOT NULL CHECK (
+                                   (source = 'manual' AND amount_cents > 0)
+                                   OR source = 'salary'
+                               ),
+        occurred_on            TEXT    NOT NULL,
+        reason                 TEXT    NOT NULL DEFAULT '',
+        handler_name           TEXT    NOT NULL DEFAULT '',
+        recorder_id            INTEGER NOT NULL REFERENCES users(id),
+        salary_wage_date       TEXT,
+        salary_period_start    TEXT    NOT NULL DEFAULT '',
+        salary_period_end      TEXT    NOT NULL DEFAULT '',
+        salary_tea_cents       INTEGER NOT NULL DEFAULT 0,
+        salary_dividend_cents  INTEGER NOT NULL DEFAULT 0,
+        created_at             TEXT    NOT NULL,
+        updated_at             TEXT    NOT NULL,
+        voided_at              TEXT,
+        voided_by              INTEGER REFERENCES users(id),
+        void_note              TEXT    NOT NULL DEFAULT ''
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS channel_finance_vouchers (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id    INTEGER NOT NULL REFERENCES channel_finance_entries(id) ON DELETE CASCADE,
+        merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+        file_name   TEXT    NOT NULL,
+        stored_path TEXT    NOT NULL,
+        mime_type   TEXT    NOT NULL,
+        size_bytes  INTEGER NOT NULL CHECK (size_bytes > 0),
+        created_at  TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_cf_entries_merchant_date
+        ON channel_finance_entries(merchant_id, occurred_on DESC, id DESC)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_cf_salary_wage_date_live
+        ON channel_finance_entries(merchant_id, salary_wage_date)
+        WHERE source = 'salary' AND voided_at IS NULL AND salary_wage_date IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_cf_vouchers_entry
+        ON channel_finance_vouchers(entry_id, id)
+    """,
+)
+
 TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS merchants (
@@ -607,6 +675,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *TOOL_STATEMENTS,
     *ROSTER_STATEMENTS,
     *RECHARGE_CAMPAIGN_STATEMENTS,
+    *CHANNEL_FINANCE_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -1852,6 +1921,29 @@ def _upgrade_v20_to_v21(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v21_to_v22(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v22：新增频道收支三张表（配置、明细、凭证），仅加表/加索引，非破坏，不回填历史工资。"""
+    _backup(conn, db_path, "pre-v22")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for statement in CHANNEL_FINANCE_STATEMENTS:
+            conn.execute(statement)
+        if not _column_exists(conn, "channel_finance_configs", "expense_presets"):
+            conn.execute(
+                "ALTER TABLE channel_finance_configs ADD COLUMN expense_presets TEXT NOT NULL DEFAULT ''"
+            )
+        conn.execute("PRAGMA user_version = 22")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v21 → v22 迁移完成：频道收支表就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -1904,6 +1996,8 @@ def ensure_schema() -> None:
             _upgrade_v19_to_v20(conn, path)
         if version < 21:
             _upgrade_v20_to_v21(conn, path)
+        if version < 22:
+            _upgrade_v21_to_v22(conn, path)
     finally:
         conn.close()
 

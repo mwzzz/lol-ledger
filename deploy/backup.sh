@@ -32,3 +32,11 @@ PY
 
 find "$OUT" -name 'backup-*.db' -type f -mtime +"$KEEP_DAYS" -delete
 echo "备份完成：$TARGET"
+
+VOUCHER_DIR="$APP_DIR/data/channel_vouchers"
+if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+  VOUCHER_TARGET="$OUT/vouchers-$STAMP.tar.gz"
+  tar -czf "$VOUCHER_TARGET" -C "$APP_DIR/data" channel_vouchers
+  find "$OUT" -name 'vouchers-*.tar.gz' -type f -mtime +"$KEEP_DAYS" -delete
+  echo "凭证备份完成：$VOUCHER_TARGET"
+fi

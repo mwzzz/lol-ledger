@@ -304,6 +304,8 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 22 and "channel_finance_" in statement:
+            continue
         if version < 21 and "CREATE TABLE IF NOT EXISTS players" in statement:
             statement = re.sub(
                 r"^\s*custom_tea_cents[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -654,6 +656,9 @@ def test_upgrade_v9_adds_tool_lists(tmp_path) -> None:
             assert _table_exists(path, "tool_lists")
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            assert _table_exists(path, "channel_finance_configs")
+            assert _table_exists(path, "channel_finance_entries")
+            assert _table_exists(path, "channel_finance_vouchers")
             assert _table_exists(path, "tool_items")
             names = [
                 row[0]
@@ -1155,6 +1160,9 @@ def test_upgrade_v18_to_v19_seeds_jiguang_only(tmp_path) -> None:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            assert _table_exists(path, "channel_finance_configs")
+            assert _table_exists(path, "channel_finance_entries")
+            assert _table_exists(path, "channel_finance_vouchers")
             assert conn.execute(
                 "SELECT title FROM roster_configs WHERE merchant_id = 1"
             ).fetchone() == ("极光杯 S2 报名名单",)
@@ -1283,6 +1291,64 @@ def test_upgrade_v20_adds_player_custom_tea_cents(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v21_adds_channel_finance_tables(tmp_path) -> None:
+    """v21 → v22：新增频道收支三张表（config / entries / vouchers），既有数据不变且不回填历史发薪。"""
+    path = tmp_path / "v21_channel_finance.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(21)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 21")
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (1, '测试店', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, "
+            "is_active, password_changed_at, created_at, updated_at) "
+            "VALUES (1, 1, 'boss', 'x', '店长', 'admin', 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, bonus_cents, "
+            "games_played, creator_id, created_at, updated_at) "
+            "VALUES (1, 1, '工资钱包', 5000, 0, 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO salary_payments (merchant_id, user_id, player_id, amount_cents, "
+            "wage_date, period_start, period_end, batch_id, note, created_at) "
+            "VALUES (1, 1, 1, 5000, '2026-12-06', '2026-12-06T08:00:00', '2026-12-07T08:00:00', "
+            "'b1', '历史工资', ?)",
+            (STAMP,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert _table_exists(path, "channel_finance_configs")
+            assert _table_exists(path, "channel_finance_entries")
+            assert _table_exists(path, "channel_finance_vouchers")
+            # 明确不回填历史发工资
+            assert conn.execute("SELECT COUNT(*) FROM channel_finance_entries").fetchone()[0] == 0
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v22-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v22-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1310,6 +1376,9 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "tool_lists")
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            assert _table_exists(path, "channel_finance_configs")
+            assert _table_exists(path, "channel_finance_entries")
+            assert _table_exists(path, "channel_finance_vouchers")
             assert conn.execute("SELECT COUNT(*) FROM tool_lists").fetchone()[0] == 4
             assert conn.execute("SELECT COUNT(*) FROM tool_items").fetchone()[0] == 17
             assert _table_exists(path, "zj_users")

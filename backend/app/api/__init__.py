@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api import (
     ai,
     auth,
+    channel_finance,
     deposits,
     dividends,
     overview,
@@ -35,6 +36,7 @@ api_router.include_router(deposits.router)
 api_router.include_router(sessions.router)
 api_router.include_router(summary.router)
 api_router.include_router(salary.router)
+api_router.include_router(channel_finance.router)
 api_router.include_router(records.router)
 api_router.include_router(overview.router)
 api_router.include_router(queue.router)

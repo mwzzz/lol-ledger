@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.deps import Actor
 from app.errors import AppError, NotFoundError
 from app.models import LedgerEntry, Player, SalaryPayment, User
+from app.services import channel_finance
 from app.services import deposits
 from app.services import summary as summary_service
 from app.services.players import clean_text, get_player
@@ -164,7 +165,14 @@ def pay(
     merchant_id = actor.merchant_id
     start_text, end_text = summary_service.parse_bounds(date_from, date_to)
     wage_date = start_text[:10]
-    dividends = _dividend_by_user(session, merchant_id, start_text, end_text)
+    summary_data = summary_service.operator_summary(
+        session, merchant_id, start_text, end_text
+    )
+    dividends: dict[int, int] = {}
+    for row in summary_data["rows"]:
+        user = row["user"]
+        if user and int(row["dividend_cents"]) > 0:
+            dividends[int(user["id"])] = int(row["dividend_cents"])
 
     clean_note = clean_text(note, "备注", 200) or f"工资 {wage_date}"
     batch_id = uuid4().hex
@@ -235,11 +243,22 @@ def pay(
         raise AppError("没有需要发放的工资")
 
     session.flush()
+    totals = summary_data["totals"]
+    cf_entry = channel_finance.sync_from_salary_pay(
+        session,
+        actor,
+        wage_date=wage_date,
+        period_start=start_text,
+        period_end=end_text,
+        tea_cents=int(totals["tea_cents"]),
+        dividend_cents=int(totals["dividend_cents"]),
+    )
     return {
         "batch_id": batch_id,
         "wage_date": wage_date,
         "lines": paid_lines,
         "total_cents": sum(line["amount_cents"] for line in paid_lines),
+        "channel_income_cents": int(cf_entry.amount_cents),
     }
 
 
@@ -277,6 +296,19 @@ def void_batch(session: Session, actor: Actor, batch_id: str, note: str = "") ->
         )
 
     session.flush()
+    for wage_date in {sp.wage_date for sp in payments}:
+        still_live = session.scalar(
+            select(SalaryPayment.id).where(
+                SalaryPayment.merchant_id == merchant_id,
+                SalaryPayment.wage_date == wage_date,
+                SalaryPayment.voided_at.is_(None),
+            )
+        )
+        if still_live is None:
+            channel_finance.void_from_salary(
+                session, actor, wage_date=wage_date, note=clean_note
+            )
+
     return {
         "batch_id": batch_id,
         "voided": voided,

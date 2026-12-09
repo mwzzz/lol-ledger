@@ -4,6 +4,11 @@ import type {
   AiRecognizePayload,
   AiStatus,
   AuthUser,
+  ChannelFinanceConfig,
+  ChannelFinanceEntry,
+  ChannelFinanceExpensePreset,
+  ChannelFinanceListPayload,
+  ChannelFinanceVoucher,
   LedgerEntryRow,
   MerchantPurgePreview,
   MerchantPurgeResult,
@@ -359,4 +364,58 @@ export const aiApi = {
       .post('/ai/recognize-players', form, { signal })
       .then((res) => res.data as AiRecognizePayload)
   },
+}
+
+export const channelFinanceApi = {
+  list: (params: {
+    date_from?: string
+    date_to?: string
+    kind?: 'all' | 'income' | 'expense'
+    status?: 'all' | 'live' | 'voided'
+    q?: string
+    page?: number
+    page_size?: number
+  } = {}) =>
+    http.get('/channel-finance', { params }).then((res) => res.data as ChannelFinanceListPayload),
+  updateConfig: (payload: {
+    opening_balance_cents?: number
+    opening_note?: string
+    expense_presets?: ChannelFinanceExpensePreset[]
+    default_expense_preset?: string
+  }) =>
+    http.put('/channel-finance/config', payload).then((res) => res.data as ChannelFinanceConfig),
+  createEntry: (payload: {
+    kind: 'income' | 'expense'
+    amount_cents: number
+    occurred_on?: string
+    reason: string
+    handler_name?: string
+  }) =>
+    http.post('/channel-finance/entries', payload).then((res) => res.data as ChannelFinanceEntry),
+  updateEntry: (
+    id: number,
+    payload: {
+      occurred_on?: string
+      reason?: string
+      handler_name?: string
+    },
+  ) =>
+    http
+      .patch(`/channel-finance/entries/${id}`, payload)
+      .then((res) => res.data as ChannelFinanceEntry),
+  voidEntry: (id: number, note = '') =>
+    http
+      .post(`/channel-finance/entries/${id}/void`, { note })
+      .then((res) => res.data as ChannelFinanceEntry),
+  uploadVoucher: (entryId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http
+      .post(`/channel-finance/entries/${entryId}/vouchers`, form)
+      .then((res) => res.data as ChannelFinanceVoucher)
+  },
+  deleteVoucher: (voucherId: number) =>
+    http.delete(`/channel-finance/vouchers/${voucherId}`).then((res) => res.data as { ok: boolean }),
+  fetchVoucherBlob: (voucherId: number) =>
+    http.get(`/channel-finance/vouchers/${voucherId}`, { responseType: 'blob' }).then((res) => res.data as Blob),
 }

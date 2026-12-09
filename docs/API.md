@@ -248,6 +248,21 @@ Authorization: Bearer <access_token>
 
 工资日 = 区间开始日（`date_from` 的 `YYYY-MM-DD`）。仅门店管理员可用（`require_admin`），店员与超管返回 403。
 
+## 频道收支（仅管理员）
+
+全部接口校验 `require_admin`（店员与超管返回 403）并严格按 `merchant_id` 隔离：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/channel-finance` | 查询 `{config, balance, period_summary, items, total, page, page_size}`；筛选参数 `date_from, date_to (YYYY-MM-DD), kind (all\|income\|expense), status (all\|live\|voided), q, page, page_size` |
+| PUT | `/channel-finance/config` | `{opening_balance_cents?, opening_note?, expense_presets?, default_expense_preset?}` 设置期初结余（支持负数/0/正数）及支出原因下拉预设与默认项（按传入字段局部更新） |
+| POST | `/channel-finance/entries` | `{kind, amount_cents, occurred_on?, reason, handler_name?}` 手动记支出/其他收入 |
+| PATCH | `/channel-finance/entries/{id}` | 编辑手动且未作废记录的 `occurred_on / reason / handler_name`（金额与方向锁死，发薪自动行不可编辑） |
+| POST | `/channel-finance/entries/{id}/void` | `{note?}` 软作废手动记录（发薪自动行不可在此作废） |
+| POST | `/channel-finance/entries/{id}/vouchers` | `multipart/form-data`（字段 `file`）上传凭证图片（JPG/PNG/WEBP/GIF 魔数校验，单张 ≤5MB，每条最多 5 张） |
+| DELETE | `/channel-finance/vouchers/{voucher_id}` | 删除凭证图片并清理磁盘文件 |
+| GET | `/channel-finance/vouchers/{voucher_id}` | 鉴权读取原图（仅本店管理员可见，不暴露公开静态链接） |
+
 ## 约定
 
 - 时间格式 `2026-10-30T20:04:12+08:00`，字典序即时间序。

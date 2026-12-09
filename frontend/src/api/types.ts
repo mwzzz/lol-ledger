@@ -572,3 +572,74 @@ export interface ZjLogs {
   total_returned: number
   has_more: boolean
 }
+
+// ---------------- 频道收支（仅管理员） ----------------
+
+export interface ChannelFinanceVoucher {
+  id: number
+  entry_id: number
+  file_name: string
+  mime_type: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface ChannelFinanceExpensePreset {
+  label: string
+  default_amount_cents: number | null
+}
+
+export interface ChannelFinanceConfig {
+  opening_balance_cents: number
+  opening_note: string
+  expense_presets: ChannelFinanceExpensePreset[]
+  default_expense_preset: string
+  updated_by: UserBrief | null
+  updated_at: string | null
+}
+
+export interface ChannelFinanceBalance {
+  opening_balance_cents: number
+  all_income_cents: number
+  all_expense_cents: number
+  current_balance_cents: number
+}
+
+export interface ChannelFinancePeriodSummary {
+  income_cents: number
+  expense_cents: number
+  net_cents: number
+  live_count: number
+  voided_count: number
+}
+
+export interface ChannelFinanceEntry {
+  id: number
+  kind: 'income' | 'expense'
+  source: 'salary' | 'manual'
+  amount_cents: number
+  occurred_on: string
+  reason: string
+  handler_name: string
+  recorder: UserBrief | null
+  salary_wage_date: string | null
+  salary_period_start: string
+  salary_period_end: string
+  salary_tea_cents: number
+  salary_dividend_cents: number
+  created_at: string
+  updated_at: string
+  voided: boolean
+  voided_at: string | null
+  voided_by: UserBrief | null
+  void_note: string
+  editable: boolean
+  voidable: boolean
+  vouchers: ChannelFinanceVoucher[]
+}
+
+export interface ChannelFinanceListPayload extends Paged<ChannelFinanceEntry> {
+  config: ChannelFinanceConfig
+  balance: ChannelFinanceBalance
+  period_summary: ChannelFinancePeriodSummary
+}

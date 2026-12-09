@@ -1,5 +1,9 @@
 <template>
-  <nav v-if="!auth.isSuperadmin" class="bottom-nav">
+  <nav
+    v-if="!auth.isSuperadmin"
+    class="bottom-nav"
+    :style="{ gridTemplateColumns: `repeat(${items.length}, 1fr)` }"
+  >
     <button
       v-for="item in items"
       :key="item.name"
@@ -17,7 +21,8 @@
 </template>
 
 <script setup lang="ts">
-import { DataAnalysis, MagicStick, TrendCharts, User } from '@element-plus/icons-vue'
+import { DataAnalysis, MagicStick, TrendCharts, User, Wallet } from '@element-plus/icons-vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
@@ -26,12 +31,18 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const items = [
-  { name: 'pos', label: '玩家库', icon: User },
-  { name: 'dashboard', label: '看板', icon: DataAnalysis },
-  { name: 'reports', label: '账本', icon: TrendCharts },
-  { name: 'tools', label: '小工具', icon: MagicStick },
-]
+const items = computed(() => {
+  const base = [
+    { name: 'pos', label: '玩家库', icon: User },
+    { name: 'dashboard', label: '看板', icon: DataAnalysis },
+    { name: 'reports', label: '账本', icon: TrendCharts },
+  ]
+  if (auth.isAdmin) {
+    base.push({ name: 'channel-finance', label: '收支', icon: Wallet })
+  }
+  base.push({ name: 'tools', label: '小工具', icon: MagicStick })
+  return base
+})
 
 function isActive(name: string): boolean {
   if (name === 'tools') return route.path.startsWith('/tools')

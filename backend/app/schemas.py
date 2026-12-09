@@ -288,3 +288,36 @@ class RosterEntryUpdateIn(BaseModel):
 
 class RosterSortIn(BaseModel):
     by: str = Field(min_length=1, max_length=64)
+
+
+# ---------------- 频道收支 ----------------
+
+
+class ChannelFinancePresetIn(BaseModel):
+    label: str = Field(min_length=1, max_length=40)
+    default_amount_cents: int | None = Field(default=None, gt=0, le=100_000_000)
+
+
+class ChannelFinanceConfigIn(BaseModel):
+    opening_balance_cents: int | None = Field(default=None, ge=-100_000_000, le=100_000_000)
+    opening_note: str | None = Field(default=None, max_length=200)
+    expense_presets: list[ChannelFinancePresetIn] | None = Field(default=None, max_length=30)
+    default_expense_preset: str | None = Field(default=None, max_length=40)
+
+
+class ChannelFinanceEntryCreateIn(BaseModel):
+    kind: Literal["income", "expense"]
+    amount_cents: int = Field(gt=0, le=100_000_000)
+    occurred_on: str | None = Field(default=None, max_length=16)
+    reason: str = Field(min_length=1, max_length=300)
+    handler_name: str = Field(default="", max_length=64)
+
+
+class ChannelFinanceEntryUpdateIn(BaseModel):
+    occurred_on: str | None = Field(default=None, max_length=16)
+    reason: str | None = Field(default=None, max_length=300)
+    handler_name: str | None = Field(default=None, max_length=64)
+
+
+class ChannelFinanceVoidIn(BaseModel):
+    note: str = Field(default="", max_length=200)

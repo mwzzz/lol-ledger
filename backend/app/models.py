@@ -510,3 +510,59 @@ class RosterEntry(Base):
     extra_values: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class ChannelFinanceConfig(Base):
+    """频道收支期初结余与支出预设配置（按商家一行为止）。"""
+
+    __tablename__ = "channel_finance_configs"
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchants.id"), primary_key=True
+    )
+    opening_balance_cents: Mapped[int] = mapped_column(Integer, default=0)
+    opening_note: Mapped[str] = mapped_column(String(200), default="")
+    expense_presets: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class ChannelFinanceEntry(Base):
+    """频道收支明细：发工资自动入账（按工资日去重）与管理员手动支出/其他收入。"""
+
+    __tablename__ = "channel_finance_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    occurred_on: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    handler_name: Mapped[str] = mapped_column(String(64), default="")
+    recorder_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    salary_wage_date: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    salary_period_start: Mapped[str] = mapped_column(String(40), default="")
+    salary_period_end: Mapped[str] = mapped_column(String(40), default="")
+    salary_tea_cents: Mapped[int] = mapped_column(Integer, default=0)
+    salary_dividend_cents: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))
+    voided_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    voided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    void_note: Mapped[str] = mapped_column(String(200), default="")
+
+
+class ChannelFinanceVoucher(Base):
+    """频道收支凭证图片元数据（文件保存在 data/channel_vouchers）。"""
+
+    __tablename__ = "channel_finance_vouchers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("channel_finance_entries.id"))
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    file_name: Mapped[str] = mapped_column(String(200))
+    stored_path: Mapped[str] = mapped_column(String(300))
+    mime_type: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[str] = mapped_column(String(40))

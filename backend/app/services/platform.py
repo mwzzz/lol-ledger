@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 
 from sqlalchemy import delete, func, select
@@ -19,6 +20,9 @@ from app.errors import AppError, ForbiddenError, NotFoundError
 from app.models import (
     Batch,
     CashHandover,
+    ChannelFinanceConfig,
+    ChannelFinanceEntry,
+    ChannelFinanceVoucher,
     DividendSettlement,
     DividendSettlementBatch,
     DividendSettlementSession,
@@ -574,7 +578,26 @@ def purge_merchant_data(
     session.execute(delete(LedgerEntry).where(LedgerEntry.merchant_id == merchant_id))
     session.execute(delete(GameSession).where(GameSession.merchant_id == merchant_id))
     session.execute(delete(Batch).where(Batch.merchant_id == merchant_id))
+    session.execute(
+        delete(ChannelFinanceVoucher).where(
+            ChannelFinanceVoucher.merchant_id == merchant_id
+        )
+    )
+    session.execute(
+        delete(ChannelFinanceEntry).where(
+            ChannelFinanceEntry.merchant_id == merchant_id
+        )
+    )
+    session.execute(
+        delete(ChannelFinanceConfig).where(
+            ChannelFinanceConfig.merchant_id == merchant_id
+        )
+    )
     session.execute(delete(Player).where(Player.merchant_id == merchant_id))
+
+    voucher_dir = dbmod.current_path().resolve().parent / "channel_vouchers" / str(merchant_id)
+    if voucher_dir.exists():
+        shutil.rmtree(voucher_dir, ignore_errors=True)
 
     write_audit(
         session,

@@ -70,6 +70,12 @@ const router = createRouter({
           component: () => import('@/views/ReportsView.vue'),
         },
         {
+          path: 'channel-finance',
+          name: 'channel-finance',
+          component: () => import('@/views/ChannelFinanceView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'records',
           name: 'records',
           redirect: (to) => ({ name: 'reports', query: { ...to.query, tab: 'records' } }),
