@@ -51,13 +51,19 @@ def password_fingerprint(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
 
 
-def create_access_token(user_id: int, role: str, password_hash: str) -> tuple[str, int]:
-    ttl_seconds = int(settings.token_ttl_hours) * 3600
+def create_access_token(
+    user_id: int, role: str, password_hash: str, *, remember: bool = False
+) -> tuple[str, int]:
+    if remember:
+        ttl_seconds = max(int(settings.remember_token_ttl_days), 1) * 86400
+    else:
+        ttl_seconds = max(int(settings.token_ttl_hours), 1) * 3600
     issued = int(datetime.now(timezone.utc).timestamp())
     payload = {
         "sub": str(user_id),
         "role": role,
         "typ": TOKEN_TYPE_MERCHANT,
+        "rmb": bool(remember),
         "pv": password_fingerprint(password_hash),
         "iat": issued,
         "exp": issued + ttl_seconds,

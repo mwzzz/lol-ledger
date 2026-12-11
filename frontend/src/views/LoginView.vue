@@ -36,6 +36,10 @@
             @keyup.enter="submit"
           />
         </el-form-item>
+        <div class="remember-row">
+          <el-checkbox v-model="remember">30 天免登录</el-checkbox>
+          <span class="remember-hint">常用设备勾选，活跃自动续期</span>
+        </div>
         <el-button class="submit" type="primary" size="large" :loading="loading" @click="submit">
           登录进入
         </el-button>
@@ -61,6 +65,7 @@ const auth = useAuthStore()
 
 const username = ref('')
 const password = ref('')
+const remember = ref(false)
 const loading = ref(false)
 
 async function submit() {
@@ -70,7 +75,7 @@ async function submit() {
   }
   loading.value = true
   try {
-    await auth.login(username.value.trim(), password.value)
+    await auth.login(username.value.trim(), password.value, remember.value)
     if (auth.isSuperadmin) {
       router.replace({ name: 'platform' })
       return
@@ -144,6 +149,23 @@ async function submit() {
 
 .form :deep(.el-form-item) {
   margin-bottom: 16px;
+}
+
+.remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px 0 14px;
+}
+
+.remember-row :deep(.el-checkbox) {
+  height: auto;
+}
+
+.remember-hint {
+  font-size: 12px;
+  color: var(--app-text-muted);
 }
 
 .submit {

@@ -21,10 +21,11 @@ Authorization: Bearer <access_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/auth/login` | `{username, password}` → `{access_token, token_type, expires_in, user}`，`user.merchant` 是本店信息 |
-| GET | `/auth/me` | 当前用户，含 `merchant_id`、`merchant: {id, name}`、`is_superadmin` |
+| POST | `/auth/login` | `{username, password, remember?}` → `{access_token, token_type, expires_in, remember, user}`；默认 `remember=false`（12 小时，前端存 `sessionStorage` 关页即退），`remember=true` 签发 30 天可续期令牌（`REMEMBER_TOKEN_TTL_DAYS`，前端存 `localStorage`） |
+| POST | `/auth/refresh` | 滑动续期：仅对 `remember=true` 令牌生效，校验账号/商家启用且密码未改后换发全新 30 天令牌与最新 `user` 信息；临时登录调用返回 400 |
+| GET | `/auth/me` | 当前用户，含 `merchant_id`、`merchant: {id, name}`、`is_superadmin`、`can_pay_salary` |
 | POST | `/auth/password` | `{old_password, new_password}`，改完旧令牌立即失效 |
-| POST | `/auth/logout` | 只写审计日志，前端清本地令牌 |
+| POST | `/auth/logout` | 只写审计日志，前端清本地与会话存储令牌 |
 
 ## AI 识别（需登录）
 

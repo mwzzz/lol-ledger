@@ -61,10 +61,30 @@ function filenameFromDisposition(value: unknown): string {
 }
 
 export const authApi = {
-  login: (username: string, password: string) =>
+  login: (username: string, password: string, remember = false) =>
     http
-      .post('/auth/login', { username, password })
-      .then((res) => res.data as { access_token: string; expires_in: number; user: AuthUser }),
+      .post('/auth/login', { username, password, remember })
+      .then(
+        (res) =>
+          res.data as {
+            access_token: string
+            expires_in: number
+            remember: boolean
+            user: AuthUser
+          },
+      ),
+  refresh: () =>
+    http
+      .post('/auth/refresh', null, { silentError: true } as any)
+      .then(
+        (res) =>
+          res.data as {
+            access_token: string
+            expires_in: number
+            remember: boolean
+            user: AuthUser
+          },
+      ),
   me: () => http.get('/auth/me').then((res) => res.data as AuthUser),
   changePassword: (old_password: string, new_password: string) =>
     http.post('/auth/password', { old_password, new_password }),

@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     db_path: Path = BASE_DIR / "data" / "ledger.db"
     jwt_secret: str = DEV_SECRET
     token_ttl_hours: int = 12
+    remember_token_ttl_days: int = 30
     debug: bool = False
     cors_origins: str = "http://localhost:5173"
 

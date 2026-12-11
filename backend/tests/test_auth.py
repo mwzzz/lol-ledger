@@ -120,3 +120,82 @@ def test_health_is_public(client) -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_remember_login_and_sliding_refresh(client, admin, superadmin) -> None:
+    # 默认不勾选：12 小时临时令牌，不支持自动续期
+    short = client.post(
+        "/api/v1/auth/login",
+        json={"username": admin["username"], "password": DEFAULT_PASSWORD},
+    )
+    assert short.status_code == 200
+    short_body = short.json()
+    assert short_body["remember"] is False
+    assert short_body["expires_in"] == 12 * 3600
+
+    short_refresh = client.post(
+        "/api/v1/auth/refresh",
+        headers={"Authorization": f"Bearer {short_body['access_token']}"},
+    )
+    assert short_refresh.status_code == 400
+    assert "临时登录" in short_refresh.json()["detail"]
+
+    # 勾选 30 天免登录：返回 30 天令牌，且支持滑动续期
+    remembered = client.post(
+        "/api/v1/auth/login",
+        json={"username": admin["username"], "password": DEFAULT_PASSWORD, "remember": True},
+    )
+    assert remembered.status_code == 200
+    rem_body = remembered.json()
+    assert rem_body["remember"] is True
+    assert rem_body["expires_in"] == 30 * 86400
+
+    refreshed = client.post(
+        "/api/v1/auth/refresh",
+        headers={"Authorization": f"Bearer {rem_body['access_token']}"},
+    )
+    assert refreshed.status_code == 200
+    ref_body = refreshed.json()
+    assert ref_body["remember"] is True
+    assert ref_body["expires_in"] == 30 * 86400
+    assert ref_body["access_token"] != rem_body["access_token"]
+    assert ref_body["user"]["username"] == admin["username"]
+
+    # 超管同样适用 30 天免登录与滑动续期
+    sa_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": superadmin["username"],
+            "password": DEFAULT_PASSWORD,
+            "remember": True,
+        },
+    )
+    assert sa_login.status_code == 200
+    assert sa_login.json()["expires_in"] == 30 * 86400
+    sa_refresh = client.post(
+        "/api/v1/auth/refresh",
+        headers={"Authorization": f"Bearer {sa_login.json()['access_token']}"},
+    )
+    assert sa_refresh.status_code == 200
+    assert sa_refresh.json()["remember"] is True
+
+
+def test_remember_refresh_rejected_after_password_change(client, admin) -> None:
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"username": admin["username"], "password": DEFAULT_PASSWORD, "remember": True},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    changed = client.post(
+        "/api/v1/auth/password",
+        json={"old_password": DEFAULT_PASSWORD, "new_password": "NewPassw0rd"},
+        headers=headers,
+    )
+    assert changed.status_code == 204
+
+    refreshed = client.post("/api/v1/auth/refresh", headers=headers)
+    assert refreshed.status_code == 401
+    assert "密码已修改" in refreshed.json()["detail"]

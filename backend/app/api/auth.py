@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.deps import Actor, client_ip, get_current_user, get_write_db
+from app.deps import Actor, client_ip, get_current_user, get_read_db, get_write_db
+from app.errors import AppError
+from app.models import User
 from app.schemas import ChangePasswordIn, LoginIn
 from app.security import create_access_token
 from app.services import users as user_service
@@ -22,11 +24,37 @@ def login(
 ) -> dict:
     user = user_service.authenticate(session, payload.username, payload.password, client_ip(request))
     merchant = user_service.active_merchant(session, user.merchant_id)
-    token, expires_in = create_access_token(user.id, user.role, user.password_hash)
+    token, expires_in = create_access_token(
+        user.id, user.role, user.password_hash, remember=payload.remember
+    )
     return {
         "access_token": token,
         "token_type": "bearer",
         "expires_in": expires_in,
+        "remember": payload.remember,
+        "user": user_service.user_row(user, merchant, include_special_perms=True),
+    }
+
+
+@router.post("/refresh")
+def refresh(
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    """滑动续期：仅对勾选了「免登录」的令牌换发新一轮 30 天令牌。"""
+    if not actor.remember:
+        raise AppError("当前为临时登录，不支持自动续期")
+    user = session.get(User, actor.id)
+    assert user is not None
+    merchant = user_service.active_merchant(session, user.merchant_id)
+    token, expires_in = create_access_token(
+        user.id, user.role, user.password_hash, remember=True
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": expires_in,
+        "remember": True,
         "user": user_service.user_row(user, merchant, include_special_perms=True),
     }
 

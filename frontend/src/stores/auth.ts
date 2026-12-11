@@ -1,19 +1,34 @@
 import { defineStore } from 'pinia'
 
 import { authApi } from '@/api'
-import { clearSession, readUser, saveSession } from '@/api/http'
+import {
+  clearSession,
+  isRememberedSession,
+  readToken,
+  readTokenTiming,
+  readUser,
+  saveSession,
+} from '@/api/http'
 import type { AuthUser } from '@/api/types'
 
 interface State {
   token: string
   user: AuthUser | null
+  remember: boolean
   loading: boolean
 }
 
+const ONE_DAY_MS = 24 * 3600 * 1000
+const REFRESH_FAILURE_COOLDOWN_MS = 60 * 1000
+
+let refreshingPromise: Promise<boolean> | null = null
+let lastRefreshFailureAt = 0
+
 export const useAuthStore = defineStore('auth', {
   state: (): State => ({
-    token: localStorage.getItem('lol_token') || '',
+    token: readToken(),
     user: readUser<AuthUser>(),
+    remember: isRememberedSession(),
     loading: false,
   }),
   getters: {
@@ -30,17 +45,59 @@ export const useAuthStore = defineStore('auth', {
     merchantName: (state) => state.user?.merchant?.name || '',
   },
   actions: {
-    async login(username: string, password: string) {
+    async login(username: string, password: string, remember = false) {
       this.loading = true
       try {
-        const data = await authApi.login(username, password)
+        const data = await authApi.login(username, password, remember)
+        const remembered = Boolean(data.remember ?? remember)
         this.token = data.access_token
         this.user = data.user
-        saveSession(data.access_token, data.user)
+        this.remember = remembered
+        lastRefreshFailureAt = 0
+        saveSession(data.access_token, data.user, {
+          remember: remembered,
+          expiresIn: data.expires_in,
+        })
         return data
       } finally {
         this.loading = false
       }
+    },
+    async refreshIfNeeded(): Promise<boolean> {
+      if (!this.token || !isRememberedSession()) return false
+      const now = Date.now()
+      if (now - lastRefreshFailureAt < REFRESH_FAILURE_COOLDOWN_MS) return false
+
+      const { expiresAt, ttlMs } = readTokenTiming()
+      if (expiresAt > 0 && ttlMs > 0) {
+        const renewAfterMs = Math.min(ONE_DAY_MS, Math.max(ttlMs / 2, 60 * 1000))
+        const elapsedMs = ttlMs - (expiresAt - now)
+        if (elapsedMs < renewAfterMs) return false
+      }
+
+      if (!refreshingPromise) {
+        refreshingPromise = authApi
+          .refresh()
+          .then((data) => {
+            this.token = data.access_token
+            this.user = data.user
+            this.remember = true
+            lastRefreshFailureAt = 0
+            saveSession(data.access_token, data.user, {
+              remember: true,
+              expiresIn: data.expires_in,
+            })
+            return true
+          })
+          .catch(() => {
+            lastRefreshFailureAt = Date.now()
+            return false
+          })
+          .finally(() => {
+            refreshingPromise = null
+          })
+      }
+      return refreshingPromise
     },
     async fetchMe() {
       const user = await authApi.me()
@@ -56,11 +113,13 @@ export const useAuthStore = defineStore('auth', {
       }
       this.token = ''
       this.user = null
+      this.remember = false
       clearSession()
     },
     reset() {
       this.token = ''
       this.user = null
+      this.remember = false
       clearSession()
     },
   },

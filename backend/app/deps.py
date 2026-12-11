@@ -29,6 +29,7 @@ class Actor:
     is_superadmin: bool = False
     can_edit_ledger_operator: bool = False
     can_pay_salary: bool = False
+    remember: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -124,6 +125,7 @@ def get_current_user(
         is_superadmin=bool(user.is_superadmin),
         can_edit_ledger_operator=bool(user.can_edit_ledger_operator),
         can_pay_salary=bool(user.can_pay_salary),
+        remember=bool(payload.get("rmb", False)),
     )
 
 

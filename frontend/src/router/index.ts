@@ -160,6 +160,8 @@ router.beforeEach(async (to) => {
     }
   }
 
+  void auth.refreshIfNeeded()
+
   // 开发者只管商家与账号，不进入门店业务页面
   if (auth.isSuperadmin && to.name !== 'platform') {
     return { name: 'platform' }
