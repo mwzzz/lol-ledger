@@ -304,6 +304,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 23 and "CREATE TABLE IF NOT EXISTS users" in statement:
+            statement = re.sub(
+                r"^\s*can_pay_salary[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 22 and "channel_finance_" in statement:
             continue
         if version < 21 and "CREATE TABLE IF NOT EXISTS players" in statement:
@@ -1349,6 +1353,57 @@ def test_upgrade_v21_adds_channel_finance_tables(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v22_adds_can_pay_salary_and_backfills_existing_admins(tmp_path) -> None:
+    """v22 → v23：users 增加 can_pay_salary，存量门店管理员自动置 1，店员与超管保持 0。"""
+    path = tmp_path / "v22_pay_salary.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(22)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 22")
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (1, '测试店', '', 'active', 0, ?, ?), (2, '平台管理', '', 'active', 1, ?, ?)",
+            (STAMP, STAMP, STAMP, STAMP),
+        )
+        conn.executemany(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, "
+            "is_active, is_superadmin, password_changed_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'x', ?, ?, 1, ?, ?, ?, ?)",
+            [
+                (1, 1, "boss", "店长", "admin", 0, STAMP, STAMP, STAMP),
+                (2, 1, "clerk", "店员", "staff", 0, STAMP, STAMP, STAMP),
+                (3, 2, "root", "超管", "admin", 1, STAMP, STAMP, STAMP),
+            ],
+        )
+        conn.commit()
+        assert "can_pay_salary" not in {
+            row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            rows = dict(
+                conn.execute("SELECT username, can_pay_salary FROM users").fetchall()
+            )
+            assert rows == {"boss": 1, "clerk": 0, "root": 0}
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v23-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v23-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1364,6 +1419,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
                 row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
             }
             assert "is_superadmin" in user_columns
+            assert "can_pay_salary" in user_columns
             assert "dividend_rate_percent" in user_columns
             player_columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()

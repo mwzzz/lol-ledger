@@ -22,6 +22,10 @@ export const useAuthStore = defineStore('auth', {
     isSuperadmin: (state) => state.user?.is_superadmin === true,
     canEditLedgerOperator: (state) =>
       state.user?.can_edit_ledger_operator === true && !state.user?.is_superadmin,
+    canPaySalary: (state) =>
+      state.user?.role === 'admin' &&
+      !state.user?.is_superadmin &&
+      state.user?.can_pay_salary === true,
     displayName: (state) => state.user?.display_name || state.user?.username || '',
     merchantName: (state) => state.user?.merchant?.name || '',
   },

@@ -83,10 +83,13 @@
         <div class="sum-head">
           <div class="sh-left">
             <span class="section-title">{{ auth.isAdmin ? '时段操作人汇总' : '我的时段汇总' }}</span>
-            <span v-if="auth.isAdmin" class="admin-only-pill">
-              <el-icon><Lock /></el-icon>
-              <span>仅管理员看全员</span>
-            </span>
+            <el-tooltip
+              v-if="auth.isAdmin"
+              content="仅管理员可见（全员汇总与个人分红比例）"
+              placement="top"
+            >
+              <el-icon class="admin-lock-icon"><Lock /></el-icon>
+            </el-tooltip>
             <span class="rule-pill">
               {{
                 auth.isAdmin
@@ -112,23 +115,71 @@
               :clearable="false"
               :shortcuts="shortcuts"
               :style="{ width: '326px' }"
-              @change="loadSummary"
+              @change="onManualRangeChange"
             />
-            <el-button v-if="auth.isAdmin" size="small" @click="continueFromLastPay">
+            <el-button v-if="auth.canPaySalary" size="small" @click="continueFromLastPay">
               续接上次发薪
             </el-button>
-            <el-button v-if="auth.isAdmin" size="small" @click="generateReport">复制工资单</el-button>
-            <el-button v-if="auth.isAdmin" size="small" type="primary" @click="payVisible = true">
+            <el-button v-if="auth.canPaySalary" size="small" @click="generateReport">
+              复制工资单
+            </el-button>
+            <el-button v-if="auth.canPaySalary" size="small" @click="copyChannelIncome">
+              复制频道收入
+            </el-button>
+            <el-button v-if="auth.canPaySalary" size="small" type="primary" @click="payVisible = true">
               发工资
             </el-button>
           </div>
         </div>
 
-        <div v-if="auth.isAdmin" class="admin-scope-tip">
-          <span class="scope-badge">仅管理员可见</span>
-          <span>
-            下方全店各操作人数据、每人的专属分红比例、全店分红合计、以及「续接上次发薪 / 复制工资单 / 发工资」按钮仅当前管理员账号可见；店员登录看板时只能查看自己的汇总记录和本人分红比例，看不到全店默认比例及其他成员数据。
-          </span>
+        <div v-if="auth.canPaySalary && handover && handover.summary" class="handover-box">
+          <div class="handover-bar">
+            <span class="handover-dot" :class="handover.overlap ? 'warn' : 'ok'"></span>
+            <span class="handover-text">{{ handover.summary }}</span>
+            <div class="spacer"></div>
+            <el-button
+              v-if="handover.overlap && handover.alt_end && handover.alt_label"
+              link
+              type="warning"
+              size="small"
+              @click="applyAltEnd"
+            >
+              {{ handover.alt_label }}
+            </el-button>
+            <el-button
+              v-if="handover.events && handover.events.length"
+              link
+              type="primary"
+              size="small"
+              @click="handoverEventsVisible = !handoverEventsVisible"
+            >
+              {{ handoverEventsVisible ? '收起交接流水' : '查看交接流水' }}
+            </el-button>
+          </div>
+          <div v-if="handoverEventsVisible && handover.events?.length" class="handover-events">
+            <template v-for="(ev, idx) in handover.events" :key="`${ev.time}-${idx}`">
+              <div
+                v-if="idx === firstAfterHandoverIdx"
+                class="handover-cut-line"
+              >
+                <span>统计截止于 {{ range[1]?.slice(11, 19) || '08:00:00' }}（以下计入次日）</span>
+              </div>
+              <div class="he-row" :class="{ after: ev.is_after }">
+                <span class="he-time mono">{{ ev.time }}</span>
+                <span class="he-op">{{ ev.operator_name }}</span>
+                <span v-if="ev.shift_tag" class="he-shift" :class="ev.shift_tag === '夜班' ? 'night' : 'morning'">
+                  {{ ev.shift_tag }}
+                </span>
+                <span class="he-reason muted">{{ ev.reason_label }}</span>
+              </div>
+            </template>
+            <div
+              v-if="firstAfterHandoverIdx === -1"
+              class="handover-cut-line"
+            >
+              <span>统计截止于 {{ range[1]?.slice(11, 19) || '08:00:00' }}（此后暂无新流水）</span>
+            </div>
+          </div>
         </div>
 
         <!-- 区间合计条 -->
@@ -232,8 +283,13 @@
 
         <div v-if="reportVisible" class="report-box">
           <el-input v-model="reportText" type="textarea" :rows="reportRows" readonly resize="none" />
+          <div class="income-preview-row">
+            <span class="muted small">记账群频道收入：</span>
+            <b class="mono">{{ channelIncomeText }}</b>
+          </div>
           <div class="report-actions">
-            <el-button size="small" type="primary" @click="copyReport">再次复制</el-button>
+            <el-button size="small" type="primary" @click="copyReport">再次复制工资单</el-button>
+            <el-button size="small" @click="copyChannelIncome">复制频道收入</el-button>
             <el-button size="small" @click="reportVisible = false">收起</el-button>
           </div>
         </div>
@@ -305,6 +361,7 @@
     </template>
 
     <SalaryPayDialog
+      v-if="auth.canPaySalary"
       v-model="payVisible"
       :date-from="range[0]"
       :date-to="range[1]"
@@ -324,6 +381,7 @@ import type {
   OperatorSummary,
   OperatorSummaryRow,
   OverviewPayload,
+  SalaryHandoverInfo,
   SessionPlayerRow,
   SessionRow,
 } from '@/api/types'
@@ -393,10 +451,37 @@ const data = ref<OperatorSummary>({
 
 const sessions = ref<SessionRow[]>([])
 const payVisible = ref(false)
+const handover = ref<SalaryHandoverInfo | null>(null)
+const handoverEventsVisible = ref(false)
 const loading = ref(false)
 const error = ref(false)
 const loaded = ref(false)
 let loadSeq = 0
+
+const firstAfterHandoverIdx = computed(() =>
+  (handover.value?.events || []).findIndex((ev) => ev.is_after),
+)
+
+function onManualRangeChange() {
+  handoverEventsVisible.value = false
+  if (handover.value) {
+    handover.value = null
+  }
+  void loadSummary()
+}
+
+function applyAltEnd() {
+  if (!handover.value?.alt_end) return
+  range.value = [range.value[0], handover.value.alt_end]
+  handover.value = {
+    ...handover.value,
+    overlap: false,
+    summary: `已切换至早班开始前：${handover.value.alt_end.slice(11, 19)}`,
+    alt_end: null,
+    alt_label: null,
+  }
+  void loadSummary()
+}
 
 function goLowDepositPlayers() {
   router.push({ name: 'pos', query: { level: 'low' } })
@@ -449,11 +534,13 @@ async function continueFromLastPay() {
   try {
     const w = await salaryApi.nextWindow()
     range.value = [w.start, w.end]
+    handover.value = w.handover || null
+    handoverEventsVisible.value = false
     await loadSummary()
     ElMessage.success(
       w.source === 'last_paid'
         ? `已续接上次发薪：${w.start} ~ ${w.end}`
-        : `暂无发薪记录，已用默认区间：${w.start} ~ ${w.end}`,
+        : `暂无发薪记录，已用建议区间：${w.start} ~ ${w.end}`,
     )
   } catch {
     ElMessage.error('续接失败，请重试')
@@ -514,6 +601,7 @@ function summaryMethod({ columns }: { columns: unknown[] }): string[] {
 
 const reportVisible = ref(false)
 const reportText = ref('')
+const channelIncomeText = ref('')
 const reportRows = computed(() =>
   Math.min(24, Math.max(6, reportText.value.split('\n').length)),
 )
@@ -565,7 +653,7 @@ function padWidth(text: string, target: number): string {
   return out
 }
 
-function generateReport() {
+function buildPayrollTexts(): { payroll: string; income: string } {
   const [from, to] = range.value || [day, day]
   const rows = displayRows.value
   const names = rows.map((row) => row.user?.display_name || row.user?.username || '未知')
@@ -590,16 +678,16 @@ function generateReport() {
   const channelIncomeCents =
     (data.value.totals.tea_cents || 0) - (data.value.totals.dividend_cents || 0)
   const incomeLine = `${momentDate(from)}频道收入${formatYuanShort(channelIncomeCents)}元`
-  reportText.value = [head, period, ...lines, tail, incomeLine].join('\n')
-  reportVisible.value = true
-  void copyReport()
+  return {
+    payroll: [head, period, ...lines, tail].join('\n'),
+    income: incomeLine,
+  }
 }
 
-async function copyReport() {
-  const text = reportText.value
+async function copyPlainText(text: string, successMsg: string) {
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success('工资单已复制到剪贴板')
+    ElMessage.success(successMsg)
     return
   } catch {
     // fallback for non-secure http context
@@ -612,21 +700,41 @@ async function copyReport() {
   el.select()
   try {
     document.execCommand('copy')
-    ElMessage.success('工资单已复制到剪贴板')
+    ElMessage.success(successMsg)
   } catch {
     ElMessage.warning('复制失败，请手动选中文本复制')
   }
   document.body.removeChild(el)
 }
 
+function generateReport() {
+  const { payroll, income } = buildPayrollTexts()
+  reportText.value = payroll
+  channelIncomeText.value = income
+  reportVisible.value = true
+  void copyPlainText(payroll, '工资单已复制（不含频道收入，可直接发工资群）')
+}
+
+function copyReport() {
+  void copyPlainText(reportText.value, '工资单已复制（不含频道收入，可直接发工资群）')
+}
+
+function copyChannelIncome() {
+  const { payroll, income } = buildPayrollTexts()
+  reportText.value = payroll
+  channelIncomeText.value = income
+  void copyPlainText(income, `已复制：${income}`)
+}
+
 onMounted(async () => {
-  if (init.needAutoContinue && auth.isAdmin) {
+  if (init.needAutoContinue && auth.canPaySalary) {
     await Promise.all([
       loadOverview(),
       (async () => {
         try {
           const w = await salaryApi.nextWindow()
           range.value = [w.start, w.end]
+          handover.value = w.handover || null
         } catch {
           // 续接接口异常时回落默认区间
         }
@@ -758,40 +866,113 @@ watch(
   font-weight: 600;
 }
 
-.admin-only-pill {
-  display: inline-flex;
+.admin-lock-icon {
+  font-size: 14px;
+  color: var(--el-color-warning);
+  cursor: help;
+}
+
+.handover-box {
+  margin-bottom: 12px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-subtle);
+  overflow: hidden;
+}
+
+.handover-bar {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.handover-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.handover-dot.ok {
+  background: var(--el-color-success);
+}
+
+.handover-dot.warn {
+  background: var(--el-color-warning);
+}
+
+.handover-text {
+  color: var(--el-text-color-regular);
+}
+
+.handover-events {
+  border-top: 1px dashed var(--app-border);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  padding: 2px 8px;
+  background: var(--app-bg-panel);
+}
+
+.he-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.he-row.after {
+  opacity: 0.72;
+}
+
+.he-time {
+  color: var(--app-text-muted);
+  width: 68px;
+}
+
+.he-op {
+  font-weight: 600;
+  min-width: 72px;
+}
+
+.he-shift {
+  font-size: 10.5px;
+  padding: 0 6px;
   border-radius: 999px;
+}
+
+.he-shift.night {
+  background: var(--app-bg-subtle);
+  color: var(--app-text-muted);
+}
+
+.he-shift.morning {
+  background: var(--app-primary-soft);
+  color: var(--app-primary);
+}
+
+.handover-cut-line {
+  margin: 4px 0;
+  padding: 3px 10px;
+  border-radius: 4px;
   background: var(--app-warning-soft);
   color: var(--el-color-warning);
   font-size: 11.5px;
   font-weight: 600;
 }
 
-.admin-scope-tip {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding: 9px 12px;
-  border-radius: var(--app-radius-sm);
-  border: 1px solid rgba(245, 181, 68, 0.35);
-  background: var(--app-warning-soft);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-}
-
-.scope-badge {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(245, 181, 68, 0.22);
-  color: var(--el-color-warning);
-  font-size: 11px;
-  font-weight: 600;
+.income-preview-row {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+  font-size: 13px;
 }
 
 .rate-custom {

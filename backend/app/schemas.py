@@ -30,6 +30,7 @@ class UserUpdateIn(BaseModel):
     role: Literal["admin", "staff"] | None = None
     is_active: bool | None = None
     can_edit_ledger_operator: bool | None = None
+    can_pay_salary: bool | None = None
     dividend_rate_percent: int | None = Field(default=None, ge=0, le=100)
 
 

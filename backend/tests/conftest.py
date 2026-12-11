@@ -74,6 +74,7 @@ def create_user_direct(
     display_name: str = "",
     is_active: bool = True,
     merchant_id: int = DEFAULT_MERCHANT_ID,
+    can_pay_salary: bool | None = None,
 ) -> dict:
     """直接建账号并签一个 token，不经过登录接口。"""
     with dbmod.write_session() as session:
@@ -90,6 +91,7 @@ def create_user_direct(
             display_name=display_name or username,
             role=role,
             is_active=is_active,
+            can_pay_salary=(role == "admin") if can_pay_salary is None else bool(can_pay_salary),
             password_changed_at=stamp,
             last_login_at=None,
             created_at=stamp,

@@ -337,6 +337,7 @@ def update_user(
     role: str | None = None,
     is_active: bool | None = None,
     can_edit_ledger_operator: bool | None = None,
+    can_pay_salary: bool | None = None,
     ip: str = "",
 ) -> User:
     _ensure_superadmin(actor)
@@ -364,14 +365,22 @@ def update_user(
         if int(others or 0) <= 0:
             raise AppError("这是该商家最后一个启用的管理员，请先加一个管理员")
 
+    effective_role = role if role is not None else user.role
+    if can_pay_salary is True and effective_role != "admin":
+        raise AppError("只有管理员账号可以开启发工资权限")
+
     if display_name is not None:
         user.display_name = display_name.strip()[:64]
     if role is not None:
         user.role = role
+        if role == "staff":
+            user.can_pay_salary = False
     if is_active is not None:
         user.is_active = is_active
     if can_edit_ledger_operator is not None:
         user.can_edit_ledger_operator = bool(can_edit_ledger_operator)
+    if can_pay_salary is not None and effective_role == "admin":
+        user.can_pay_salary = bool(can_pay_salary)
     user.updated_at = now_text()
     write_audit(
         session,

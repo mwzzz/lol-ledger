@@ -28,6 +28,7 @@ class Actor:
     merchant_name: str
     is_superadmin: bool = False
     can_edit_ledger_operator: bool = False
+    can_pay_salary: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -122,6 +123,7 @@ def get_current_user(
         merchant_name=merchant.name,
         is_superadmin=bool(user.is_superadmin),
         can_edit_ledger_operator=bool(user.can_edit_ledger_operator),
+        can_pay_salary=bool(user.can_pay_salary),
     )
 
 
@@ -163,6 +165,12 @@ def get_current_zj_user(
 def require_admin(actor: Actor = Depends(get_current_user)) -> Actor:
     if not actor.is_admin:
         raise ForbiddenError("只有管理员可以操作")
+    return actor
+
+
+def require_salary_payer(actor: Actor = Depends(require_admin)) -> Actor:
+    if not actor.can_pay_salary:
+        raise ForbiddenError("当前账号没有发工资权限，请联系开发者开通")
     return actor
 
 

@@ -13,43 +13,40 @@
         >
           基础设置
         </button>
-        <button
-          type="button"
-          class="pos-seg-btn"
-          :class="{ active: tab === 'recharge' }"
-          title="仅管理员可见"
-          @click="tab = 'recharge'"
-        >
-          <el-icon class="tab-lock"><Lock /></el-icon>充值活动
-        </button>
-        <button
-          type="button"
-          class="pos-seg-btn"
-          :class="{ active: tab === 'accounts' }"
-          title="仅管理员可见"
-          @click="tab = 'accounts'"
-        >
-          <el-icon class="tab-lock"><Lock /></el-icon>账号管理
-        </button>
-        <button
-          type="button"
-          class="pos-seg-btn"
-          :class="{ active: tab === 'check' }"
-          title="仅管理员可见"
-          @click="tab = 'check'"
-        >
-          <el-icon class="tab-lock"><Lock /></el-icon>数据自检
-        </button>
+        <el-tooltip content="仅管理员可见" placement="top">
+          <button
+            type="button"
+            class="pos-seg-btn"
+            :class="{ active: tab === 'recharge' }"
+            @click="tab = 'recharge'"
+          >
+            <el-icon class="tab-lock"><Lock /></el-icon>充值活动
+          </button>
+        </el-tooltip>
+        <el-tooltip content="仅管理员可见" placement="top">
+          <button
+            type="button"
+            class="pos-seg-btn"
+            :class="{ active: tab === 'accounts' }"
+            @click="tab = 'accounts'"
+          >
+            <el-icon class="tab-lock"><Lock /></el-icon>账号管理
+          </button>
+        </el-tooltip>
+        <el-tooltip content="仅管理员可见" placement="top">
+          <button
+            type="button"
+            class="pos-seg-btn"
+            :class="{ active: tab === 'check' }"
+            @click="tab = 'check'"
+          >
+            <el-icon class="tab-lock"><Lock /></el-icon>数据自检
+          </button>
+        </el-tooltip>
       </div>
     </div>
 
     <div v-if="tab === 'basic'" class="panel form-panel">
-          <div v-if="auth.isAdmin" class="admin-scope-tip">
-            <span class="scope-badge">仅管理员可见</span>
-            <span>
-              店员打开店铺设置只能只读查看「店名 / 默认茶水 / 押金不足线 / 押金充足线」；下方分红规则与比例设置，以及顶部「充值活动 / 账号管理 / 数据自检」标签页仅当前管理员可见、可改。
-            </span>
-          </div>
           <el-form label-width="120px" style="max-width: 560px">
             <el-form-item label="店名">
               <el-input v-model="form.shop_name" maxlength="64" :disabled="!auth.isAdmin" />
@@ -75,7 +72,9 @@
             <template v-if="auth.isAdmin">
               <div class="sub-head">
                 <span class="sub-title">全店默认分红</span>
-                <span class="scope-badge">仅管理员可见</span>
+                <el-tooltip content="仅管理员可见" placement="top">
+                  <el-icon class="admin-lock-icon"><Lock /></el-icon>
+                </el-tooltip>
                 <div class="spacer"></div>
                 <el-button link type="primary" size="small" @click="tab = 'accounts'">
                   按账号单独设置分红比例 →
@@ -167,17 +166,7 @@
           <el-button :icon="Refresh" @click="loadAccounts">刷新</el-button>
           <div class="spacer"></div>
           <span class="muted small">
-            {{ auth.merchantName }} · 只能管理本店账号；店员可以记账，但不能删玩家、改设置、开账号
-          </span>
-        </div>
-
-        <div class="admin-scope-tip">
-          <span class="scope-badge">仅管理员可见</span>
-          <span>
-            可为每位店员和管理员单独设置「分红比例」（留空则跟随全店默认
-            <b>{{ form.dividend_rate }}%</b>
-            <template v-if="form.dividend_mode === 'fixed'">；当前全店为每局固定分红，切回按比例后生效</template>
-            ）。店员看不到其他人的比例，也看不到「账号管理」和全店默认比例，在看板仅见自己的实际比例与分红。
+            {{ auth.merchantName }} · 只能管理本店账号；分红比例留空则跟随全店默认 {{ form.dividend_rate }}%
           </span>
         </div>
 
@@ -824,28 +813,10 @@ onMounted(async () => {
   vertical-align: -1px;
 }
 
-.admin-scope-tip {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 9px 12px;
-  border-radius: var(--app-radius-sm);
-  border: 1px solid rgba(245, 181, 68, 0.35);
-  background: var(--app-warning-soft);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-}
-
-.scope-badge {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(245, 181, 68, 0.22);
+.admin-lock-icon {
+  font-size: 14px;
   color: var(--el-color-warning);
-  font-size: 11px;
-  font-weight: 600;
+  cursor: help;
 }
 
 .sub-head {

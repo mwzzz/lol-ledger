@@ -3,10 +3,9 @@
     <div class="page-head">
       <div class="title-wrap">
         <span class="page-title">频道收支</span>
-        <span class="admin-only-pill">
-          <el-icon><Lock /></el-icon>
-          <span>仅管理员可见</span>
-        </span>
+        <el-tooltip content="仅管理员可见" placement="top">
+          <el-icon class="admin-lock-icon"><Lock /></el-icon>
+        </el-tooltip>
       </div>
       <span class="page-sub">发工资自动计入频道收入 · 手动登记支出、其他收入与凭证图片</span>
       <div class="spacer"></div>
@@ -638,7 +637,13 @@ onBeforeUnmount(() => {
 .title-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.admin-lock-icon {
+  font-size: 14px;
+  color: var(--el-color-warning);
+  cursor: help;
 }
 
 .head-actions {

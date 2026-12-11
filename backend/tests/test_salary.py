@@ -382,3 +382,208 @@ def test_salary_uses_per_user_dividend_rate(client, admin_headers, admin, staff)
     assert paid_map == {staff["id"]: 300, admin["id"]: 700}
     assert _wallet_balance(client, admin_headers, "员工比例钱包") == (300, 0)
     assert _wallet_balance(client, admin_headers, "店长比例钱包") == (700, 0)
+
+
+def test_can_pay_salary_permission_controlled_by_superadmin(
+    client, admin_headers, superadmin, staff
+) -> None:
+    """新建管理员默认无发工资权限，由超管开启后可用；账本发薪记录与频道收支仍对所有管理员开放。"""
+    # 超管新建一个管理员账号 gz（默认 can_pay_salary=False）
+    created = client.post(
+        "/api/v1/platform/merchants/1/users",
+        json={
+            "username": "gzpay",
+            "password": "Password123!",
+            "display_name": "财务gz",
+            "role": "admin",
+        },
+        headers=superadmin["headers"],
+    )
+    assert created.status_code == 201
+    gz = created.json()
+    assert gz["can_pay_salary"] is False
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "gzpay", "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    assert login.json()["user"]["can_pay_salary"] is False
+    gz_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=gz_headers).json()["can_pay_salary"] is False
+
+    # 未开启发工资权限时：看板发薪相关接口全返回 403
+    assert _preview(client, gz_headers).status_code == 403
+    assert client.get("/api/v1/salary/next-window", headers=gz_headers).status_code == 403
+    assert _bind(client, gz_headers, staff["id"], None).status_code == 403
+    assert _pay(client, gz_headers, [staff["id"]]).status_code == 403
+
+    # 但【账本 → 发薪记录】和【频道收支】不受发工资权限限制，普通管理员仍可访问
+    assert client.get("/api/v1/salary/records", headers=gz_headers).status_code == 200
+    assert client.get("/api/v1/channel-finance", headers=gz_headers).status_code == 200
+
+    # 超管给店员开发工资权限应被拒绝
+    bad_staff = client.patch(
+        f"/api/v1/platform/users/{staff['id']}",
+        json={"can_pay_salary": True},
+        headers=superadmin["headers"],
+    )
+    assert bad_staff.status_code == 400
+
+    # 超管给 gz 管理员开启发工资权限 -> 立即生效
+    grant = client.patch(
+        f"/api/v1/platform/users/{gz['id']}",
+        json={"can_pay_salary": True},
+        headers=superadmin["headers"],
+    )
+    assert grant.status_code == 200
+    assert grant.json()["can_pay_salary"] is True
+    assert client.get("/api/v1/auth/me", headers=gz_headers).json()["can_pay_salary"] is True
+    assert _preview(client, gz_headers).status_code == 200
+    assert client.get("/api/v1/salary/next-window", headers=gz_headers).status_code == 200
+
+    # 降级为店员时自动回收发工资权限
+    demote = client.patch(
+        f"/api/v1/platform/users/{gz['id']}",
+        json={"role": "staff"},
+        headers=superadmin["headers"],
+    )
+    assert demote.status_code == 200
+    assert demote.json()["can_pay_salary"] is False
+
+
+def test_next_window_smart_handover_detection(client, admin_headers, admin, staff) -> None:
+    """智能识别早晚班交接点：干净交接空窗、08:00 落空窗、夜班加班重叠与剔除发薪流水。"""
+    from app.models import GameSession, LedgerEntry
+
+    morning_op = create_user_direct("morning_a", role="admin", display_name="早班伊宝")
+    player = new_player(client, admin_headers, "交接测试玩家")
+
+    def seed_ledger(
+        day: str,
+        entries: list[tuple[str, int, str, int | None]],
+        *,
+        salary_idx: int | None = None,
+    ) -> None:
+        with dbmod.write_session() as session:
+            # 清理之前测试残留的该日流水，保持各场景独立
+            for row in list(
+                session.query(LedgerEntry)
+                .filter(LedgerEntry.merchant_id == 1, LedgerEntry.created_at >= f"{day}T00:00:00")
+                .all()
+            ):
+                session.delete(row)
+            session.flush()
+            bal = 0
+            sid_seq = 90000
+            for idx, (hhmmss, op_id, reason, custom_sid) in enumerate(entries):
+                sid = custom_sid
+                if reason == "normal_deduct" and sid is None:
+                    sid_seq += 1
+                    gs = GameSession(
+                        merchant_id=1,
+                        name=f"局{sid_seq}",
+                        played_at=f"{day}T{hhmmss}+08:00",
+                        tea_fee_cents=300,
+                        note="",
+                        operator_id=op_id,
+                        player_count=1,
+                        created_at=f"{day}T{hhmmss}+08:00",
+                    )
+                    session.add(gs)
+                    session.flush()
+                    sid = gs.id
+                amt = 300
+                before = bal
+                after = bal + amt if reason == "add_deposit" else bal - amt
+                bal = after
+                le = LedgerEntry(
+                    merchant_id=1,
+                    player_id=player["id"],
+                    session_id=sid,
+                    reason=reason,
+                    amount_cents=amt,
+                    balance_before_cents=before,
+                    balance_after_cents=after,
+                    bonus_amount_cents=0,
+                    deposit_after_cents=after,
+                    bonus_after_cents=0,
+                    operator_id=op_id,
+                    note="test",
+                    created_at=f"{day}T{hhmmss}+08:00",
+                )
+                session.add(le)
+                session.flush()
+                if salary_idx is not None and idx == salary_idx:
+                    session.add(
+                        SalaryPayment(
+                            merchant_id=1,
+                            user_id=staff["id"],
+                            player_id=player["id"],
+                            amount_cents=amt,
+                            wage_date="2026-12-01",
+                            period_start="2026-12-01T08:00:00+08:00",
+                            period_end="2026-12-02T08:00:00+08:00",
+                            batch_id=f"b-{day}",
+                            ledger_entry_id=le.id,
+                            note="工资",
+                            created_at=f"{day}T{hhmmss}+08:00",
+                        )
+                    )
+
+    # 场景 1（类似 12/11）：夜班 staff 03:00 开局、07:52:50 收尾；早班 morning_op 07:54:20 开局 => 07:53:00
+    seed_ledger(
+        "2026-12-11",
+        [
+            ("03:00:00", staff["id"], "normal_deduct", None),
+            ("07:52:50", staff["id"], "refund", None),
+            ("07:54:20", morning_op["id"], "normal_deduct", None),
+        ],
+    )
+    with dbmod.read_session() as session:
+        w1 = salary_service.next_window(
+            session, 1, now_dt=datetime(2026, 12, 11, 10, 0, tzinfo=CN)
+        )
+    assert w1["end"] == "2026-12-11T07:53:00"
+    assert w1["handover"]["mode"] == "handover_gap"
+    assert w1["handover"]["overlap"] is False
+    assert len(w1["handover"]["events"]) == 3
+
+    # 场景 2（类似 12/04）：夜班 07:24:01 结束，早班 08:09:21 开局 => 08:00:00 正好在空窗内保持 08:00:00
+    seed_ledger(
+        "2026-12-12",
+        [
+            ("02:30:00", staff["id"], "normal_deduct", None),
+            ("07:24:01", staff["id"], "normal_deduct", None),
+            ("08:09:21", morning_op["id"], "normal_deduct", None),
+        ],
+    )
+    with dbmod.read_session() as session:
+        w2 = salary_service.next_window(
+            session, 1, now_dt=datetime(2026, 12, 12, 10, 0, tzinfo=CN)
+        )
+    assert w2["end"] == "2026-12-12T08:00:00"
+    assert w2["handover"]["mode"] == "default_in_gap"
+
+    # 场景 3（类似 12/05 重叠）：早班 08:39:43 提前开局，夜班 09:01:17 仍在开局且 09:10:50 收尾，早班 09:11:26 继续
+    # 同时在 09:05:00 插入一条发工资流水（由 admin 操作），不应被误判
+    seed_ledger(
+        "2026-12-13",
+        [
+            ("03:10:00", staff["id"], "normal_deduct", None),
+            ("08:39:43", morning_op["id"], "normal_deduct", None),
+            ("09:01:17", staff["id"], "normal_deduct", None),
+            ("09:05:00", admin["id"], "add_deposit", None),
+            ("09:10:50", staff["id"], "refund", None),
+            ("09:11:26", morning_op["id"], "refund", None),
+        ],
+        salary_idx=3,
+    )
+    with dbmod.read_session() as session:
+        w3 = salary_service.next_window(
+            session, 1, now_dt=datetime(2026, 12, 13, 10, 0, tzinfo=CN)
+        )
+    assert w3["end"] == "2026-12-13T09:11:00"
+    assert w3["handover"]["mode"] == "overlap_night_end"
+    assert w3["handover"]["overlap"] is True
+    assert w3["handover"]["alt_end"] == "2026-12-13T08:39:42"

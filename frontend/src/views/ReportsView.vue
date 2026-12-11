@@ -13,15 +13,16 @@
         >
           流水与场次明细
         </button>
-        <button
-          type="button"
-          class="pos-seg-btn"
-          :class="{ active: activeTab === 'salary' }"
-          title="仅管理员可见"
-          @click="onTabChange('salary')"
-        >
-          <el-icon style="margin-right: 4px; vertical-align: -1px"><Lock /></el-icon>发薪记录
-        </button>
+        <el-tooltip content="仅管理员可见" placement="top">
+          <button
+            type="button"
+            class="pos-seg-btn"
+            :class="{ active: activeTab === 'salary' }"
+            @click="onTabChange('salary')"
+          >
+            <el-icon style="margin-right: 4px; vertical-align: -1px"><Lock /></el-icon>发薪记录
+          </button>
+        </el-tooltip>
       </div>
     </div>
 

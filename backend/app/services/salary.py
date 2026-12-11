@@ -96,17 +96,286 @@ def preview(session: Session, merchant_id: int, date_from: str | None, date_to: 
     }
 
 
+_HANDOVER_REASON_LABELS: dict[str, str] = {
+    "normal_deduct": "开局扣茶",
+    "add_deposit": "收押金",
+    "refund": "退押金",
+    "transfer_out": "划押",
+    "add_bonus": "加赠金",
+    "bonus_void": "撤赠金",
+    "session_void": "撤回场次",
+    "manual_deduct": "手动扣押",
+}
+
+
+def _ceil_minute(dt: datetime) -> datetime:
+    """向上取整到下一个整分钟（07:52:50 → 07:53:00，07:53:00 → 07:54:00）。"""
+    return dt.replace(second=0, microsecond=0) + timedelta(minutes=1)
+
+
+def _detect_morning_handover(
+    session: Session, merchant_id: int, now_cn_dt: datetime
+) -> tuple[datetime, dict]:
+    """根据当天早间的真实经营流水自动识别「夜班收尾 → 早班接班」交接点。
+
+    规则：
+    1) 自动排除发工资产生的押金流水（SalaryPayment.ledger_entry_id），避免财务发薪干扰；
+    2) 00:00~06:00 活跃权重 >= 2 的操作人为夜班主力（开局权重 3，其他操作权重 1）；
+    3) 非夜班且在 07:15~10:30 有真实开局的操作人为早班接班人（其早班起点最多往前追溯 30 分钟内的准备动作，
+       过滤掉远离首次开局的单笔偶发加/退押）；
+    4) 夜班收尾点允许延伸到「夜班 09:30 前最后一次开局 + 20 分钟」内的收尾动作，以覆盖夜班压哨加班场景；
+    5) 若 08:00:00 恰好在干净交接空窗内则保持 08:00:00；否则优先选夜班结束后首个整分钟，空窗不足 1 分钟时精确到秒。
+    """
+    today = now_cn_dt.date()
+    day_str = today.isoformat()
+    base_8 = datetime(today.year, today.month, today.day, 8, 0, tzinfo=CN_TZ)
+    window_end = min(
+        datetime(today.year, today.month, today.day, 11, 0, tzinfo=CN_TZ),
+        now_cn_dt,
+    )
+
+    salary_ledger_ids = {
+        int(lid)
+        for lid in session.scalars(
+            select(SalaryPayment.ledger_entry_id).where(
+                SalaryPayment.merchant_id == merchant_id,
+                SalaryPayment.ledger_entry_id.is_not(None),
+            )
+        )
+        if lid is not None
+    }
+
+    rows = list(
+        session.execute(
+            select(
+                LedgerEntry.id,
+                LedgerEntry.created_at,
+                LedgerEntry.operator_id,
+                LedgerEntry.reason,
+                LedgerEntry.session_id,
+            )
+            .where(
+                LedgerEntry.merchant_id == merchant_id,
+                LedgerEntry.created_at >= f"{day_str}T00:00:00",
+                LedgerEntry.created_at <= window_end.isoformat(timespec="seconds"),
+            )
+            .order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
+        )
+    )
+
+    # 每个事件: (dt, operator_id, reason, is_session)
+    events: list[tuple[datetime, int, str, bool]] = []
+    seen_keys: set[tuple] = set()
+    for lid, created_at, op_id, reason, sid in rows:
+        if int(lid) in salary_ledger_ids or op_id is None:
+            continue
+        if reason == "transfer_in":
+            continue
+        if reason == "normal_deduct" and sid is not None:
+            key = ("sess", int(sid))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+        elif reason == "session_void" and sid is not None:
+            key = ("void", int(sid), created_at[:19])
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+        try:
+            dt = parse_text(created_at).astimezone(CN_TZ).replace(microsecond=0)
+        except ValueError:
+            continue
+        events.append((dt, int(op_id), reason, reason == "normal_deduct" and sid is not None))
+
+    if not events:
+        return base_8, {
+            "detected": False,
+            "mode": "fallback",
+            "summary": "今日早间暂无经营流水，暂用默认结束时间 08:00:00",
+            "night_operator": None,
+            "night_end": None,
+            "morning_operator": None,
+            "morning_start": None,
+            "overlap": False,
+            "alt_end": None,
+            "alt_label": None,
+            "events": [],
+        }
+
+    op_ids = {op for _, op, _, _ in events}
+    user_names = {
+        int(u.id): (u.display_name or u.username)
+        for u in session.scalars(
+            select(User).where(User.merchant_id == merchant_id, User.id.in_(op_ids))
+        )
+    }
+
+    # 1) 夜班主力（00:00~06:00）
+    night_score: dict[int, int] = {}
+    for dt, op, _reason, is_sess in events:
+        if dt.hour < 6:
+            night_score[op] = night_score.get(op, 0) + (3 if is_sess else 1)
+    night_ops = {op for op, sc in night_score.items() if sc >= 2}
+
+    # 2) 早班主力与各早班成员真实接班起点
+    morning_ev_by_op: dict[int, list[tuple[datetime, int, str, bool]]] = {}
+    for ev in events:
+        dt, op, _reason, _is_sess = ev
+        if op not in night_ops and (6, 30) <= (dt.hour, dt.minute) <= (10, 30):
+            morning_ev_by_op.setdefault(op, []).append(ev)
+
+    morning_starts: list[tuple[datetime, int]] = []
+    morning_ops: set[int] = set()
+    for op, evs in morning_ev_by_op.items():
+        sess_evs = [
+            e
+            for e in evs
+            if e[3] and (e[0].hour > 7 or (e[0].hour == 7 and e[0].minute >= 15))
+        ]
+        if not sess_evs:
+            continue
+        morning_ops.add(op)
+        first_sess_dt = sess_evs[0][0]
+        real_start = first_sess_dt
+        for dt, _, _, _ in evs:
+            if dt <= first_sess_dt and (first_sess_dt - dt).total_seconds() <= 30 * 60:
+                real_start = dt
+                break
+        morning_starts.append((real_start, op))
+
+    morning_starts.sort(key=lambda item: item[0])
+    morning_start: datetime | None = morning_starts[0][0] if morning_starts else None
+    morning_op: int | None = morning_starts[0][1] if morning_starts else None
+
+    # 3) 夜班主力收尾时间
+    night_last_sess: datetime | None = None
+    for dt, op, _reason, is_sess in events:
+        if op in night_ops and is_sess and (dt.hour < 9 or (dt.hour == 9 and dt.minute <= 30)):
+            night_last_sess = dt
+
+    night_end: datetime | None = None
+    night_end_op: int | None = None
+    for dt, op, _reason, _is_sess in events:
+        if op not in night_ops:
+            continue
+        if dt.hour > 9 or (dt.hour == 9 and dt.minute > 30):
+            break
+        if morning_start is None or dt < morning_start:
+            night_end = dt
+            night_end_op = op
+        elif night_last_sess is not None and dt <= night_last_sess + timedelta(minutes=20):
+            night_end = dt
+            night_end_op = op
+
+    overlap = bool(night_end is not None and morning_start is not None and night_end >= morning_start)
+    gap_right: datetime | None = morning_start
+    if overlap and night_end is not None:
+        gap_right = next(
+            (dt for dt, op, _, _ in events if op in morning_ops and dt > night_end),
+            None,
+        )
+
+    alt_end: str | None = None
+    alt_label: str | None = None
+    if night_end is None:
+        chosen = base_8
+        mode = "fallback"
+        detected = False
+    elif gap_right is None:
+        if base_8 >= night_end:
+            chosen = base_8
+            detected = False
+        else:
+            chosen = min(now_cn_dt, _ceil_minute(night_end))
+            detected = True
+        mode = "no_morning"
+    elif night_end < base_8 < gap_right:
+        chosen = base_8
+        mode = "default_in_gap"
+        detected = True
+    else:
+        ceil_min = _ceil_minute(night_end)
+        chosen = ceil_min if ceil_min < gap_right else night_end
+        mode = "overlap_night_end" if overlap else "handover_gap"
+        detected = True
+
+    if overlap and morning_start is not None:
+        alt_dt = morning_start - timedelta(seconds=1)
+        alt_end = alt_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        alt_label = f"改用早班开始前 ({alt_dt.strftime('%H:%M:%S')})"
+
+    night_name = user_names.get(night_end_op) if night_end_op is not None else None
+    morning_name = user_names.get(morning_op) if morning_op is not None else None
+    night_end_str = night_end.strftime("%H:%M:%S") if night_end is not None else None
+    morning_start_str = morning_start.strftime("%H:%M:%S") if morning_start is not None else None
+    chosen_str = chosen.strftime("%H:%M:%S")
+
+    if mode == "handover_gap":
+        summary = (
+            f"已识别早晚班交接：夜班 {night_name} {night_end_str} 结束 → "
+            f"早班 {morning_name} {morning_start_str} 接班，已自动设为 {chosen_str}"
+        )
+    elif mode == "overlap_night_end":
+        summary = (
+            f"检测到早晚班重叠：早班 {morning_name} {morning_start_str} 提前上线，"
+            f"夜班 {night_name} {night_end_str} 收尾，已优先切至夜班收尾后 {chosen_str}"
+        )
+    elif mode == "default_in_gap":
+        summary = (
+            f"默认 08:00:00 正好落在交接空窗内"
+            f"（夜班 {night_name} {night_end_str} 结束 → 早班 {morning_name} {morning_start_str} 接班）"
+        )
+    elif mode == "no_morning":
+        summary = (
+            f"暂未检测到早班接班（夜班 {night_name} 最后操作 {night_end_str}），"
+            f"已设为 {chosen_str}"
+        )
+    else:
+        summary = "未检测到明显夜班交接，暂用默认结束时间 08:00:00"
+
+    # 取切点前后各最多 6 条核心事件用于看板一键核对
+    before_events = [ev for ev in events if ev[0] <= chosen][-6:]
+    after_events = [ev for ev in events if ev[0] > chosen][:6]
+    preview_events: list[dict] = []
+    for dt, op, reason, _is_sess in before_events + after_events:
+        shift_tag = "夜班" if op in night_ops else ("早班" if op in morning_ops else "")
+        preview_events.append(
+            {
+                "time": dt.strftime("%H:%M:%S"),
+                "operator_name": user_names.get(op, f"#{op}"),
+                "reason_label": _HANDOVER_REASON_LABELS.get(reason, reason),
+                "is_after": dt > chosen,
+                "shift_tag": shift_tag,
+            }
+        )
+
+    return chosen, {
+        "detected": detected,
+        "mode": mode,
+        "summary": summary,
+        "night_operator": night_name,
+        "night_end": night_end_str,
+        "morning_operator": morning_name,
+        "morning_start": morning_start_str,
+        "overlap": overlap,
+        "alt_end": alt_end,
+        "alt_label": alt_label,
+        "events": preview_events,
+    }
+
+
 def next_window(
     session: Session, merchant_id: int, now_dt: datetime | None = None
 ) -> dict:
-    """「续接上次发薪」建议区间：起点接上次发薪结束后的下一秒，终点默认今天 08:00。
+    """「续接上次发薪」建议区间：起点接上次发薪结束后的下一秒，终点自动识别早晚班交接点（回落今天 08:00）。
 
-    若上次结束已晚于今天 08:00，则终点顺延到当前时间（避免夹成 0 秒空区间）。
-    没有未冲销发放记录时，回落到汇总默认「今天-1天 08:00 ～ 今天 08:00」。
+    若上次结束已晚于建议终点，则终点顺延到当前时间（避免夹成 0 秒空区间）。
+    没有未冲销发放记录时，回落到汇总默认「昨天 08:00 ～ 建议终点」。
     """
     now_cn_dt = (now_dt or now_cn()).astimezone(CN_TZ).replace(microsecond=0)
     today = now_cn_dt.date()
-    end_dt = datetime(today.year, today.month, today.day, 8, 0, tzinfo=CN_TZ)
+    base_8 = datetime(today.year, today.month, today.day, 8, 0, tzinfo=CN_TZ)
+    end_dt, handover = _detect_morning_handover(session, merchant_id, now_cn_dt)
 
     anchor_end = session.scalar(
         select(func.max(SalaryPayment.period_end)).where(
@@ -126,8 +395,17 @@ def next_window(
             source = "last_paid"
             if start_dt > end_dt:
                 end_dt = max(start_dt, now_cn_dt)
+                handover = {
+                    **handover,
+                    "detected": False,
+                    "mode": "already_past",
+                    "summary": "上次发薪已覆盖今日早班交接点，结束时间已顺延至当前时间",
+                    "overlap": False,
+                    "alt_end": None,
+                    "alt_label": None,
+                }
     if start_dt is None:
-        start_dt = end_dt - timedelta(days=1)
+        start_dt = base_8 - timedelta(days=1)
         source = "default"
 
     return {
@@ -135,6 +413,7 @@ def next_window(
         "end": end_dt.strftime("%Y-%m-%dT%H:%M:%S"),
         "source": source,
         "anchor_end": anchor_end,
+        "handover": handover,
     }
 
 

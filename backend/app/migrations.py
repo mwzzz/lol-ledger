@@ -27,6 +27,8 @@ v21 引入玩家专属茶水：players 增加可空列 custom_tea_cents（≥0 �
 v22 引入频道收支：新增 channel_finance_configs / channel_finance_entries /
 channel_finance_vouchers 三张表，支持发工资自动入账（按工资日去重）与手动收支、凭证图片。
 仅加表、非破坏，不回填历史发工资。
+v23 引入发工资定向权限：users 增加 can_pay_salary（0/1，默认 0；迁移时对存量门店管理员回填为 1，
+以后新建管理员默认关闭，由开发者在平台管理勾选开启）。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -62,7 +64,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -558,6 +560,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         is_active           INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
         is_superadmin       INTEGER NOT NULL DEFAULT 0 CHECK (is_superadmin IN (0, 1)),
         can_edit_ledger_operator INTEGER NOT NULL DEFAULT 0 CHECK (can_edit_ledger_operator IN (0, 1)),
+        can_pay_salary      INTEGER NOT NULL DEFAULT 0 CHECK (can_pay_salary IN (0, 1)),
         salary_player_id    INTEGER REFERENCES players(id),
         dividend_rate_percent INTEGER CHECK (dividend_rate_percent IS NULL OR (dividend_rate_percent >= 0 AND dividend_rate_percent <= 100)),
         password_changed_at TEXT    NOT NULL,
@@ -1944,6 +1947,32 @@ def _upgrade_v21_to_v22(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v22_to_v23(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v23：users 增加 can_pay_salary 发工资定向权限列（存量门店管理员默认回填为 1，新建默认 0）。"""
+    _backup(conn, db_path, "pre-v23")
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if not _column_exists(conn, "users", "can_pay_salary"):
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN can_pay_salary "
+                "INTEGER NOT NULL DEFAULT 0 CHECK (can_pay_salary IN (0, 1))"
+            )
+            conn.execute(
+                "UPDATE users SET can_pay_salary = 1 "
+                "WHERE role = 'admin' AND is_superadmin = 0"
+            )
+        conn.execute("PRAGMA user_version = 23")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v22 → v23 迁移完成：发工资定向权限列就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -1998,6 +2027,8 @@ def ensure_schema() -> None:
             _upgrade_v20_to_v21(conn, path)
         if version < 22:
             _upgrade_v21_to_v22(conn, path)
+        if version < 23:
+            _upgrade_v22_to_v23(conn, path)
     finally:
         conn.close()
 

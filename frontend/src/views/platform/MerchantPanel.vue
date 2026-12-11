@@ -219,6 +219,21 @@
             />
           </template>
         </el-table-column>
+        <el-table-column label="发工资" width="88">
+          <template #default="{ row }">
+            <el-tooltip
+              :disabled="row.role === 'admin'"
+              content="仅管理员账号可开启发工资权限"
+              placement="top"
+            >
+              <el-switch
+                :model-value="row.role === 'admin' && Boolean(row.can_pay_salary)"
+                :disabled="busyId === row.id || row.role !== 'admin'"
+                @change="(value: boolean) => togglePaySalary(row, value)"
+              />
+            </el-tooltip>
+          </template>
+        </el-table-column>
         <el-table-column label="最后登录" width="140">
           <template #default="{ row }">
             <span class="muted">{{ row.last_login_at ? formatShort(row.last_login_at) : '从未登录' }}</span>
@@ -643,6 +658,17 @@ async function toggleEditOperator(row: AccountRow, value: boolean) {
   try {
     await platformApi.updateUser(row.id, { can_edit_ledger_operator: value })
     ElMessage.success(value ? '已开启改操作人权限' : '已关闭改操作人权限')
+  } finally {
+    busyId.value = null
+    await loadAccounts()
+  }
+}
+
+async function togglePaySalary(row: AccountRow, value: boolean) {
+  busyId.value = row.id
+  try {
+    await platformApi.updateUser(row.id, { can_pay_salary: value })
+    ElMessage.success(value ? '已开启发工资权限' : '已关闭发工资权限')
   } finally {
     busyId.value = null
     await loadAccounts()

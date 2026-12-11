@@ -41,6 +41,7 @@ def me(actor: Actor = Depends(get_current_user)) -> dict:
         "is_admin": actor.is_admin,
         "is_superadmin": actor.is_superadmin,
         "can_edit_ledger_operator": actor.can_edit_ledger_operator,
+        "can_pay_salary": actor.can_pay_salary,
         "merchant_id": actor.merchant_id,
         "merchant": {"id": actor.merchant_id, "name": actor.merchant_name},
     }

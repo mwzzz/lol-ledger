@@ -133,6 +133,7 @@ def user_row(
     }
     if include_special_perms:
         data["can_edit_ledger_operator"] = bool(user.can_edit_ledger_operator)
+        data["can_pay_salary"] = bool(user.can_pay_salary)
     if include_dividend_rate:
         data["dividend_rate_percent"] = (
             int(user.dividend_rate_percent)
@@ -260,6 +261,8 @@ def update_user(
         user.display_name = display_name.strip()[:64]
     if role is not None:
         user.role = role
+        if role == "staff":
+            user.can_pay_salary = False
     if is_active is not None:
         user.is_active = is_active
     user.updated_at = now_text()

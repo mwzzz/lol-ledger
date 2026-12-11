@@ -19,6 +19,7 @@ export interface AuthUser {
   is_admin?: boolean
   is_superadmin?: boolean
   can_edit_ledger_operator?: boolean
+  can_pay_salary?: boolean
   merchant_id?: number
   merchant?: { id: number; name: string }
 }
@@ -323,11 +324,34 @@ export interface SalaryPreview {
   total_cents: number
 }
 
+export interface SalaryHandoverEvent {
+  time: string
+  operator_name: string
+  reason_label: string
+  is_after: boolean
+  shift_tag: string
+}
+
+export interface SalaryHandoverInfo {
+  detected: boolean
+  mode: 'handover_gap' | 'overlap_night_end' | 'default_in_gap' | 'no_morning' | 'fallback' | 'already_past'
+  summary: string
+  night_operator: string | null
+  night_end: string | null
+  morning_operator: string | null
+  morning_start: string | null
+  overlap: boolean
+  alt_end: string | null
+  alt_label: string | null
+  events: SalaryHandoverEvent[]
+}
+
 export interface SalaryNextWindow {
   start: string
   end: string
   source: 'last_paid' | 'default'
   anchor_end: string | null
+  handover?: SalaryHandoverInfo
 }
 
 export interface SalaryPayResult {
@@ -419,6 +443,7 @@ export interface AccountRow {
   is_active: boolean
   is_superadmin?: boolean
   can_edit_ledger_operator?: boolean
+  can_pay_salary?: boolean
   dividend_rate_percent?: number | null
   merchant_id?: number
   last_login_at: string | null
