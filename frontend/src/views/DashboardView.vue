@@ -425,10 +425,24 @@ function initialRange(): { value: [string, string]; needAutoContinue: boolean } 
   return { value: recentMorningRange(1), needAutoContinue: true }
 }
 
-const shortcuts = momentShortcuts()
 const day = todayText()
 const init = initialRange()
 const range = ref<[string, string]>(init.value)
+const shortcuts = [
+  ...momentShortcuts(),
+  {
+    text: '截止现在 (Now)',
+    value: () => {
+      const now = new Date()
+      const curStart = range.value?.[0] ? new Date(range.value[0]) : null
+      const start =
+        curStart && !Number.isNaN(curStart.getTime()) && curStart <= now
+          ? curStart
+          : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+      return [start, now]
+    },
+  },
+]
 
 const overview = ref<OverviewPayload | null>(null)
 const data = ref<OperatorSummary>({

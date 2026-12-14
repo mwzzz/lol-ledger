@@ -59,6 +59,15 @@ export function todayText(): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+/** 当前本地时刻：YYYY-MM-DDTHH:mm:ss */
+export function nowMomentText(): string {
+  const date = new Date()
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  )
+}
+
 /** 区间端点：纯日期显示 MM-DD，带时间显示 MM-DD HH:mm，秒非零才追加 :ss */
 export function formatMoment(value?: string | null): string {
   if (!value) return '-'
