@@ -30,6 +30,8 @@ from app.models import (
     LedgerEntry,
     Merchant,
     Player,
+    PlayerComment,
+    PlayerCommentLike,
     SessionPlayer,
     User,
 )
@@ -601,6 +603,14 @@ def purge_merchant_data(
         delete(ChannelFinanceConfig).where(
             ChannelFinanceConfig.merchant_id == merchant_id
         )
+    )
+    session.execute(
+        delete(PlayerCommentLike).where(
+            PlayerCommentLike.merchant_id == merchant_id
+        )
+    )
+    session.execute(
+        delete(PlayerComment).where(PlayerComment.merchant_id == merchant_id)
     )
     session.execute(delete(Player).where(Player.merchant_id == merchant_id))
 

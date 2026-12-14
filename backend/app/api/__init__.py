@@ -12,6 +12,7 @@ from app.api import (
     dividends,
     overview,
     platform,
+    player_portal,
     players,
     queue,
     records,
@@ -32,6 +33,7 @@ api_router.include_router(platform.router)
 api_router.include_router(users.router)
 api_router.include_router(dividends.router)
 api_router.include_router(players.router)
+api_router.include_router(player_portal.router)
 api_router.include_router(deposits.router)
 api_router.include_router(sessions.router)
 api_router.include_router(summary.router)

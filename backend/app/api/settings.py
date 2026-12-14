@@ -38,6 +38,7 @@ def update_settings(
         dividend_mode=payload.dividend_mode,
         dividend_fixed_cents=payload.dividend_fixed_cents,
         shop_name=payload.shop_name,
+        player_portal_enabled=payload.player_portal_enabled,
         ip=client_ip(request),
     )
 

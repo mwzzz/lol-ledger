@@ -221,6 +221,7 @@ class SettingsUpdateIn(BaseModel):
     dividend_mode: Literal["percent", "fixed"] | None = None
     dividend_fixed_cents: int | None = Field(default=None, ge=0, le=1_000_000)
     shop_name: str | None = Field(default=None, max_length=64)
+    player_portal_enabled: bool | None = None
 
 
 # ---------------- 查战绩（多用户版） ----------------
@@ -323,3 +324,22 @@ class ChannelFinanceEntryUpdateIn(BaseModel):
 
 class ChannelFinanceVoidIn(BaseModel):
     note: str = Field(default="", max_length=200)
+
+
+# ---------------- 玩家端（自助查账 + 全员 ID 评论墙） ----------------
+
+
+class PlayerPortalTokenLoginIn(BaseModel):
+    token: str = Field(min_length=8, max_length=128)
+
+
+class PlayerPortalCodeLoginIn(BaseModel):
+    game_id: str = Field(min_length=1, max_length=64)
+    code: str = Field(min_length=4, max_length=16)
+
+
+class PlayerCommentCreateIn(BaseModel):
+    content: str = Field(min_length=1, max_length=200)
+    is_anonymous: bool = False
+    parent_id: int | None = None
+    reply_to_player_id: int | None = None

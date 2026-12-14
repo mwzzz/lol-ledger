@@ -273,6 +273,7 @@ export interface SettingsPayload {
   dividend_mode?: DividendMode
   dividend_fixed_cents?: number
   shop_name: string
+  player_portal_enabled?: boolean
 }
 
 export interface SummaryTotals {
@@ -668,4 +669,84 @@ export interface ChannelFinanceListPayload extends Paged<ChannelFinanceEntry> {
   config: ChannelFinanceConfig
   balance: ChannelFinanceBalance
   period_summary: ChannelFinancePeriodSummary
+}
+
+// ---------------- 玩家端（我的账单 + 全员 ID 评论墙） ----------------
+
+export interface PlayerPortalProfile {
+  id: number
+  game_id: string
+  merchant_id: number
+  merchant_name: string
+  deposit_cents: number
+  bonus_cents: number
+  total_balance_cents: number
+  games_played: number
+}
+
+export interface PlayerPortalLoginResult {
+  access_token: string
+  expires_in: number
+  player: PlayerPortalProfile
+}
+
+export interface PlayerPortalCredential {
+  player_id: number
+  game_id: string
+  portal_token: string
+  portal_code: string
+  portal_path: string
+  portal_enabled: boolean
+}
+
+export interface PlayerPortalLedgerItem {
+  id: number
+  reason: string
+  amount_cents: number
+  bonus_amount_cents: number
+  balance_before_cents: number
+  balance_after_cents: number
+  deposit_after_cents: number
+  bonus_after_cents: number
+  session_name: string
+  counterparty_game_id: string
+  operator_name: string
+  note: string
+  created_at: string
+}
+
+export interface PlayerWallItem {
+  id: number
+  game_id: string
+  comment_count: number
+}
+
+export interface PlayerWallPayload {
+  items: PlayerWallItem[]
+  max_comment_count: number
+  total_players: number
+  total_comments: number
+}
+
+export interface PlayerCommentItem {
+  id: number
+  target_player_id: number
+  parent_id: number | null
+  content: string
+  is_anonymous: boolean
+  author_player_id: number | null
+  author_name: string
+  real_author_game_id: string | null
+  reply_to_name: string | null
+  like_count: number
+  liked: boolean
+  can_delete: boolean
+  created_at: string
+  replies?: PlayerCommentItem[]
+}
+
+export interface PlayerCommentsPayload {
+  target: { id: number; game_id: string }
+  total_count: number
+  items: PlayerCommentItem[]
 }

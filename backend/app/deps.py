@@ -11,8 +11,13 @@ from sqlalchemy.orm import Session
 
 from app import db as dbmod
 from app.errors import AuthError, ForbiddenError
-from app.models import Merchant, User, ZjUser
-from app.security import TOKEN_TYPE_ZJ, decode_token, password_fingerprint
+from app.models import Merchant, Player, User, ZjUser
+from app.security import (
+    TOKEN_TYPE_PLAYER,
+    TOKEN_TYPE_ZJ,
+    decode_token,
+    password_fingerprint,
+)
 from app.timeutil import parse_text
 
 bearer = HTTPBearer(auto_error=False)
@@ -60,6 +65,17 @@ class ZjActor:
         return max(self.quota_total - self.quota_used, 0)
 
 
+@dataclass(frozen=True)
+class PlayerActor:
+    """玩家端当前登录玩家。与门店账号/查战绩账号完全隔离，只能访问本人账单与本店玩家墙。"""
+
+    id: int
+    game_id: str
+    merchant_id: int
+    merchant_name: str
+    is_blacklisted: bool = False
+
+
 def get_read_db() -> Iterator[Session]:
     with dbmod.read_session() as session:
         yield session
@@ -90,8 +106,8 @@ def get_current_user(
     if credentials is None:
         raise AuthError("请先登录")
     payload = decode_token(credentials.credentials)
-    # 查战绩账号的令牌不能用于记账接口，即使 id 恰好命中 users.id
-    if payload.get("typ") == TOKEN_TYPE_ZJ:
+    # 查战绩与玩家端令牌不能用于记账接口，即使 id 恰好命中 users.id
+    if payload.get("typ") in (TOKEN_TYPE_ZJ, TOKEN_TYPE_PLAYER):
         raise AuthError("登录状态无效，请重新登录")
     try:
         user_id = int(payload["sub"])
@@ -161,6 +177,51 @@ def get_current_zj_user(
         display_name=user.display_name,
         quota_total=int(user.quota_total),
         quota_used=int(user.quota_used),
+    )
+
+
+def get_current_player(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: Session = Depends(get_read_db),
+) -> PlayerActor:
+    """玩家端鉴权：只认 typ=player 的令牌，校验玩家未删除、查询码未重置、门店已开启玩家端。"""
+    from app.services import options
+
+    if credentials is None:
+        raise AuthError("请先使用专属链接或查询码登录")
+    payload = decode_token(credentials.credentials)
+    if payload.get("typ") != TOKEN_TYPE_PLAYER:
+        raise AuthError("登录状态无效，请重新登录")
+    try:
+        player_id = int(payload["sub"])
+        merchant_id = int(payload["mid"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AuthError("登录状态无效，请重新登录") from exc
+
+    player = session.get(Player, player_id)
+    if (
+        player is None
+        or player.deleted_at is not None
+        or int(player.merchant_id) != merchant_id
+        or not player.portal_token
+    ):
+        raise AuthError("查询链接已失效，请联系店员重新获取")
+
+    if payload.get("pv") != password_fingerprint(player.portal_token):
+        raise AuthError("查询码已重置，请联系店员获取新链接")
+
+    merchant = session.get(Merchant, merchant_id)
+    if merchant is None or merchant.status != "active":
+        raise AuthError("门店暂不可用")
+    if not options.player_portal_enabled(session, merchant_id):
+        raise AuthError("门店暂未开放玩家端")
+
+    return PlayerActor(
+        id=int(player.id),
+        game_id=player.game_id,
+        merchant_id=merchant_id,
+        merchant_name=merchant.name,
+        is_blacklisted=bool(player.is_blacklisted),
     )
 
 

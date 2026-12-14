@@ -21,6 +21,7 @@ DEFAULTS = {
     "dividend_rate_percent": 50,
     "dividend_mode": "percent",
     "dividend_fixed_cents": 0,
+    "player_portal_enabled": 0,
 }
 
 # 新商家的默认配置。与 migrations.DEFAULT_SETTINGS 保持一致。
@@ -31,6 +32,7 @@ MERCHANT_DEFAULTS: tuple[tuple[str, str], ...] = (
     ("dividend_rate_percent", "50"),
     ("dividend_mode", "percent"),
     ("dividend_fixed_cents", "0"),
+    ("player_portal_enabled", "0"),
 )
 
 # 分红方式：percent=按茶水比例，fixed=每局固定金额
@@ -96,6 +98,10 @@ def dividend_fixed_cents(session: Session, merchant_id: int) -> int:
     return max(0, min(MAX_DIVIDEND_FIXED_CENTS, value))
 
 
+def player_portal_enabled(session: Session, merchant_id: int) -> bool:
+    return get_int(session, merchant_id, "player_portal_enabled") == 1
+
+
 def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = True) -> dict:
     merchant = get_merchant(session, merchant_id)
     low, high = thresholds(session, merchant_id)
@@ -104,6 +110,7 @@ def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = Tru
         "deposit_low_cents": low,
         "deposit_high_cents": high,
         "shop_name": merchant.name,
+        "player_portal_enabled": player_portal_enabled(session, merchant_id),
     }
     if include_dividend:
         data["dividend_rate_percent"] = dividend_rate(session, merchant_id)
@@ -183,6 +190,7 @@ def update(
     dividend_mode: str | None = None,
     dividend_fixed_cents: int | None = None,
     shop_name: str | None = None,
+    player_portal_enabled: bool | None = None,
     ip: str = "",
 ) -> dict:
     if not actor.is_admin:
@@ -218,6 +226,8 @@ def update(
         if dividend_fixed_cents > MAX_DIVIDEND_FIXED_CENTS:
             raise AppError("每局固定分红不能超过 10000 元")
         updates["dividend_fixed_cents"] = str(int(dividend_fixed_cents))
+    if player_portal_enabled is not None:
+        updates["player_portal_enabled"] = "1" if player_portal_enabled else "0"
 
     if "deposit_low_cents" in updates or "deposit_high_cents" in updates:
         current = snapshot(session, merchant_id)

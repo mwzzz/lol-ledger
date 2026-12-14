@@ -192,6 +192,7 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
+                    <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
                     <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                     <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
                     <el-dropdown-item
@@ -272,6 +273,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
+                  <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
                   <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                   <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
                   <el-dropdown-item
@@ -308,6 +310,7 @@
     <!-- 业务弹窗与流水抽屉 -->
     <PlayerFormDialog v-model="formVisible" :player="editing" @saved="onSaved" />
     <PlayerImportDialog v-model="importVisible" @saved="onSaved" />
+    <PlayerPortalCodeDialog v-model="portalCodeVisible" :player="active" />
     <DepositDialog
       v-model="depositVisible"
       :player="active"
@@ -344,6 +347,7 @@ import DepositDialog from '@/components/players/DepositDialog.vue'
 import PlayerFormDialog from '@/components/players/PlayerFormDialog.vue'
 import PlayerImportDialog from '@/components/players/PlayerImportDialog.vue'
 import PlayerLedgerDrawer from '@/components/players/PlayerLedgerDrawer.vue'
+import PlayerPortalCodeDialog from '@/components/PlayerPortalCodeDialog.vue'
 import TransferDialog from '@/components/players/TransferDialog.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -396,6 +400,7 @@ const exporting = ref(false)
 const depositVisible = ref(false)
 const transferVisible = ref(false)
 const ledgerVisible = ref(false)
+const portalCodeVisible = ref(false)
 const editing = ref<PlayerRow | null>(null)
 const active = ref<PlayerRow | null>(null)
 const depositMode = ref<'add' | 'refund' | 'bonus'>('add')
@@ -513,8 +518,14 @@ function openLedger(row: PlayerRow) {
   ledgerVisible.value = true
 }
 
+function openPortalCode(row: PlayerRow) {
+  active.value = row
+  portalCodeVisible.value = true
+}
+
 function onMoreCommand(cmd: string, row: PlayerRow) {
   if (cmd === 'ledger') openLedger(row)
+  else if (cmd === 'portal-code') openPortalCode(row)
   else if (cmd === 'edit') openEdit(row)
   else if (cmd === 'bonus') openDeposit(row, 'bonus')
   else if (cmd === 'delete-bonus') void deleteBonus(row)

@@ -15,9 +15,10 @@ from app.errors import AppError, AuthError
 ALGORITHM = "HS256"
 MAX_PASSWORD_BYTES = 72
 
-# 令牌类型标记。记账系统账号与查战绩账号各自独立，靠这个字段互斥。
+# 令牌类型标记。记账系统账号、查战绩账号与玩家端各自独立，靠这个字段互斥。
 TOKEN_TYPE_MERCHANT = "merchant"
 TOKEN_TYPE_ZJ = "zj"
+TOKEN_TYPE_PLAYER = "player"
 
 
 def hash_password(password: str) -> str:
@@ -81,6 +82,25 @@ def create_zj_token(zj_user_id: int, password_hash: str) -> tuple[str, int]:
         "role": "zj",
         "typ": TOKEN_TYPE_ZJ,
         "pv": password_fingerprint(password_hash),
+        "iat": issued,
+        "exp": issued + ttl_seconds,
+        "jti": uuid4().hex,
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM), ttl_seconds
+
+
+def create_player_token(
+    player_id: int, merchant_id: int, portal_token: str
+) -> tuple[str, int]:
+    """玩家端令牌，带 typ=player，记账与查战绩接口一律拒收；重置查询码后旧令牌立即失效。"""
+    ttl_seconds = 30 * 86400
+    issued = int(datetime.now(timezone.utc).timestamp())
+    payload = {
+        "sub": str(player_id),
+        "mid": int(merchant_id),
+        "role": "player",
+        "typ": TOKEN_TYPE_PLAYER,
+        "pv": password_fingerprint(portal_token),
         "iat": issued,
         "exp": issued + ttl_seconds,
         "jti": uuid4().hex,

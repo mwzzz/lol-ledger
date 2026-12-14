@@ -50,6 +50,20 @@
         <el-icon class="tool-go"><ArrowRight /></el-icon>
       </button>
 
+      <button class="tool-card" type="button" @click="router.push({ name: 'player-wall' })">
+        <div class="tool-icon wall">
+          <el-icon><ChatDotRound /></el-icon>
+        </div>
+        <div class="tool-body">
+          <div class="tool-title">
+            玩家墙
+            <span class="tool-badge">已上线</span>
+          </div>
+          <p class="tool-desc">全员 ID 热度墙与评论区，按评论数颜色由深到浅；管理员可看匿名真实作者并删评。</p>
+        </div>
+        <el-icon class="tool-go"><ArrowRight /></el-icon>
+      </button>
+
       <div class="tool-card ghost">
         <div class="tool-icon"><el-icon><Plus /></el-icon></div>
         <div class="tool-body">
@@ -62,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
+import { ArrowRight, ChatDotRound, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -133,6 +147,11 @@ const router = useRouter()
 .tool-icon.roster {
   background: rgba(245, 158, 11, 0.14);
   color: #d97706;
+}
+
+.tool-icon.wall {
+  background: rgba(15, 118, 110, 0.14);
+  color: #0f766e;
 }
 
 .tool-body {

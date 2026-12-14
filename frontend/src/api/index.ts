@@ -21,10 +21,13 @@ import type {
   QueueEntry,
   QueuePayload,
   QueueStatus,
+  PlayerCommentsPayload,
   PlayerImportResult,
   PlayerListPayload,
   PlayerOption,
+  PlayerPortalCredential,
   PlayerRow,
+  PlayerWallPayload,
   PreviewPayload,
   RechargeCampaign,
   ReconcilePayload,
@@ -442,4 +445,25 @@ export const channelFinanceApi = {
     http.delete(`/channel-finance/vouchers/${voucherId}`).then((res) => res.data as { ok: boolean }),
   fetchVoucherBlob: (voucherId: number) =>
     http.get(`/channel-finance/vouchers/${voucherId}`, { responseType: 'blob' }).then((res) => res.data as Blob),
+}
+
+export const playerWallApi = {
+  portalCredential: (playerId: number, reset = false) =>
+    http
+      .post(`/players/${playerId}/portal-credential`, null, {
+        params: reset ? { reset: true } : {},
+      })
+      .then((res) => res.data as PlayerPortalCredential),
+  wall: (q = '') =>
+    http
+      .get('/player-wall', { params: q ? { q } : {} })
+      .then((res) => res.data as PlayerWallPayload),
+  comments: (targetPlayerId: number) =>
+    http
+      .get(`/player-wall/${targetPlayerId}/comments`)
+      .then((res) => res.data as PlayerCommentsPayload),
+  deleteComment: (commentId: number) =>
+    http
+      .delete(`/player-wall/comments/${commentId}`)
+      .then((res) => res.data as { ok: boolean; deleted_count: number }),
 }

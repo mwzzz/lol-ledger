@@ -265,6 +265,26 @@ Authorization: Bearer <access_token>
 | DELETE | `/channel-finance/vouchers/{voucher_id}` | 删除凭证图片并清理磁盘文件 |
 | GET | `/channel-finance/vouchers/{voucher_id}` | 鉴权读取原图（仅本店管理员可见，不暴露公开静态链接） |
 
+## 玩家端与玩家墙（v24）
+
+玩家端采用独立 `typ=player` JWT（与店员端/查战绩端互斥），受门店 `player_portal_enabled` 开关控制；重置查询码、关闭开关或删除玩家后旧令牌立即失效：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/player-portal/login/token` | `{token}` 通过专属查询链接 token 登录，返回 `{access_token, expires_in, player}` |
+| POST | `/player-portal/login/code` | `{game_id, code}` 通过游戏 ID + 6 位查询码登录（含 IP 失败频控） |
+| GET | `/player-portal/me` | 获取当前登录玩家本人的余额（现金+赠金）与局数（不含内部备注/黑名单/专属茶水） |
+| GET | `/player-portal/me/ledger?page&page_size` | 分页获取当前登录玩家本人的押金与扣茶水流水 |
+| GET | `/player-portal/wall?q` | 获取本店未删除非黑名单玩家 ID 热度墙（按评论数降序，返回 `max_comment_count`） |
+| GET | `/player-portal/wall/{target_player_id}/comments` | 获取指定玩家的主评论与单层楼中楼回复（匿名评论隐藏真实作者） |
+| POST | `/player-portal/wall/{target_player_id}/comments` | `{content, is_anonymous?, parent_id?, reply_to_player_id?}` 发表评论或楼中楼回复（≤200 字，每分钟最多 3 条） |
+| DELETE | `/player-portal/comments/{comment_id}` | 玩家软删除自己发表的评论/回复（删主评论连带删子回复） |
+| POST | `/player-portal/comments/{comment_id}/like` | 点赞 / 取消赞（幂等） |
+| POST | `/players/{player_id}/portal-credential?reset=false` | 店员/管理员获取或生成专属链接与 6 位查询码；`reset=true` 仅管理员可用 |
+| GET | `/player-wall?q` | 店员/管理员查看本店玩家墙 |
+| GET | `/player-wall/{target_player_id}/comments` | 店员/管理员查看评论区（管理员返回匿名评论的 `real_author_game_id`） |
+| DELETE | `/player-wall/comments/{comment_id}` | 仅门店管理员删除任意违规评论/回复（记审计日志） |
+
 ## 约定
 
 - 时间格式 `2026-10-30T20:04:12+08:00`，字典序即时间序。

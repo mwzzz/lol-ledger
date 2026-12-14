@@ -103,6 +103,27 @@
                   <template #suffix>每局 · 按操作人局数计算</template>
                 </el-input>
               </el-form-item>
+
+              <div class="sub-head">
+                <span class="sub-title">玩家端开放</span>
+                <el-tooltip content="仅管理员可见" placement="top">
+                  <el-icon class="admin-lock-icon"><Lock /></el-icon>
+                </el-tooltip>
+              </div>
+              <el-form-item label="允许玩家自助查询">
+                <div class="portal-toggle-row">
+                  <el-switch v-model="form.player_portal_enabled" />
+                  <span class="muted small">
+                    开启后，玩家可用店员发放的专属链接或 6 位查询码查本人余额/流水并访问玩家墙
+                  </span>
+                </div>
+              </el-form-item>
+              <el-form-item v-if="form.player_portal_enabled" label="玩家登录入口">
+                <div class="portal-toggle-row">
+                  <el-input :model-value="playerPortalLoginUrl" readonly style="max-width: 300px" />
+                  <el-button size="small" @click="copyPortalLoginUrl">复制地址</el-button>
+                </div>
+              </el-form-item>
             </template>
             <el-form-item>
               <el-button v-if="auth.isAdmin" type="primary" :loading="saving" @click="saveSettings">
@@ -474,7 +495,18 @@ const form = reactive({
   dividend_mode: 'percent' as DividendMode,
   dividend_rate: '50',
   dividend_fixed: '0.00',
+  player_portal_enabled: false,
 })
+const playerPortalLoginUrl = `${window.location.origin}/p/login`
+
+async function copyPortalLoginUrl() {
+  try {
+    await navigator.clipboard.writeText(playerPortalLoginUrl)
+    ElMessage.success('已复制玩家端登录入口地址')
+  } catch {
+    ElMessage.warning('请手动复制输入框内的地址')
+  }
+}
 const saving = ref(false)
 
 const accounts = ref<AccountRow[]>([])
@@ -528,6 +560,7 @@ async function loadSettings() {
   if (data.dividend_fixed_cents !== undefined) {
     form.dividend_fixed = formatCents(data.dividend_fixed_cents)
   }
+  form.player_portal_enabled = Boolean(data.player_portal_enabled)
 }
 
 async function saveSettings() {
@@ -566,6 +599,7 @@ async function saveSettings() {
       dividend_rate_percent: rate,
       dividend_mode: form.dividend_mode,
       dividend_fixed_cents: fixed,
+      player_portal_enabled: form.player_portal_enabled,
     })
     ElMessage.success('设置已保存')
     await loadSettings()
@@ -978,6 +1012,13 @@ onMounted(async () => {
 .account-card-ops :deep(.el-button) {
   flex: 1;
   margin-left: 0;
+}
+
+.portal-toggle-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 @media (max-width: 768px) {

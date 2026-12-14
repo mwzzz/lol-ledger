@@ -67,6 +67,8 @@ class Player(Base):
     deposit_cents: Mapped[int] = mapped_column(Integer, default=0)
     bonus_cents: Mapped[int] = mapped_column(Integer, default=0)
     custom_tea_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    portal_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    portal_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     games_played: Mapped[int] = mapped_column(Integer, default=0)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))
@@ -566,4 +568,45 @@ class ChannelFinanceVoucher(Base):
     stored_path: Mapped[str] = mapped_column(String(300))
     mime_type: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class PlayerComment(Base):
+    """玩家墙评论（parent_id 为空是主评论，非空是楼中楼回复；软删除留痕）。"""
+
+    __tablename__ = "player_comments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    target_player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    author_player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("player_comments.id"), nullable=True
+    )
+    reply_to_player_id: Mapped[int | None] = mapped_column(
+        ForeignKey("players.id"), nullable=True
+    )
+    content: Mapped[str] = mapped_column(String(200))
+    is_anonymous: Mapped[bool] = mapped_column(Boolean, default=False)
+    like_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String(40))
+    deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    deleted_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    deleted_by_player_id: Mapped[int | None] = mapped_column(
+        ForeignKey("players.id"), nullable=True
+    )
+
+
+class PlayerCommentLike(Base):
+    """玩家评论点赞记录（一人一条幂等）。"""
+
+    __tablename__ = "player_comment_likes"
+
+    comment_id: Mapped[int] = mapped_column(
+        ForeignKey("player_comments.id"), primary_key=True
+    )
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"), primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
     created_at: Mapped[str] = mapped_column(String(40))

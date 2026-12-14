@@ -29,6 +29,8 @@ channel_finance_vouchers 三张表，支持发工资自动入账（按工资日�
 仅加表、非破坏，不回填历史发工资。
 v23 引入发工资定向权限：users 增加 can_pay_salary（0/1，默认 0；迁移时对存量门店管理员回填为 1，
 以后新建管理员默认关闭，由开发者在平台管理勾选开启）。仅加列、非破坏。
+v24 引入玩家端（自助查账单 + 全员 ID 评论墙）：players 增加可空列 portal_token / portal_code，
+新增 player_comments 与 player_comment_likes 两张表。仅加列/加表、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -64,7 +66,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -91,6 +93,7 @@ SETTING_KEYS: tuple[str, ...] = (
     "dividend_rate_percent",
     "dividend_mode",
     "dividend_fixed_cents",
+    "player_portal_enabled",
 )
 
 DEFAULT_SETTINGS: tuple[tuple[str, str], ...] = (
@@ -535,6 +538,56 @@ CHANNEL_FINANCE_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 玩家端（v24）：玩家评论墙与点赞
+PLAYER_PORTAL_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS player_comments (
+        id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id          INTEGER NOT NULL REFERENCES merchants(id),
+        target_player_id     INTEGER NOT NULL REFERENCES players(id),
+        author_player_id     INTEGER NOT NULL REFERENCES players(id),
+        parent_id            INTEGER REFERENCES player_comments(id),
+        reply_to_player_id   INTEGER REFERENCES players(id),
+        content              TEXT    NOT NULL,
+        is_anonymous         INTEGER NOT NULL DEFAULT 0 CHECK (is_anonymous IN (0, 1)),
+        like_count           INTEGER NOT NULL DEFAULT 0 CHECK (like_count >= 0),
+        created_at           TEXT    NOT NULL,
+        deleted_at           TEXT,
+        deleted_by_user_id   INTEGER REFERENCES users(id),
+        deleted_by_player_id INTEGER REFERENCES players(id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS player_comment_likes (
+        comment_id  INTEGER NOT NULL REFERENCES player_comments(id) ON DELETE CASCADE,
+        player_id   INTEGER NOT NULL REFERENCES players(id),
+        merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+        created_at  TEXT    NOT NULL,
+        PRIMARY KEY (comment_id, player_id)
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_players_portal_token
+        ON players(portal_token) WHERE portal_token IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_player_comments_target
+        ON player_comments(merchant_id, target_player_id, deleted_at, id DESC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_player_comments_parent
+        ON player_comments(parent_id, deleted_at, id ASC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_player_comments_author_time
+        ON player_comments(merchant_id, author_player_id, created_at DESC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_player_comment_likes_merchant
+        ON player_comment_likes(merchant_id, player_id)
+    """,
+)
+
 TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS merchants (
@@ -581,6 +634,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         deposit_cents INTEGER NOT NULL DEFAULT 0,
         bonus_cents   INTEGER NOT NULL DEFAULT 0 CHECK (bonus_cents >= 0),
         custom_tea_cents INTEGER CHECK (custom_tea_cents IS NULL OR custom_tea_cents >= 0),
+        portal_token  TEXT,
+        portal_code   TEXT,
         games_played  INTEGER NOT NULL DEFAULT 0 CHECK (games_played >= 0),
         creator_id    INTEGER NOT NULL REFERENCES users(id),
         created_at    TEXT    NOT NULL,
@@ -679,6 +734,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *ROSTER_STATEMENTS,
     *RECHARGE_CAMPAIGN_STATEMENTS,
     *CHANNEL_FINANCE_STATEMENTS,
+    *PLAYER_PORTAL_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -1973,6 +2029,34 @@ def _upgrade_v22_to_v23(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v23_to_v24(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v23 → v24：引入玩家端（专属查询凭据列 + 玩家评论墙与点赞表）。仅加列/加表、非破坏。"""
+    backup = _backup(conn, db_path, "pre-v24")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        player_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()
+        }
+        if "portal_token" not in player_cols:
+            conn.execute("ALTER TABLE players ADD COLUMN portal_token TEXT")
+        if "portal_code" not in player_cols:
+            conn.execute("ALTER TABLE players ADD COLUMN portal_code TEXT")
+        for statement in PLAYER_PORTAL_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 24")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v23 → v24 迁移完成：玩家端查询凭据与评论墙表就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2029,6 +2113,8 @@ def ensure_schema() -> None:
             _upgrade_v21_to_v22(conn, path)
         if version < 23:
             _upgrade_v22_to_v23(conn, path)
+        if version < 24:
+            _upgrade_v23_to_v24(conn, path)
     finally:
         conn.close()
 

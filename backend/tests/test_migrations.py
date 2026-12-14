@@ -304,6 +304,12 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 24 and ("player_comment" in statement or "ux_players_portal_token" in statement):
+            continue
+        if version < 24 and "CREATE TABLE IF NOT EXISTS players" in statement:
+            statement = re.sub(
+                r"^\s*portal_(token|code)[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 23 and "CREATE TABLE IF NOT EXISTS users" in statement:
             statement = re.sub(
                 r"^\s*can_pay_salary[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -1404,6 +1410,62 @@ def test_upgrade_v22_adds_can_pay_salary_and_backfills_existing_admins(tmp_path)
         dbmod.dispose()
 
 
+def test_upgrade_v23_to_v24_adds_player_portal(tmp_path) -> None:
+    """v23 → v24：players 新增可空 portal_token/portal_code 列并建玩家评论墙两表，非破坏且幂等。"""
+    path = tmp_path / "v23.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(23)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 23")
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at) "
+            "VALUES (1, '测试店', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, "
+            "is_active, is_superadmin, can_pay_salary, password_changed_at, created_at, updated_at) "
+            "VALUES (1, 1, 'boss', 'x', '店长', 'admin', 1, 0, 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, bonus_cents, "
+            "games_played, creator_id, created_at, updated_at) "
+            "VALUES (1, 1, '玩家甲', 3000, 0, 2, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            pcols = {
+                row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()
+            }
+            assert "portal_token" in pcols
+            assert "portal_code" in pcols
+            assert conn.execute(
+                "SELECT game_id, portal_token, portal_code FROM players WHERE id = 1"
+            ).fetchone() == ("玩家甲", None, None)
+            assert _table_exists(path, "player_comments")
+            assert _table_exists(path, "player_comment_likes")
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v24-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v24-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1425,7 +1487,11 @@ def test_fresh_database_is_v7(tmp_path) -> None:
                 row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()
             }
             assert "custom_tea_cents" in player_columns
+            assert "portal_token" in player_columns
+            assert "portal_code" in player_columns
             assert _table_exists(path, "cash_handovers")
+            assert _table_exists(path, "player_comments")
+            assert _table_exists(path, "player_comment_likes")
             assert _table_exists(path, "dividend_settlements")
             assert _table_exists(path, "dividend_settlement_batches")
             assert _table_exists(path, "queue_entries")

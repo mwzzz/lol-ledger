@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
+import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { useZjAuthStore } from '@/stores/zjAuth'
 
 const router = createRouter({
@@ -12,6 +13,18 @@ const router = createRouter({
       name: 'login',
       component: () => import('@/views/LoginView.vue'),
       meta: { public: true },
+    },
+    {
+      path: '/p/login',
+      name: 'player-login',
+      component: () => import('@/views/player/PlayerLoginView.vue'),
+      meta: { public: true, playerPortal: true },
+    },
+    {
+      path: '/p',
+      name: 'player-portal',
+      component: () => import('@/views/player/PlayerPortalView.vue'),
+      meta: { playerPortal: true },
     },
     {
       path: '/zj/login',
@@ -106,6 +119,11 @@ const router = createRouter({
           component: () => import('@/views/RosterView.vue'),
         },
         {
+          path: 'tools/player-wall',
+          name: 'player-wall',
+          component: () => import('@/views/PlayerWallAdminView.vue'),
+        },
+        {
           path: 'platform',
           name: 'platform',
           component: () => import('@/views/PlatformView.vue'),
@@ -118,6 +136,22 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  // 玩家端有独立登录态，走独立分支，不能落到店员/超管规则里
+  if (to.meta.playerPortal) {
+    const playerAuth = usePlayerAuthStore()
+    if (to.name === 'player-login') {
+      return true
+    }
+    // 专属链接 /p?t=xxx 放行给页面 onMounted 自动换取登录态
+    if (typeof to.query.t === 'string' && to.query.t.trim()) {
+      return true
+    }
+    if (!playerAuth.isLoggedIn) {
+      return { name: 'player-login' }
+    }
+    return true
+  }
+
   // 查战绩有自己的账号体系，走独立分支，不能落到记账的登录/超管规则里
   if (to.meta.zj) {
     const zjAuth = useZjAuthStore()
