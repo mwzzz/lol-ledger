@@ -78,6 +78,7 @@ import { computed, ref, watch } from 'vue'
 import { playerWallApi } from '@/api'
 import type { PlayerPortalCredential, PlayerRow } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { playerPortalLoginUrl, playerPortalTokenUrl } from '@/utils/playerDomain'
 
 const props = defineProps<{
   modelValue: boolean
@@ -100,12 +101,12 @@ const cred = ref<PlayerPortalCredential | null>(null)
 
 const fullUrl = computed(() => {
   if (!cred.value) return ''
-  return `${window.location.origin}${cred.value.portal_path}`
+  return playerPortalTokenUrl(cred.value.portal_token)
 })
 
 const shareSnippet = computed(() => {
   if (!cred.value) return ''
-  return `玩家自助查询：${fullUrl.value}\n（或打开 ${window.location.origin}/p/login 输入游戏ID：${cred.value.game_id}，查询码：${cred.value.portal_code}）`
+  return `玩家自助查询：${fullUrl.value}\n（或打开 ${playerPortalLoginUrl()} 输入游戏ID：${cred.value.game_id}，查询码：${cred.value.portal_code}）`
 })
 
 async function fetchCred(reset = false) {

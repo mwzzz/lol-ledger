@@ -10,6 +10,8 @@ import type {
   PlayerWallPayload,
 } from './types'
 
+import { isPlayerPortalHost } from '@/utils/playerDomain'
+
 export const PLAYER_TOKEN_KEY = 'lol_player_token'
 export const PLAYER_PROFILE_KEY = 'lol_player_profile'
 
@@ -36,10 +38,11 @@ playerHttp.interceptors.response.use(
     if (error?.response?.status === 401) {
       localStorage.removeItem(PLAYER_TOKEN_KEY)
       localStorage.removeItem(PLAYER_PROFILE_KEY)
-      if (!redirecting && window.location.pathname !== '/p/login') {
+      const targetPath = isPlayerPortalHost() ? '/' : '/p/login'
+      if (!redirecting && window.location.pathname !== targetPath) {
         redirecting = true
         window.setTimeout(() => {
-          window.location.href = '/p/login'
+          window.location.href = targetPath
         }, 200)
       }
     }

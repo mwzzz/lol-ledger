@@ -76,6 +76,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { playerErrorMessage } from '@/api/playerPortal'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
+import { isPlayerPortalHost } from '@/utils/playerDomain'
 
 const route = useRoute()
 const router = useRouter()
@@ -97,7 +98,9 @@ async function submitCode() {
   try {
     await playerAuth.loginByCode(gid, c)
     ElMessage.success('登录成功')
-    await router.replace({ name: 'player-portal' })
+    if (!isPlayerPortalHost()) {
+      await router.replace({ name: 'player-portal' })
+    }
   } catch (err) {
     errorMsg.value = playerErrorMessage(err)
   }
@@ -110,14 +113,14 @@ onMounted(async () => {
     errorMsg.value = ''
     try {
       await playerAuth.loginByToken(token)
-      await router.replace({ name: 'player-portal' })
+      await router.replace(isPlayerPortalHost() ? '/' : { name: 'player-portal' })
       return
     } catch (err) {
       errorMsg.value = playerErrorMessage(err)
     } finally {
       autoLogging.value = false
     }
-  } else if (playerAuth.isLoggedIn) {
+  } else if (playerAuth.isLoggedIn && !isPlayerPortalHost()) {
     await router.replace({ name: 'player-portal' })
   }
 })

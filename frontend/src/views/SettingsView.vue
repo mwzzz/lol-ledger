@@ -483,6 +483,7 @@ import type { AccountRow, DividendMode, RechargeCampaign, ReconcilePayload } fro
 import { useAuthStore } from '@/stores/auth'
 import { formatShort } from '@/utils/datetime'
 import { formatCents, parseYuan } from '@/utils/money'
+import { playerPortalLoginUrl as getPlayerPortalLoginUrl } from '@/utils/playerDomain'
 
 const auth = useAuthStore()
 
@@ -497,7 +498,7 @@ const form = reactive({
   dividend_fixed: '0.00',
   player_portal_enabled: false,
 })
-const playerPortalLoginUrl = `${window.location.origin}/p/login`
+const playerPortalLoginUrl = getPlayerPortalLoginUrl()
 
 async function copyPortalLoginUrl() {
   try {

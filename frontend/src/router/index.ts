@@ -4,10 +4,26 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { useZjAuthStore } from '@/stores/zjAuth'
+import { isPlayerPortalHost } from '@/utils/playerDomain'
+
+const playerHost = isPlayerPortalHost()
 
 const router = createRouter({
   history: createWebHistory(),
-  routes: [
+  routes: playerHost
+    ? [
+        {
+          path: '/',
+          name: 'player-host',
+          component: () => import('@/views/player/PlayerHostEntry.vue'),
+          meta: { public: true, playerPortal: true },
+        },
+        {
+          path: '/:pathMatch(.*)*',
+          redirect: (to) => ({ path: '/', query: to.query }),
+        },
+      ]
+    : [
     {
       path: '/login',
       name: 'login',
@@ -138,6 +154,7 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   // 玩家端有独立登录态，走独立分支，不能落到店员/超管规则里
   if (to.meta.playerPortal) {
+    if (playerHost) return true
     const playerAuth = usePlayerAuthStore()
     if (to.name === 'player-login') {
       return true

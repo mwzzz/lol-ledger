@@ -332,6 +332,7 @@ import type {
 import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { formatShort } from '@/utils/datetime'
 import { formatCents } from '@/utils/money'
+import { isPlayerPortalHost } from '@/utils/playerDomain'
 import { isLedgerCredit, LEDGER_REASON_LABELS, wallHeatTier } from '@/utils/wallHeat'
 
 const route = useRoute()
@@ -552,7 +553,9 @@ async function onDeleteComment(commentId: number) {
 
 async function doLogout() {
   playerAuth.logout()
-  await router.replace({ name: 'player-login' })
+  if (!isPlayerPortalHost()) {
+    await router.replace({ name: 'player-login' })
+  }
 }
 
 onMounted(async () => {
@@ -560,15 +563,21 @@ onMounted(async () => {
   if (token) {
     try {
       await playerAuth.loginByToken(token)
-      await router.replace({ name: 'player-portal' })
+      await router.replace(isPlayerPortalHost() ? '/' : { name: 'player-portal' })
     } catch (err) {
       ElMessage.error(playerErrorMessage(err))
-      await router.replace({ name: 'player-login' })
+      if (isPlayerPortalHost()) {
+        await router.replace('/')
+      } else {
+        await router.replace({ name: 'player-login' })
+      }
       return
     }
   }
   if (!playerAuth.isLoggedIn) {
-    await router.replace({ name: 'player-login' })
+    if (!isPlayerPortalHost()) {
+      await router.replace({ name: 'player-login' })
+    }
     return
   }
   await loadAccountAndLedger()
