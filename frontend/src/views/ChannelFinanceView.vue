@@ -253,9 +253,22 @@
 
         <el-table-column label="操作" width="128" align="right">
           <template #default="{ row }">
-            <template v-if="row.editable || row.voidable">
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="openVoid(row)">作废</el-button>
+            <template v-if="row.editable || row.voidable || row.restorable">
+              <el-button v-if="row.editable" link type="primary" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button v-if="row.voidable" link type="danger" @click="openVoid(row)">
+                作废
+              </el-button>
+              <el-button
+                v-if="row.restorable"
+                link
+                type="primary"
+                :loading="restoringId === row.id"
+                @click="confirmRestore(row)"
+              >
+                恢复
+              </el-button>
             </template>
             <span v-else-if="row.source === 'salary' && !row.voided" class="muted small">
               发薪联动
@@ -336,6 +349,16 @@
               <el-button v-if="row.voidable" link size="small" type="danger" @click="openVoid(row)">
                 作废
               </el-button>
+              <el-button
+                v-if="row.restorable"
+                link
+                size="small"
+                type="primary"
+                :loading="restoringId === row.id"
+                @click="confirmRestore(row)"
+              >
+                恢复
+              </el-button>
             </div>
           </div>
         </div>
@@ -379,19 +402,32 @@
         <div>
           <b>{{ voidTarget.occurred_on }}</b>
           <span class="void-type">
-            {{ voidTarget.kind === 'income' ? '其他收入' : '支出' }}
+            {{
+              voidTarget.source === 'salary'
+                ? '发薪自动收入'
+                : voidTarget.kind === 'income'
+                  ? '其他收入'
+                  : '支出'
+            }}
           </span>
           <b class="mono">¥{{ formatCents(voidTarget.amount_cents) }}</b>
         </div>
         <div class="muted small">{{ voidTarget.reason }}</div>
       </div>
-      <p class="muted small">
+      <p v-if="voidTarget?.source === 'salary'" class="muted small">
+        仅作废本条频道收入，置灰留痕且不再计入频道余额与区间统计，<b>不会撤销员工工资与押金</b>；后续如需可点击「恢复」。
+      </p>
+      <p v-else class="muted small">
         作废后该笔记录会置灰留痕，不再计入频道余额与区间统计，且不可恢复。
       </p>
       <el-input
         v-model="voidNote"
         maxlength="200"
-        placeholder="作废原因（可选，如：金额写错重录）"
+        :placeholder="
+          voidTarget?.source === 'salary'
+            ? '作废原因（可选，如：当日收入已并入期初）'
+            : '作废原因（可选，如：金额写错重录）'
+        "
       />
       <template #footer>
         <el-button @click="voidVisible = false">取消</el-button>
@@ -410,7 +446,7 @@
 
 <script setup lang="ts">
 import { Lock, Plus, Refresh, Setting } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { channelFinanceApi } from '@/api'
@@ -477,11 +513,12 @@ const editingEntry = ref<ChannelFinanceEntry | null>(null)
 const settingsVisible = ref(false)
 const settingsTab = ref<'presets' | 'opening'>('presets')
 
-// 作废确认对话框
+// 作废确认对话框 / 恢复加载态
 const voidVisible = ref(false)
 const voidSaving = ref(false)
 const voidTarget = ref<ChannelFinanceEntry | null>(null)
 const voidNote = ref('')
+const restoringId = ref<number | null>(null)
 
 // 鉴权加载大图预览
 const viewerLoadingId = ref<number | null>(null)
@@ -590,6 +627,30 @@ async function confirmVoid() {
     await load()
   } finally {
     voidSaving.value = false
+  }
+}
+
+async function confirmRestore(row: ChannelFinanceEntry) {
+  try {
+    await ElMessageBox.confirm(
+      `确认恢复 ${row.occurred_on} 的发薪自动收入（+¥${formatCents(row.amount_cents)}）吗？恢复后将重新计入频道总余额与区间收入。`,
+      '恢复发薪自动收入',
+      {
+        type: 'info',
+        confirmButtonText: '确认恢复',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  restoringId.value = row.id
+  try {
+    await channelFinanceApi.restoreEntry(row.id)
+    ElMessage.success('已恢复该发薪自动收入')
+    await load()
+  } finally {
+    restoringId.value = null
   }
 }
 

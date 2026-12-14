@@ -587,3 +587,141 @@ def test_next_window_smart_handover_detection(client, admin_headers, admin, staf
     assert w3["handover"]["mode"] == "overlap_night_end"
     assert w3["handover"]["overlap"] is True
     assert w3["handover"]["alt_end"] == "2026-12-13T08:39:42"
+
+
+def test_salary_pay_and_void_excluded_from_dashboard_summary_and_overview(
+    client, admin_headers, admin, staff
+) -> None:
+    """发工资与撤销工资产生的押金流水不计入看板汇总与今日实时；纯发薪号自动全 0 不显示，账本原始流水仍保留。"""
+    gz = create_user_direct(
+        "gz_payer",
+        role="admin",
+        display_name="发薪专员",
+        can_pay_salary=True,
+    )
+    p1 = new_player(client, admin_headers, "顾客甲")
+    p2 = new_player(client, admin_headers, "顾客乙")
+    w_staff = new_player(client, admin_headers, "店员工资户")
+    w_admin = new_player(client, admin_headers, "店长工资户")
+
+    # 顾客交押金：staff 收 2000，admin 收 3000（模拟既上班又可能发薪的店长）
+    assert (
+        client.post(
+            f"/api/v1/players/{p1['id']}/deposits",
+            json={"amount_cents": 2000, "note": "顾客充值"},
+            headers=staff["headers"],
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/players/{p2['id']}/deposits",
+            json={"amount_cents": 3000, "note": "顾客充值"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # staff 与 admin 各开一局 1000 分茶水（50% -> 各得分红 500 分）
+    create_session(client, staff["headers"], [p1["id"], p2["id"]], tea=500)
+    create_session(client, admin_headers, [p1["id"], p2["id"]], tea=500)
+
+    assert (
+        client.post(
+            "/api/v1/salary/bind",
+            json={"user_id": staff["id"], "player_id": w_staff["id"]},
+            headers=gz["headers"],
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/v1/salary/bind",
+            json={"user_id": admin["id"], "player_id": w_admin["id"]},
+            headers=gz["headers"],
+        ).status_code
+        == 200
+    )
+
+    # 纯发薪账号 gz 给 staff 发工资 500；既上班又发薪的 admin 给自己发工资 500
+    pay1 = client.post(
+        "/api/v1/salary/pay",
+        json={"date_from": TODAY, "date_to": TODAY, "user_ids": [staff["id"]]},
+        headers=gz["headers"],
+    )
+    assert pay1.status_code == 201
+    b1 = pay1.json()["batch_id"]
+
+    pay2 = client.post(
+        "/api/v1/salary/pay",
+        json={"date_from": TODAY, "date_to": TODAY, "user_ids": [admin["id"]]},
+        headers=admin_headers,
+    )
+    assert pay2.status_code == 201
+    b2 = pay2.json()["batch_id"]
+
+    # 1) 看板时段汇总：收押金应只有顾客的 2000 + 3000 = 5000，不含发工资的 1000
+    summary = client.get(
+        "/api/v1/summary/operators",
+        params={"date_from": TODAY, "date_to": TODAY},
+        headers=admin_headers,
+    ).json()
+    by_uid = {row["user"]["id"]: row for row in summary["rows"]}
+    assert by_uid[gz["id"]]["add_deposit_cents"] == 0
+    assert by_uid[gz["id"]]["refund_cents"] == 0
+    assert by_uid[gz["id"]]["cash_diff_cents"] == 0
+    assert by_uid[admin["id"]]["add_deposit_cents"] == 3000
+    assert by_uid[staff["id"]]["add_deposit_cents"] == 2000
+    assert summary["totals"]["add_deposit_cents"] == 5000
+    assert summary["totals"]["refund_cents"] == 0
+    assert summary["totals"]["cash_diff_cents"] == 5000
+
+    # 2) 看板顶部今日实时（/overview）：同步排除发薪流水
+    ov = client.get("/api/v1/overview", headers=admin_headers).json()
+    assert ov["today"]["add_deposit_cents"] == 5000
+    assert ov["today"]["refund_cents"] == 0
+    assert ov["today"]["cash_diff_cents"] == 5000
+
+    # 3) 撤销两批工资后，撤销产生的退押金同样不计入汇总与今日实时
+    assert (
+        client.post(
+            "/api/v1/salary/void",
+            json={"batch_id": b1, "note": "撤回测试"},
+            headers=gz["headers"],
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/salary/void",
+            json={"batch_id": b2, "note": "撤回测试2"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    summary2 = client.get(
+        "/api/v1/summary/operators",
+        params={"date_from": TODAY, "date_to": TODAY},
+        headers=admin_headers,
+    ).json()
+    by_uid2 = {row["user"]["id"]: row for row in summary2["rows"]}
+    assert by_uid2[gz["id"]]["add_deposit_cents"] == 0
+    assert by_uid2[gz["id"]]["refund_cents"] == 0
+    assert by_uid2[admin["id"]]["add_deposit_cents"] == 3000
+    assert by_uid2[admin["id"]]["refund_cents"] == 0
+    assert summary2["totals"]["add_deposit_cents"] == 5000
+    assert summary2["totals"]["refund_cents"] == 0
+
+    ov2 = client.get("/api/v1/overview", headers=admin_headers).json()
+    assert ov2["today"]["add_deposit_cents"] == 5000
+    assert ov2["today"]["refund_cents"] == 0
+
+    # 4) 账本原始押金记录仍完整保留发工资与撤销工资流水
+    gz_records = client.get(
+        "/api/v1/records/deposits",
+        params={"operator_id": gz["id"], "date_from": TODAY, "date_to": TODAY},
+        headers=admin_headers,
+    ).json()
+    assert gz_records["total"] == 2
+    reasons = {item["reason"] for item in gz_records["items"]}
+    assert reasons == {"add_deposit", "refund"}

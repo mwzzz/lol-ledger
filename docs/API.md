@@ -259,7 +259,8 @@ Authorization: Bearer <access_token>
 | PUT | `/channel-finance/config` | `{opening_balance_cents?, opening_note?, expense_presets?, default_expense_preset?}` 设置期初结余（支持负数/0/正数）及支出原因下拉预设与默认项（按传入字段局部更新） |
 | POST | `/channel-finance/entries` | `{kind, amount_cents, occurred_on?, reason, handler_name?}` 手动记支出/其他收入 |
 | PATCH | `/channel-finance/entries/{id}` | 编辑手动且未作废记录的 `occurred_on / reason / handler_name`（金额与方向锁死，发薪自动行不可编辑） |
-| POST | `/channel-finance/entries/{id}/void` | `{note?}` 软作废手动记录（发薪自动行不可在此作废） |
+| POST | `/channel-finance/entries/{id}/void` | `{note?}` 软作废记录；手动记录所有门店管理员可作废（不可恢复）；发薪自动收入仅开启 `can_pay_salary` 的管理员可作废（403 拦截无权限管理员），仅作废频道收入本身、不动员工工资与押金 |
+| POST | `/channel-finance/entries/{id}/restore` | 恢复已作废的发薪自动收入（仅开启 `can_pay_salary` 的管理员可用，403 拦截无权限管理员）；护栏：仅限 `source=salary`、该工资日仍有未撤销发薪记录且当前无另一条有效发薪自动收入 |
 | POST | `/channel-finance/entries/{id}/vouchers` | `multipart/form-data`（字段 `file`）上传凭证图片（JPG/PNG/WEBP/GIF 魔数校验，单张 ≤5MB，每条最多 5 张） |
 | DELETE | `/channel-finance/vouchers/{voucher_id}` | 删除凭证图片并清理磁盘文件 |
 | GET | `/channel-finance/vouchers/{voucher_id}` | 鉴权读取原图（仅本店管理员可见，不暴露公开静态链接） |

@@ -660,6 +660,7 @@ export interface ChannelFinanceEntry {
   void_note: string
   editable: boolean
   voidable: boolean
+  restorable: boolean
   vouchers: ChannelFinanceVoucher[]
 }
 

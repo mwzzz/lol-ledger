@@ -427,6 +427,10 @@ export const channelFinanceApi = {
     http
       .post(`/channel-finance/entries/${id}/void`, { note })
       .then((res) => res.data as ChannelFinanceEntry),
+  restoreEntry: (id: number) =>
+    http
+      .post(`/channel-finance/entries/${id}/restore`)
+      .then((res) => res.data as ChannelFinanceEntry),
   uploadVoucher: (entryId: number, file: File) => {
     const form = new FormData()
     form.append('file', file)

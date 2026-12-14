@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, exists, func, literal, not_, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
-from app.models import GameSession, LedgerEntry, SessionPlayer, User
+from app.models import GameSession, LedgerEntry, SalaryPayment, SessionPlayer, User
 from app.serializers import user_brief
 from app.services import options
 from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
@@ -116,6 +116,28 @@ def operator_summary(
         if use_summary_operator
         else LedgerEntry.operator_id
     )
+    # 排除「发工资」和「撤销工资」产生的押金流水，避免纯发薪账号或店长发薪动作污染收/退押金与现金差额
+    is_salary_pay = exists(
+        select(1).where(
+            SalaryPayment.merchant_id == merchant_id,
+            SalaryPayment.ledger_entry_id == LedgerEntry.id,
+        )
+    )
+    is_salary_void = and_(
+        LedgerEntry.reason == "refund",
+        exists(
+            select(1).where(
+                SalaryPayment.merchant_id == merchant_id,
+                SalaryPayment.player_id == LedgerEntry.player_id,
+                SalaryPayment.amount_cents == LedgerEntry.amount_cents,
+                SalaryPayment.voided_at.is_not(None),
+                LedgerEntry.note.like(
+                    literal("撤销工资 ").concat(SalaryPayment.wage_date).concat("%")
+                ),
+            )
+        ),
+    )
+
     cash_rows = session.execute(
         select(
             effective_op.label("effective_operator_id"),
@@ -127,6 +149,8 @@ def operator_summary(
             LedgerEntry.reason.in_(CASH_REASONS),
             LedgerEntry.created_at >= start_text,
             LedgerEntry.created_at <= end_text,
+            not_(is_salary_pay),
+            not_(is_salary_void),
         )
         .group_by(effective_op, LedgerEntry.reason)
     ).all()

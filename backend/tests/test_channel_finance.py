@@ -387,10 +387,12 @@ def test_salary_pay_and_void_sync_channel_income(
     assert salary_entry["source"] == "salary"
     assert salary_entry["kind"] == "income"
     assert salary_entry["amount_cents"] == 1100
+    # admin 默认具备发薪权限：发薪自动行不可编辑，但允许独立作废
     assert salary_entry["editable"] is False
-    assert salary_entry["voidable"] is False
+    assert salary_entry["voidable"] is True
+    assert salary_entry["restorable"] is False
 
-    # 发薪自动行在频道收支页不可手动编辑、作废或传凭证
+    # 发薪自动行在频道收支页不可手动编辑或传凭证
     assert (
         client.patch(
             f"/api/v1/channel-finance/entries/{salary_entry['id']}",
@@ -401,8 +403,8 @@ def test_salary_pay_and_void_sync_channel_income(
     )
     assert (
         client.post(
-            f"/api/v1/channel-finance/entries/{salary_entry['id']}/void",
-            json={"note": "手废"},
+            f"/api/v1/channel-finance/entries/{salary_entry['id']}/vouchers",
+            files={"file": ("p.png", PNG_1X1, "image/png")},
             headers=admin_headers,
         ).status_code
         == 400
@@ -446,7 +448,16 @@ def test_salary_pay_and_void_sync_channel_income(
     cf4 = client.get("/api/v1/channel-finance", headers=admin_headers).json()
     assert cf4["balance"]["current_balance_cents"] == 0
     assert cf4["items"][0]["voided"] is True
+    assert cf4["items"][0]["restorable"] is False
     assert "全撤重发" in cf4["items"][0]["void_note"]
+    # 因发薪全部撤销而自动作废的频道收入，禁止直接恢复
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{cf4['items'][0]['id']}/restore",
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
 
     # 重新发工资 -> 新生成有效频道收入行（与作废留痕共存，共 2 条，余额恢复 1100）
     pay3 = client.post(
@@ -575,3 +586,201 @@ def test_expense_presets_config_and_validation(client, admin_headers) -> None:
         ).status_code
         == 400
     )
+
+
+def test_salary_channel_income_manual_void_and_restore(
+    client, admin_headers, admin, staff
+) -> None:
+    # 普通门店管理员（未开启发工资权限）不能作废或恢复发薪自动收入
+    plain_admin = create_user_direct(
+        "plain_admin_cf",
+        role="admin",
+        display_name="普通店长",
+        can_pay_salary=False,
+    )
+    p1 = new_player(client, admin_headers, "发薪测试客1")
+    p2 = new_player(client, admin_headers, "发薪测试客2")
+    w_staff = new_player(client, admin_headers, "店员薪资户")
+    w_admin = new_player(client, admin_headers, "店长薪资户")
+
+    assert (
+        client.post(
+            "/api/v1/salary/bind",
+            json={"user_id": staff["id"], "player_id": w_staff["id"]},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/v1/salary/bind",
+            json={"user_id": admin["id"], "player_id": w_admin["id"]},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # staff 开一局 1000 分茶水（50% -> 分红 500 分），admin 开一局 1000 分茶水（50% -> 分红 500 分）
+    # 总茶水 2000，总分红 1000 => 频道收入 1000 分
+    create_session(client, staff["headers"], [p1["id"], p2["id"]], tea=500)
+    create_session(client, admin_headers, [p1["id"], p2["id"]], tea=500)
+
+    pay1 = client.post(
+        "/api/v1/salary/pay",
+        json={"date_from": TODAY, "date_to": TODAY, "user_ids": [staff["id"]]},
+        headers=admin_headers,
+    )
+    assert pay1.status_code == 201
+    b1 = pay1.json()["batch_id"]
+
+    # 未开发薪权限的管理员看到 voidable=False，调作废返回 403
+    cf_plain = client.get("/api/v1/channel-finance", headers=plain_admin["headers"]).json()
+    entry_id = cf_plain["items"][0]["id"]
+    assert cf_plain["items"][0]["voidable"] is False
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{entry_id}/void",
+            json={"note": "越权作废"},
+            headers=plain_admin["headers"],
+        ).status_code
+        == 403
+    )
+
+    # 有发薪权限的管理员可独立作废发薪自动收入，且不动员工押金和发薪记录
+    voided = client.post(
+        f"/api/v1/channel-finance/entries/{entry_id}/void",
+        json={"note": "当日收入已计入期初"},
+        headers=admin_headers,
+    )
+    assert voided.status_code == 200
+    v_data = voided.json()
+    assert v_data["voided"] is True
+    assert v_data["void_note"] == "当日收入已计入期初"
+    assert v_data["voidable"] is False
+    assert v_data["restorable"] is True
+
+    # 频道余额归零，但员工工资账户余额仍为 500，发薪记录仍有效
+    cf_after_void = client.get("/api/v1/channel-finance", headers=admin_headers).json()
+    assert cf_after_void["balance"]["current_balance_cents"] == 0
+    staff_wallet = client.get(
+        f"/api/v1/players/{w_staff['id']}", headers=admin_headers
+    ).json()
+    assert staff_wallet["deposit_cents"] == 500
+    records = client.get("/api/v1/salary/records", headers=admin_headers).json()
+    assert records["items"][0]["status"] == "live"
+
+    # 无发薪权限管理员看不到恢复按钮，调恢复返回 403
+    cf_plain_voided = client.get(
+        "/api/v1/channel-finance", headers=plain_admin["headers"]
+    ).json()
+    assert cf_plain_voided["items"][0]["restorable"] is False
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{entry_id}/restore",
+            headers=plain_admin["headers"],
+        ).status_code
+        == 403
+    )
+
+    # 有发薪权限管理员恢复后，重新计入频道余额
+    restored = client.post(
+        f"/api/v1/channel-finance/entries/{entry_id}/restore",
+        headers=admin_headers,
+    )
+    assert restored.status_code == 200
+    r_data = restored.json()
+    assert r_data["voided"] is False
+    assert r_data["void_note"] == ""
+    assert r_data["voidable"] is True
+    assert r_data["restorable"] is False
+    assert (
+        client.get("/api/v1/channel-finance", headers=admin_headers).json()["balance"][
+            "current_balance_cents"
+        ]
+        == 1000
+    )
+
+    # 手动记录作废后不可恢复
+    manual = client.post(
+        "/api/v1/channel-finance/entries",
+        json={"kind": "expense", "amount_cents": 200, "reason": "五杀"},
+        headers=admin_headers,
+    ).json()
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{manual['id']}/void",
+            json={"note": "手误"},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{manual['id']}/restore",
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 再次手动作废该发薪自动收入，随后同工资日补发另一人 -> 新建一条有效发薪自动收入，旧行不可恢复（防重复）
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{entry_id}/void",
+            json={"note": "先作废"},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    pay2 = client.post(
+        "/api/v1/salary/pay",
+        json={"date_from": TODAY, "date_to": TODAY, "user_ids": [admin["id"]]},
+        headers=admin_headers,
+    )
+    assert pay2.status_code == 201
+    b2 = pay2.json()["batch_id"]
+
+    cf_after_repay = client.get(
+        "/api/v1/channel-finance", params={"kind": "income"}, headers=admin_headers
+    ).json()
+    assert cf_after_repay["balance"]["current_balance_cents"] == 1000 - 0
+    assert len(cf_after_repay["items"]) == 2
+    old_row = next(item for item in cf_after_repay["items"] if item["id"] == entry_id)
+    assert old_row["voided"] is True
+    assert old_row["restorable"] is False
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{entry_id}/restore",
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 全部撤销当天两批工资 -> 新行同步作废，旧行与新行均不可恢复
+    assert (
+        client.post(
+            "/api/v1/salary/void",
+            json={"batch_id": b1, "note": "撤1"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/salary/void",
+            json={"batch_id": b2, "note": "撤2"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    for item in client.get(
+        "/api/v1/channel-finance", params={"kind": "income"}, headers=admin_headers
+    ).json()["items"]:
+        assert item["voided"] is True
+        assert item["restorable"] is False
+        assert (
+            client.post(
+                f"/api/v1/channel-finance/entries/{item['id']}/restore",
+                headers=admin_headers,
+            ).status_code
+            == 400
+        )

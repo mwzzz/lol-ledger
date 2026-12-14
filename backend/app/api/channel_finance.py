@@ -43,6 +43,7 @@ def list_channel_finance(
         q=q,
         page=page,
         page_size=page_size,
+        can_pay_salary=actor.can_pay_salary,
     )
 
 
@@ -126,6 +127,21 @@ def void_entry(
         actor,
         entry_id,
         note=payload.note,
+        ip=client_ip(request),
+    )
+
+
+@router.post("/entries/{entry_id}/restore")
+def restore_entry(
+    entry_id: int,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return cf_service.restore_entry(
+        session,
+        actor,
+        entry_id,
         ip=client_ip(request),
     )
 

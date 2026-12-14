@@ -13,11 +13,12 @@ from sqlalchemy.orm import Session
 
 from app import db as dbmod
 from app.deps import Actor
-from app.errors import AppError, NotFoundError
+from app.errors import AppError, ForbiddenError, NotFoundError
 from app.models import (
     ChannelFinanceConfig,
     ChannelFinanceEntry,
     ChannelFinanceVoucher,
+    SalaryPayment,
     User,
 )
 from app.serializers import user_brief
@@ -204,16 +205,61 @@ def _voucher_row(voucher: ChannelFinanceVoucher) -> dict:
     }
 
 
+def _salary_restore_sets(
+    session: Session, merchant_id: int, wage_dates: set[str]
+) -> tuple[set[str], set[str]]:
+    """查询指定工资日集合中：哪些仍有有效发薪记录、哪些已有有效发薪自动频道收入。"""
+    if not wage_dates:
+        return set(), set()
+    live_salary_dates = set(
+        session.scalars(
+            select(SalaryPayment.wage_date)
+            .where(
+                SalaryPayment.merchant_id == merchant_id,
+                SalaryPayment.wage_date.in_(wage_dates),
+                SalaryPayment.voided_at.is_(None),
+            )
+            .distinct()
+        )
+    )
+    live_cf_dates = set(
+        session.scalars(
+            select(ChannelFinanceEntry.salary_wage_date)
+            .where(
+                ChannelFinanceEntry.merchant_id == merchant_id,
+                ChannelFinanceEntry.source == "salary",
+                ChannelFinanceEntry.salary_wage_date.in_(wage_dates),
+                ChannelFinanceEntry.voided_at.is_(None),
+            )
+            .distinct()
+        )
+    )
+    return live_salary_dates, {d for d in live_cf_dates if d}
+
+
 def _entry_row(
     entry: ChannelFinanceEntry,
     *,
     users: dict[int, User],
     vouchers: list[ChannelFinanceVoucher],
+    can_pay_salary: bool = False,
+    live_salary_wage_dates: set[str] | None = None,
+    live_cf_salary_dates: set[str] | None = None,
 ) -> dict:
     recorder = users.get(int(entry.recorder_id))
     voider = users.get(int(entry.voided_by)) if entry.voided_by else None
     is_voided = entry.voided_at is not None
     is_manual = entry.source == "manual"
+    is_salary = entry.source == "salary"
+    wage_date = entry.salary_wage_date or ""
+    can_restore = (
+        is_salary
+        and is_voided
+        and can_pay_salary
+        and bool(wage_date)
+        and wage_date in (live_salary_wage_dates or set())
+        and wage_date not in (live_cf_salary_dates or set())
+    )
     return {
         "id": int(entry.id),
         "kind": entry.kind,
@@ -235,12 +281,15 @@ def _entry_row(
         "voided_by": user_brief(voider),
         "void_note": entry.void_note or "",
         "editable": is_manual and not is_voided,
-        "voidable": is_manual and not is_voided,
+        "voidable": (not is_voided) and (is_manual or (is_salary and can_pay_salary)),
+        "restorable": can_restore,
         "vouchers": [_voucher_row(v) for v in vouchers],
     }
 
 
-def _serialize_single_entry(session: Session, entry: ChannelFinanceEntry) -> dict:
+def _serialize_single_entry(
+    session: Session, entry: ChannelFinanceEntry, *, can_pay_salary: bool = False
+) -> dict:
     user_ids = {int(entry.recorder_id)}
     if entry.voided_by:
         user_ids.add(int(entry.voided_by))
@@ -255,7 +304,25 @@ def _serialize_single_entry(session: Session, entry: ChannelFinanceEntry) -> dic
             .order_by(ChannelFinanceVoucher.id.asc())
         )
     )
-    return _entry_row(entry, users=users, vouchers=vouchers)
+    live_salary_dates: set[str] = set()
+    live_cf_dates: set[str] = set()
+    if (
+        can_pay_salary
+        and entry.source == "salary"
+        and entry.voided_at is not None
+        and entry.salary_wage_date
+    ):
+        live_salary_dates, live_cf_dates = _salary_restore_sets(
+            session, int(entry.merchant_id), {entry.salary_wage_date}
+        )
+    return _entry_row(
+        entry,
+        users=users,
+        vouchers=vouchers,
+        can_pay_salary=can_pay_salary,
+        live_salary_wage_dates=live_salary_dates,
+        live_cf_salary_dates=live_cf_dates,
+    )
 
 
 def get_config(session: Session, merchant_id: int) -> dict:
@@ -345,6 +412,7 @@ def list_entries(
     q: str = "",
     page: int = 1,
     page_size: int = 50,
+    can_pay_salary: bool = False,
 ) -> dict:
     from_day = _parse_day(date_from, default_today=False)
     to_day = _parse_day(date_to, default_today=False)
@@ -551,11 +619,27 @@ def list_entries(
         ):
             vouchers_by_entry.setdefault(int(v.entry_id), []).append(v)
 
+    voided_salary_dates: set[str] = set()
+    if can_pay_salary:
+        for row in rows:
+            if (
+                row.source == "salary"
+                and row.voided_at is not None
+                and row.salary_wage_date
+            ):
+                voided_salary_dates.add(row.salary_wage_date)
+    live_salary_dates, live_cf_dates = _salary_restore_sets(
+        session, merchant_id, voided_salary_dates
+    )
+
     items = [
         _entry_row(
             row,
             users=users,
             vouchers=vouchers_by_entry.get(int(row.id), []),
+            can_pay_salary=can_pay_salary,
+            live_salary_wage_dates=live_salary_dates,
+            live_cf_salary_dates=live_cf_dates,
         )
         for row in rows
     ]
@@ -686,10 +770,8 @@ def void_entry(
     ip: str = "",
 ) -> dict:
     entry = _get_entry_or_404(session, actor.merchant_id, entry_id)
-    if entry.source != "manual":
-        raise AppError(
-            "发工资自动入账记录不可在此作废，请前往「账本 → 发工资记录」撤销对应发薪批次"
-        )
+    if entry.source == "salary" and not actor.can_pay_salary:
+        raise ForbiddenError("仅开启发工资权限的管理员可作废发薪自动收入")
     if entry.voided_at is not None:
         raise AppError("该记录已作废，无需重复操作")
 
@@ -701,6 +783,7 @@ def void_entry(
     entry.updated_at = stamp
     session.flush()
 
+    prefix = "作废发薪自动频道收入" if entry.source == "salary" else "作废频道收支"
     write_audit(
         session,
         merchant_id=actor.merchant_id,
@@ -709,12 +792,80 @@ def void_entry(
         target_type="channel_finance_entry",
         target_id=entry.id,
         detail=(
-            f"作废频道收支 #{entry.id} ¥{_format_yuan(int(entry.amount_cents))}"
+            f"{prefix} #{entry.id} ¥{_format_yuan(int(entry.amount_cents))}"
             + (f"（{clean_note}）" if clean_note else "")
         ),
         ip=ip,
     )
-    return _serialize_single_entry(session, entry)
+    return _serialize_single_entry(
+        session, entry, can_pay_salary=actor.can_pay_salary
+    )
+
+
+def restore_entry(
+    session: Session,
+    actor: Actor,
+    entry_id: int,
+    *,
+    ip: str = "",
+) -> dict:
+    """恢复已作废的发薪自动频道收入（仅限具备发工资权限的管理员，且受双护栏保护）。"""
+    entry = _get_entry_or_404(session, actor.merchant_id, entry_id)
+    if entry.source != "salary":
+        raise AppError("手动收支记录作废后不可恢复，如需调整请重新登记")
+    if not actor.can_pay_salary:
+        raise ForbiddenError("仅开启发工资权限的管理员可恢复发薪自动收入")
+    if entry.voided_at is None:
+        raise AppError("该记录当前有效，无需恢复")
+
+    wage_date = entry.salary_wage_date or ""
+    if not wage_date:
+        raise AppError("该记录缺少关联工资日，无法恢复")
+
+    has_live_salary = session.scalar(
+        select(SalaryPayment.id).where(
+            SalaryPayment.merchant_id == actor.merchant_id,
+            SalaryPayment.wage_date == wage_date,
+            SalaryPayment.voided_at.is_(None),
+        )
+    )
+    if has_live_salary is None:
+        raise AppError("该工资日的发工资记录已全部撤销，无法恢复对应频道收入")
+
+    conflict = session.scalar(
+        select(ChannelFinanceEntry.id).where(
+            ChannelFinanceEntry.merchant_id == actor.merchant_id,
+            ChannelFinanceEntry.source == "salary",
+            ChannelFinanceEntry.salary_wage_date == wage_date,
+            ChannelFinanceEntry.voided_at.is_(None),
+            ChannelFinanceEntry.id != entry.id,
+        )
+    )
+    if conflict is not None:
+        raise AppError("该工资日已存在另一条有效的发薪自动收入，不能重复恢复")
+
+    entry.voided_at = None
+    entry.voided_by = None
+    entry.void_note = ""
+    entry.updated_at = now_text()
+    session.flush()
+
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="restore_channel_finance_entry",
+        target_type="channel_finance_entry",
+        target_id=entry.id,
+        detail=(
+            f"恢复发薪自动频道收入 #{entry.id} ¥{_format_yuan(int(entry.amount_cents))}"
+            f"（工资日 {wage_date}）"
+        ),
+        ip=ip,
+    )
+    return _serialize_single_entry(
+        session, entry, can_pay_salary=actor.can_pay_salary
+    )
 
 
 def add_voucher(
