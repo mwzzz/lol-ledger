@@ -13,7 +13,14 @@ from sqlalchemy import and_, case, exists, func, literal, not_, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
-from app.models import GameSession, LedgerEntry, SalaryPayment, SessionPlayer, User
+from app.models import (
+    CheckinReward,
+    GameSession,
+    LedgerEntry,
+    SalaryPayment,
+    SessionPlayer,
+    User,
+)
 from app.serializers import user_brief
 from app.services import options
 from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
@@ -138,6 +145,13 @@ def operator_summary(
         ),
     )
 
+    is_checkin_reward = exists(
+        select(1).where(
+            CheckinReward.merchant_id == merchant_id,
+            CheckinReward.ledger_entry_id == LedgerEntry.id,
+        )
+    )
+
     cash_rows = session.execute(
         select(
             effective_op.label("effective_operator_id"),
@@ -151,6 +165,7 @@ def operator_summary(
             LedgerEntry.created_at <= end_text,
             not_(is_salary_pay),
             not_(is_salary_void),
+            not_(is_checkin_reward),
         )
         .group_by(effective_op, LedgerEntry.reason)
     ).all()

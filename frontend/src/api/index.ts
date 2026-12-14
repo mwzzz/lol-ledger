@@ -9,6 +9,10 @@ import type {
   ChannelFinanceExpensePreset,
   ChannelFinanceListPayload,
   ChannelFinanceVoucher,
+  CheckinConfig,
+  CheckinMilestone,
+  CheckinOverviewPayload,
+  CheckinRewardRow,
   LedgerEntryRow,
   MerchantPurgePreview,
   MerchantPurgeResult,
@@ -466,4 +470,21 @@ export const playerWallApi = {
     http
       .delete(`/player-wall/comments/${commentId}`)
       .then((res) => res.data as { ok: boolean; deleted_count: number }),
+}
+
+export const checkinApi = {
+  overview: (q = '') =>
+    http
+      .get('/checkin/overview', { params: q ? { q } : {} })
+      .then((res) => res.data as CheckinOverviewPayload),
+  updateConfig: (payload: {
+    enabled?: boolean
+    start_date?: string
+    reward_operator_id?: number | null
+    milestones?: CheckinMilestone[]
+  }) => http.put('/checkin/config', payload).then((res) => res.data as CheckinConfig),
+  rewards: (page = 1, page_size = 30) =>
+    http
+      .get('/checkin/rewards', { params: { page, page_size } })
+      .then((res) => res.data as Paged<CheckinRewardRow>),
 }

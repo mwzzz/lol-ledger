@@ -2,6 +2,7 @@ import axios from 'axios'
 
 import type {
   Paged,
+  PlayerCheckinStatus,
   PlayerCommentItem,
   PlayerCommentsPayload,
   PlayerPortalLedgerItem,
@@ -75,6 +76,8 @@ export const playerPortalApi = {
     playerHttp
       .get('/me/ledger', { params: { page, page_size } })
       .then((res) => res.data as Paged<PlayerPortalLedgerItem>),
+  myCheckin: () =>
+    playerHttp.get('/me/checkin').then((res) => res.data as PlayerCheckinStatus),
   wall: (q = '') =>
     playerHttp
       .get('/wall', { params: q ? { q } : {} })

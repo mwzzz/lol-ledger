@@ -304,6 +304,8 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 25 and "checkin_" in statement:
+            continue
         if version < 24 and ("player_comment" in statement or "ux_players_portal_token" in statement):
             continue
         if version < 24 and "CREATE TABLE IF NOT EXISTS players" in statement:
@@ -1456,12 +1458,45 @@ def test_upgrade_v23_to_v24_adds_player_portal(tmp_path) -> None:
             ).fetchone() == ("玩家甲", None, None)
             assert _table_exists(path, "player_comments")
             assert _table_exists(path, "player_comment_likes")
+            assert _table_exists(path, "checkin_configs")
+            assert _table_exists(path, "checkin_rewards")
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
         assert len(list((tmp_path / "backups").glob("pre-v24-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v24-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v24_to_v25_adds_checkin_tables(tmp_path) -> None:
+    """v24 → v25：仅新增 checkin_configs 与 checkin_rewards 两张表，非破坏且幂等。"""
+    path = tmp_path / "v24.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(24)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 24")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert _table_exists(path, "checkin_configs")
+            assert _table_exists(path, "checkin_rewards")
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v25-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v25-*.db"))) == 1
     finally:
         dbmod.dispose()
 
@@ -1492,6 +1527,8 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "cash_handovers")
             assert _table_exists(path, "player_comments")
             assert _table_exists(path, "player_comment_likes")
+            assert _table_exists(path, "checkin_configs")
+            assert _table_exists(path, "checkin_rewards")
             assert _table_exists(path, "dividend_settlements")
             assert _table_exists(path, "dividend_settlement_batches")
             assert _table_exists(path, "queue_entries")

@@ -610,3 +610,48 @@ class PlayerCommentLike(Base):
     player_id: Mapped[int] = mapped_column(ForeignKey("players.id"), primary_key=True)
     merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class CheckinConfig(Base):
+    """频道签到活动配置（每商家一行）。"""
+
+    __tablename__ = "checkin_configs"
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchants.id"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    start_date: Mapped[str] = mapped_column(String(16), default="")
+    reward_operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    milestones: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
+class CheckinReward(Base):
+    """频道签到自动发奖记录（同一轮同一档位唯一，防重发）。"""
+
+    __tablename__ = "checkin_rewards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    cycle_start_date: Mapped[str] = mapped_column(String(16))
+    milestone_days: Mapped[int] = mapped_column(Integer)
+    reward_cents: Mapped[int] = mapped_column(Integer)
+    achieved_on: Mapped[str] = mapped_column(String(16))
+    trigger_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sessions.id"), nullable=True
+    )
+    ledger_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ledger.id"), nullable=True
+    )
+    channel_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("channel_finance_entries.id"), nullable=True
+    )
+    operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[str] = mapped_column(String(40))

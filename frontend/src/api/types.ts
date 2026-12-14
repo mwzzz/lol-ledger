@@ -750,3 +750,99 @@ export interface PlayerCommentsPayload {
   total_count: number
   items: PlayerCommentItem[]
 }
+
+// ---------------- 频道签到活动（v25） ----------------
+
+export interface CheckinMilestone {
+  days: number
+  reward_cents: number
+}
+
+export interface CheckinNextMilestone {
+  days: number
+  reward_cents: number
+  remaining_days: number
+}
+
+export interface CheckinConfig {
+  enabled: boolean
+  start_date: string
+  reward_operator_id: number | null
+  reward_operator: UserBrief | null
+  milestones: CheckinMilestone[]
+  cycle_days: number
+  updated_by: UserBrief | null
+  updated_at: string | null
+}
+
+export interface CheckinOperatorOption {
+  id: number
+  username: string
+  display_name: string
+  role: 'admin' | 'staff'
+  can_pay_salary: boolean
+}
+
+export interface CheckinLeaderboardRow {
+  player_id: number
+  game_id: string
+  current_streak: number
+  cycle_days: number
+  cycle_start_date: string | null
+  checked_in_today: boolean
+  cycle_completed_today: boolean
+  last_checkin_date: string | null
+  total_checkin_days: number
+  next_milestone: CheckinNextMilestone | null
+}
+
+export interface CheckinOverviewPayload {
+  config: CheckinConfig
+  operators: CheckinOperatorOption[]
+  stats: {
+    today_checked_in_count: number
+    active_streak_count: number
+    total_reward_count: number
+    total_reward_cents: number
+  }
+  leaderboard: CheckinLeaderboardRow[]
+}
+
+export interface CheckinRewardRow {
+  id: number
+  player_id: number
+  game_id: string
+  cycle_start_date: string
+  milestone_days: number
+  reward_cents: number
+  achieved_on: string
+  trigger_session_id: number | null
+  ledger_entry_id: number | null
+  channel_entry_id: number | null
+  operator: UserBrief | null
+  created_at: string
+}
+
+export interface PlayerCheckinReward {
+  id: number
+  milestone_days: number
+  reward_cents: number
+  achieved_on: string
+  cycle_start_date: string
+  created_at: string
+}
+
+export interface PlayerCheckinStatus {
+  enabled: boolean
+  start_date?: string
+  milestones?: CheckinMilestone[]
+  current_streak?: number
+  cycle_days?: number
+  cycle_start_date?: string | null
+  checked_in_today?: boolean
+  cycle_completed_today?: boolean
+  last_checkin_date?: string | null
+  total_checkin_days?: number
+  next_milestone?: CheckinNextMilestone | null
+  rewards?: PlayerCheckinReward[]
+}

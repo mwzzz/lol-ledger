@@ -140,6 +140,11 @@ const router = createRouter({
           component: () => import('@/views/PlayerWallAdminView.vue'),
         },
         {
+          path: 'tools/checkin',
+          name: 'checkin',
+          component: () => import('@/views/CheckinView.vue'),
+        },
+        {
           path: 'platform',
           name: 'platform',
           component: () => import('@/views/PlatformView.vue'),

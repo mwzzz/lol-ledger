@@ -343,3 +343,18 @@ class PlayerCommentCreateIn(BaseModel):
     is_anonymous: bool = False
     parent_id: int | None = None
     reply_to_player_id: int | None = None
+
+
+# ---------------- 频道签到活动 ----------------
+
+
+class CheckinMilestoneIn(BaseModel):
+    days: int = Field(ge=1, le=365)
+    reward_cents: int = Field(gt=0, le=100_000_000)
+
+
+class CheckinConfigUpdateIn(BaseModel):
+    enabled: bool | None = None
+    start_date: str | None = Field(default=None, max_length=16)
+    reward_operator_id: int | None = None
+    milestones: list[CheckinMilestoneIn] | None = Field(default=None, min_length=1, max_length=10)

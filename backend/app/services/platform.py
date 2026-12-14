@@ -23,6 +23,8 @@ from app.models import (
     ChannelFinanceConfig,
     ChannelFinanceEntry,
     ChannelFinanceVoucher,
+    CheckinConfig,
+    CheckinReward,
     DividendSettlement,
     DividendSettlementBatch,
     DividendSettlementSession,
@@ -589,6 +591,12 @@ def purge_merchant_data(
     session.execute(delete(LedgerEntry).where(LedgerEntry.merchant_id == merchant_id))
     session.execute(delete(GameSession).where(GameSession.merchant_id == merchant_id))
     session.execute(delete(Batch).where(Batch.merchant_id == merchant_id))
+    session.execute(
+        delete(CheckinReward).where(CheckinReward.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(CheckinConfig).where(CheckinConfig.merchant_id == merchant_id)
+    )
     session.execute(
         delete(ChannelFinanceVoucher).where(
             ChannelFinanceVoucher.merchant_id == merchant_id

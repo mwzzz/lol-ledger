@@ -25,6 +25,7 @@ from app.schemas import (
     PlayerPortalCodeLoginIn,
     PlayerPortalTokenLoginIn,
 )
+from app.services import checkin as checkin_service
 from app.services import player_portal as portal_service
 
 router = APIRouter(tags=["玩家端"])
@@ -72,6 +73,16 @@ def player_my_ledger(
 ) -> dict:
     return portal_service.get_my_ledger(
         session, player_actor, page=page, page_size=page_size
+    )
+
+
+@router.get("/player-portal/me/checkin")
+def player_my_checkin(
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return checkin_service.get_player_status(
+        session, player_actor.merchant_id, player_actor.id
     )
 
 

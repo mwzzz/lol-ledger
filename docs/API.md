@@ -285,6 +285,15 @@ Authorization: Bearer <access_token>
 | GET | `/player-wall/{target_player_id}/comments` | 店员/管理员查看评论区（管理员返回匿名评论的 `real_author_game_id`） |
 | DELETE | `/player-wall/comments/{comment_id}` | 仅门店管理员删除任意违规评论/回复（记审计日志） |
 
+## 频道签到活动（v25）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/checkin/overview?q` | 店员/管理员查看活动配置、可选发奖账号、汇总统计与全店连续打卡进度榜 |
+| PUT | `/checkin/config` | 仅门店管理员更新 `{enabled?, start_date?, reward_operator_id?, milestones?}` |
+| GET | `/checkin/rewards?page&page_size` | 店员/管理员分页查看历史自动发奖记录 |
+| GET | `/player-portal/me/checkin` | 玩家端获取本人连续打卡天数、今日状态、下一档提示与个人领奖记录 |
+
 ## 约定
 
 - 时间格式 `2026-10-30T20:04:12+08:00`，字典序即时间序。

@@ -18,6 +18,7 @@ from app.models import (
 )
 from app.serializers import session_player_row, session_row
 from app.scope import scoped_get
+from app.services import checkin as checkin_service
 from app.services import options
 from app.services.ai_matching import base_name
 from app.services.audit import write_audit
@@ -255,11 +256,15 @@ def open_session(
     )
 
     refreshed = get_session_model(session, game_id, merchant_id)
+    checkin_rewards = checkin_service.process_session_checkins(
+        session, actor, refreshed, ip=ip
+    )
     data = session_row(refreshed, members)
     data["tea_free_removed"] = removed
     data["voidable"] = True
     data["void_block_reason"] = None
     data["restorable"] = False
+    data["checkin_rewards"] = checkin_rewards
     return data
 
 
@@ -566,10 +571,14 @@ def restore_session(
         detail=detail[:200],
         ip=ip,
     )
+    checkin_rewards = checkin_service.process_session_checkins(
+        session, actor, game, ip=ip
+    )
     return {
         "restored": True,
         "session_id": game_id,
         "charged_player_count": len(targets),
+        "checkin_rewards": checkin_rewards,
     }
 
 

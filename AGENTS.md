@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v24**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v25**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`deploy/`、`docs/`
 
@@ -69,7 +69,8 @@ cd frontend && npm run typecheck && npm run build
 | 撤回一局 | v16 改为红冲退费 + 软撤回。「场次记录」每行未发薪的局可「撤回」（**开这局的本人或门店管理员**，可填可选备注）：给 `sessions` 写 `voided_at`/`voided_by`/`void_note`（所有统计、看板汇总与发工资不再计入，场次记录里置灰留痕），并为每位参与者写一条正向 `session_void` 冲正流水把原扣现金/赠金原路退回、局数 −1；**不删历史流水、不计入收/退押金、不影响操作人差额**，之后有新流水也能撤回。护栏：未重复撤回、未落在操作人未撤销发薪区间（`salary_payments`）、参与玩家均未删除。误撤回时**仅门店管理员**可在「场次记录」对已撤回行点「恢复」（`POST /sessions/{id}/restore`，同护栏）：清撤回标记、重扣茶水并更新 `session_players.ledger_id`、局数 +1，保留原操作人与时间 |
 | 发工资 | v15/v23。店长在汇总页按区间一键给每人发工资：金额=本人 `dividend_cents`（服务端重算，与生成工资汇总一致），加押金到绑定的工资账户（`users.salary_player_id`），**`apply_campaign=False` 不触发充值活动赠金**；`salary_payments` 每人每「工资日」（区间开始日）只一条未冲销记录（DB 唯一索引防重复发），可整批撤销（退押金，受余额/赠金规则限制）。v23 起看板发薪操作组（续接/复制工资单/复制频道收入/发工资）与 `/salary/preview`、`next-window`、`bind`、`pay` 需管理员开启 `users.can_pay_salary`（由开发者在平台管理按管理员授权，迁移时存量管理员默认开启、新建默认关闭）；「续接上次发薪」自动根据早间非发薪流水识别夜班收尾与早班接班交接点；【账本 → 发薪记录】与【频道收支】仍对所有门店管理员开放 |
 | 频道收支 | v22，仅门店管理员可见可用（`/channel-finance`）。频道当前总余额 = `期初结余(channel_finance_configs) + 历史有效收入 - 历史有效支出`（不回填上线前历史发工资）。看板发工资时按工资日去重同步写入/更新频道收入（金额 = 区间 `茶水总额 − 全员分红总额`）；该日工资全部撤销时自动同步作废。手动支持记支出与其他收入、编辑原因/经手人/日期与补删凭证（最多 5 张，文件存 `data/channel_vouchers/` 走鉴权读取）、软作废留痕（金额与收支方向锁死，手动记录作废不可恢复）。发薪自动行不可编辑/传凭证，但**开启 `can_pay_salary` 的管理员**可在频道收支页独立作废（不动员工工资与押金；同日后续补发工资会正常新建有效收入）或恢复（`POST /channel-finance/entries/{id}/restore`，护栏：该工资日仍有未撤销发薪记录且无另一条有效发薪自动收入） |
-| 玩家端与玩家墙 | v24，按门店开关（`merchant_settings.player_portal_enabled`，默认关闭，仅管理员可在设置开启）。独立玩家端路由 `/p/login`、`/p` 与独立 `typ=player` JWT（与店员/超管令牌互斥）。店员/管理员可在玩家库一键生成并复制玩家专属查询链接（`/p?t=<portal_token>`）或「游戏 ID + 6位查询码（`portal_code`）」，管理员可重置使旧链接与旧登录态立即失效。未登录不可访问账单或玩家墙；「我的账单」仅查本人余额与流水并隐藏内部备注/黑名单/专属茶水；「玩家墙」展示本店未删除非黑名单玩家，按评论数由深到浅渐变，支持匿名/实名评论、单层楼中楼回复、点赞与自删（每分钟限 3 条）；门店管理员可在「小工具 → 玩家墙」（`/tools/player-wall`）查看匿名评论真实发评人并删除违规评论 |
+| 玩家端与玩家墙 | v24，按门店开关（`merchant_settings.player_portal_enabled`，默认关闭，仅管理员可在设置开启）。独立玩家端路由 `/p/login`、`/p`（独立域名 `https://jg.mwdec25.cn` 根路径直达）与独立 `typ=player` JWT（与店员/超管令牌互斥）。店员/管理员可在玩家库一键生成并复制玩家专属查询链接或「游戏 ID + 6位查询码（`portal_code`）」，管理员可重置使旧链接与旧登录态立即失效。未登录不可访问账单或玩家墙；「我的账单」仅查本人余额与流水并隐藏内部备注/黑名单/专属茶水；「玩家墙」展示本店未删除非黑名单玩家，按评论数由深到浅渐变，支持匿名/实名评论、单层楼中楼回复、点赞与自删（每分钟限 3 条）；门店管理员可在「小工具 → 玩家墙」（`/tools/player-wall`）查看匿名评论真实发评人并删除违规评论 |
+| 频道签到活动 | v25，按门店开关（`checkin_configs.enabled`，默认关闭，仅管理员可在「小工具 → 频道签到」开启并设开始日期、发奖账号与档位，默认 10 天送 ¥28 / 20 天再送 ¥38）。自然日（00:00~23:59）正常参与 ≥1 局未撤回且实扣茶水 > 0 的场次（按 `played_at`）即算当日打卡；领满 20 天后次日自动开启新一轮，断签重新累计。开局/恢复同事务达标时自动用指定发奖账号（默认开启 `can_pay_salary` 的账号）加现金押金（`apply_campaign=False`，且排除出看板汇总与今日实时差额）并同步记一笔频道支出；`checkin_rewards` 按 `(merchant_id, player_id, cycle_start_date, milestone_days)` 建唯一索引防重复发奖；玩家端「我的账单」同步展示个人签到进度 |
 
 对账不通过（`/api/v1/reconcile`）说明有人绕过接口改过余额，找管理员，不要自行修数据。
 
@@ -99,7 +100,7 @@ cd frontend && npm run typecheck && npm run build
 ## 小工具约定
 
 `frontend/src/views/ToolsView.vue` 是工具入口，加新工具 = 加一张卡片 + 一个 `/tools/xxx` 路由 + 一个 `services/xxx.py`。
-已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）、报名名单（`/tools/roster`）、玩家墙（`/tools/player-wall`）。
+已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）、报名名单（`/tools/roster`）、玩家墙（`/tools/player-wall`）、频道签到（`/tools/checkin`）。
 
 ## 文档索引
 

@@ -1,0 +1,247 @@
+"""频道签到活动：自然日连续打卡、10天送28/20天送38、满20天次日循环、断签重置、自动加押金+频道支出、看板差额隔离。"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from app.services import checkin as checkin_service
+from tests.conftest import create_merchant_direct, create_user_direct
+from tests.test_players import new_player
+from tests.test_sessions import create_session
+
+
+def test_streak_timeline_cycle_and_break_math() -> None:
+    base = date(2026, 12, 1)
+    # 连续 22 天：第 10 天、第 20 天同属第一轮；第 21 天自动开新一轮第 1 天，第 22 天第 2 天
+    days_22 = [(base + timedelta(days=i)).isoformat() for i in range(22)]
+    tl = checkin_service.compute_streak_timeline(days_22, 20)
+    assert tl[9] == ("2026-12-10", "2026-12-01", 10)
+    assert tl[19] == ("2026-12-20", "2026-12-01", 20)
+    assert tl[20] == ("2026-12-21", "2026-12-21", 1)
+    assert tl[21] == ("2026-12-22", "2026-12-21", 2)
+
+    # 中途断签：缺 12-05 -> 12-06 重新从第 1 天开始
+    broken = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-06", "2026-12-07"]
+    tl2 = checkin_service.compute_streak_timeline(broken, 20)
+    assert tl2[3] == ("2026-12-04", "2026-12-01", 4)
+    assert tl2[4] == ("2026-12-06", "2026-12-06", 1)
+    assert tl2[5] == ("2026-12-07", "2026-12-06", 2)
+
+
+def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
+    client, admin_headers, staff_headers, superadmin
+) -> None:
+    # 创建专用发工资号 gz，用于签到自动加押金与记频道支出
+    gz = create_user_direct(
+        "gz_checkin",
+        role="admin",
+        display_name="发薪专员",
+        can_pay_salary=True,
+    )
+
+    # 配置一个充值活动（满 20 送 10），验证签到发奖不触发充值活动赠金
+    assert (
+        client.post(
+            "/api/v1/settings/recharge-campaigns",
+            json={"threshold_cents": 2000, "bonus_cents": 1000},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # 店员不可改签到配置（403）
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={"enabled": True},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+
+    start_day = date(2026, 12, 1)
+    # 管理员开启活动，起算日 2026-12-01，指定 gz 为发奖账号，默认 10天2800 / 20天3800
+    cfg = client.put(
+        "/api/v1/checkin/config",
+        json={
+            "enabled": True,
+            "start_date": start_day.isoformat(),
+            "reward_operator_id": gz["id"],
+            "milestones": [
+                {"days": 10, "reward_cents": 2800},
+                {"days": 20, "reward_cents": 3800},
+            ],
+        },
+        headers=admin_headers,
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["enabled"] is True
+
+    p_main = new_player(client, admin_headers, "勤奋打卡王")
+    p_free = new_player(client, admin_headers, "零元茶水号")
+    # 给 p_free 设 0 元专属茶水，不应触发打卡
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_free['id']}",
+            json={"custom_tea_cents": 0},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 先给 p_main 充 10000 分现金押金（由 staff 操作，会触发满20送10赠金 1000）
+    assert (
+        client.post(
+            f"/api/v1/players/{p_main['id']}/deposits",
+            json={"amount_cents": 10000, "note": "初始押金"},
+            headers=staff_headers,
+        ).status_code
+        == 201
+    )
+
+    # 连续开局 10 天（12-01 ~ 12-10），每天茶水 200 分
+    last_sess_id = None
+    for idx in range(10):
+        day_str = (start_day + timedelta(days=idx)).isoformat()
+        res = create_session(
+            client,
+            staff_headers,
+            [p_main["id"], p_free["id"]],
+            tea=200,
+            played_at=f"{day_str}T15:00:00+08:00",
+        )
+        last_sess_id = res["id"]
+        if idx < 9:
+            assert res["checkin_rewards"] == []
+        else:
+            # 第 10 天达标，仅 p_main 获奖 2800（p_free 茶水为 0 不算）
+            assert len(res["checkin_rewards"]) == 1
+            assert res["checkin_rewards"][0]["player_id"] == p_main["id"]
+            assert res["checkin_rewards"][0]["milestone_days"] == 10
+            assert res["checkin_rewards"][0]["reward_cents"] == 2800
+
+    # 第 10 天同一天再打一局：不会重复发奖
+    res_dup = create_session(
+        client,
+        staff_headers,
+        [p_main["id"]],
+        tea=200,
+        played_at="2026-12-10T20:00:00+08:00",
+    )
+    assert res_dup["checkin_rewards"] == []
+
+    # 校验玩家押金：初始 10000 现金 + 1000 赠金；11 局共扣 2200（先扣 1000 赠金再扣 1200 现金 => 现金 8800）；
+    # 加上签到奖励 2800 现金（且未触发充值活动赠金，赠金仍为 0） => 现金 11600, 赠金 0
+    pm = client.get(f"/api/v1/players/{p_main['id']}", headers=admin_headers).json()
+    assert pm["deposit_cents"] == 11600
+    assert pm["bonus_cents"] == 0
+
+    # 校验频道收支自动记了一笔 ¥28 支出，登记人为 gz
+    cf = client.get(
+        "/api/v1/channel-finance",
+        params={"date_from": "2026-12-01", "date_to": "2026-12-31"},
+        headers=admin_headers,
+    ).json()
+    assert cf["total"] == 1
+    assert cf["items"][0]["kind"] == "expense"
+    assert cf["items"][0]["amount_cents"] == 2800
+    assert cf["items"][0]["recorder"]["id"] == gz["id"]
+    assert "连续10天" in cf["items"][0]["reason"]
+
+    # 校验看板汇总：gz 的收押金和现金差额必须为 0（排除签到自动发奖流水）
+    summary = client.get(
+        "/api/v1/summary/operators",
+        params={"date_from": "2026-12-01", "date_to": "2026-12-31"},
+        headers=admin_headers,
+    ).json()
+    by_uid = {row["user"]["id"]: row for row in summary["rows"]}
+    assert by_uid[gz["id"]]["add_deposit_cents"] == 0
+    assert by_uid[gz["id"]]["cash_diff_cents"] == 0
+
+    # 撤回第 10 天首局（不卡死、不扣回奖励），同轮不会重发
+    assert (
+        client.post(
+            f"/api/v1/sessions/{last_sess_id}/void",
+            json={"note": "测试撤回"},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 继续连续打卡到第 20 天（12-11 ~ 12-20）-> 第 20 天再送 3800
+    for idx in range(10, 20):
+        day_str = (start_day + timedelta(days=idx)).isoformat()
+        res = create_session(
+            client,
+            staff_headers,
+            [p_main["id"]],
+            tea=200,
+            played_at=f"{day_str}T15:00:00+08:00",
+        )
+        if idx == 19:
+            assert len(res["checkin_rewards"]) == 1
+            assert res["checkin_rewards"][0]["milestone_days"] == 20
+            assert res["checkin_rewards"][0]["reward_cents"] == 3800
+
+    # 第 21 天 ~ 第 30 天（12-21 ~ 12-30）-> 新一轮第 10 天（12-30）再次自动送 2800！
+    for idx in range(20, 30):
+        day_str = (start_day + timedelta(days=idx)).isoformat()
+        res = create_session(
+            client,
+            staff_headers,
+            [p_main["id"]],
+            tea=200,
+            played_at=f"{day_str}T15:00:00+08:00",
+        )
+        if idx == 29:
+            assert len(res["checkin_rewards"]) == 1
+            assert res["checkin_rewards"][0]["milestone_days"] == 10
+            assert res["checkin_rewards"][0]["cycle_start_date"] == "2026-12-21"
+            assert res["checkin_rewards"][0]["reward_cents"] == 2800
+
+    # 奖励历史共 3 条（2800 + 3800 + 2800 = 9400）
+    rewards = client.get("/api/v1/checkin/rewards", headers=admin_headers).json()
+    assert rewards["total"] == 3
+    overview = client.get("/api/v1/checkin/overview", headers=staff_headers).json()
+    assert overview["stats"]["total_reward_count"] == 3
+    assert overview["stats"]["total_reward_cents"] == 9400
+
+    # 玩家端可查本人签到进度与 3 条领奖记录
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"player_portal_enabled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    cred = client.post(
+        f"/api/v1/players/{p_main['id']}/portal-credential", headers=admin_headers
+    ).json()
+    ptok = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred["portal_token"]}
+    ).json()["access_token"]
+    p_checkin = client.get(
+        "/api/v1/player-portal/me/checkin",
+        headers={"Authorization": f"Bearer {ptok}"},
+    ).json()
+    assert p_checkin["enabled"] is True
+    assert len(p_checkin["rewards"]) == 3
+
+    # 商家隔离 & 清空商家数据时同步清理签到表
+    m2_id = create_merchant_direct("签到二店")
+    m2_admin = create_user_direct("ck_boss2", role="admin", display_name="二店长", merchant_id=m2_id)
+    assert (
+        client.get("/api/v1/checkin/overview", headers=m2_admin["headers"]).json()[
+            "stats"
+        ]["total_reward_count"]
+        == 0
+    )
+    assert (
+        client.post(
+            f"/api/v1/platform/merchants/{m2_id}/purge",
+            json={"confirm_name": "签到二店", "note": "清"},
+            headers=superadmin["headers"],
+        ).status_code
+        == 200
+    )

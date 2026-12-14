@@ -64,6 +64,20 @@
         <el-icon class="tool-go"><ArrowRight /></el-icon>
       </button>
 
+      <button class="tool-card" type="button" @click="router.push({ name: 'checkin' })">
+        <div class="tool-icon checkin">
+          <el-icon><Calendar /></el-icon>
+        </div>
+        <div class="tool-body">
+          <div class="tool-title">
+            频道签到
+            <span class="tool-badge">已上线</span>
+          </div>
+          <p class="tool-desc">连续打卡 10 天送 28 / 20 天送 38，循环累计，达标自动加押金并记频道支出。</p>
+        </div>
+        <el-icon class="tool-go"><ArrowRight /></el-icon>
+      </button>
+
       <div class="tool-card ghost">
         <div class="tool-icon"><el-icon><Plus /></el-icon></div>
         <div class="tool-body">
@@ -76,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, ChatDotRound, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
+import { ArrowRight, Calendar, ChatDotRound, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -152,6 +166,11 @@ const router = useRouter()
 .tool-icon.wall {
   background: rgba(15, 118, 110, 0.14);
   color: #0f766e;
+}
+
+.tool-icon.checkin {
+  background: rgba(236, 72, 153, 0.12);
+  color: #db2777;
 }
 
 .tool-body {

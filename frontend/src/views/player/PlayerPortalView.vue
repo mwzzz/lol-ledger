@@ -67,6 +67,73 @@
           </div>
         </section>
 
+        <section v-if="checkin?.enabled" class="card-panel checkin-card">
+          <div class="checkin-head">
+            <div>
+              <span class="panel-title">频道连续签到</span>
+              <span class="checkin-streak mono">
+                {{ checkin.current_streak ?? 0 }} / {{ checkin.cycle_days ?? 20 }} 天
+              </span>
+            </div>
+            <el-tag
+              v-if="checkin.cycle_completed_today"
+              type="success"
+              size="small"
+              effect="dark"
+            >
+              本轮已满 · 明日新一轮
+            </el-tag>
+            <el-tag
+              v-else-if="checkin.checked_in_today"
+              type="success"
+              size="small"
+              effect="light"
+            >
+              今日已打卡
+            </el-tag>
+            <el-tag v-else type="warning" size="small" effect="light">
+              今日待打卡
+            </el-tag>
+          </div>
+
+          <el-progress
+            :percentage="checkinPercent"
+            :stroke-width="10"
+            :show-text="false"
+            color="#0f766e"
+          />
+
+          <div class="checkin-milestones">
+            <span
+              v-for="m in checkin.milestones || []"
+              :key="m.days"
+              class="m-chip"
+              :class="{ reached: (checkin.current_streak ?? 0) >= m.days }"
+            >
+              连续 {{ m.days }} 天 · 送 ¥{{ formatYuanShort(m.reward_cents) }}
+            </span>
+          </div>
+
+          <div class="checkin-tip">
+            <template v-if="checkin.cycle_completed_today">
+              恭喜领满本轮奖励！明天正常对局 1 局自动开启新一轮。
+            </template>
+            <template v-else-if="checkin.next_milestone">
+              再连续正常打卡 <b>{{ checkin.next_milestone.remaining_days }}</b> 天，自动送
+              <b>¥{{ formatYuanShort(checkin.next_milestone.reward_cents) }}</b> 押金
+            </template>
+            <span class="muted small"> · 每日 00:00~23:59 正常扣茶水 1 局即算打卡</span>
+          </div>
+
+          <div v-if="checkin.rewards && checkin.rewards.length" class="checkin-rewards">
+            <div class="cr-title">我的签到领奖记录</div>
+            <div v-for="r in checkin.rewards.slice(0, 5)" :key="r.id" class="cr-row">
+              <span>{{ r.achieved_on }} · 连续 {{ r.milestone_days }} 天</span>
+              <b class="amt-in mono">+¥{{ formatYuanShort(r.reward_cents) }}</b>
+            </div>
+          </div>
+        </section>
+
         <section class="card-panel">
           <div class="panel-head">
             <span class="panel-title">我的押金与扣费流水</span>
@@ -323,6 +390,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { playerErrorMessage, playerPortalApi } from '@/api/playerPortal'
 import type {
+  PlayerCheckinStatus,
   PlayerCommentItem,
   PlayerCommentsPayload,
   PlayerPortalLedgerItem,
@@ -342,13 +410,25 @@ const playerAuth = usePlayerAuthStore()
 const profile = computed(() => playerAuth.profile)
 const activeTab = ref<'account' | 'wall'>('account')
 
-// 账单 & 流水
+// 账单 & 流水 & 频道签到
 const accountLoading = ref(false)
 const ledgerLoading = ref(false)
 const ledgerItems = ref<PlayerPortalLedgerItem[]>([])
 const ledgerTotal = ref(0)
 const ledgerPage = ref(1)
 const ledgerPageSize = 30
+const checkin = ref<PlayerCheckinStatus | null>(null)
+
+const checkinPercent = computed(() => {
+  if (!checkin.value?.enabled) return 0
+  const cycle = checkin.value.cycle_days || 20
+  const cur = checkin.value.current_streak || 0
+  return Math.min(100, Math.round((cur / cycle) * 100))
+})
+
+function formatYuanShort(cents: number): string {
+  return (cents / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+}
 
 // 玩家墙
 const wallLoading = ref(false)
@@ -410,8 +490,16 @@ async function loadLedger() {
   }
 }
 
+async function loadCheckin() {
+  try {
+    checkin.value = await playerPortalApi.myCheckin()
+  } catch {
+    checkin.value = null
+  }
+}
+
 async function loadAccountAndLedger() {
-  await Promise.all([loadAccount(), loadLedger()])
+  await Promise.all([loadAccount(), loadLedger(), loadCheckin()])
 }
 
 async function loadWall() {
@@ -745,6 +833,75 @@ onMounted(async () => {
   border: 1px solid #e1ece9;
   border-radius: 14px;
   padding: 14px 16px;
+}
+
+.checkin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checkin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.checkin-streak {
+  margin-left: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.checkin-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.m-chip {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f2f6f5;
+  color: #5b7570;
+  border: 1px solid #dfeae7;
+}
+
+.m-chip.reached {
+  background: #e3f5f1;
+  color: #0f6b63;
+  border-color: #9ed7cd;
+  font-weight: 600;
+}
+
+.checkin-tip {
+  font-size: 12.5px;
+  color: #294c47;
+  line-height: 1.5;
+}
+
+.checkin-rewards {
+  padding-top: 8px;
+  border-top: 1px dashed #dfeae7;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cr-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5b7570;
+}
+
+.cr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
 }
 
 .panel-head {
