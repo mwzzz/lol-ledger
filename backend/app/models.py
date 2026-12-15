@@ -69,6 +69,8 @@ class Player(Base):
     custom_tea_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     portal_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     portal_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    checkin_enrolled: Mapped[bool] = mapped_column(Boolean, default=False)
+    checkin_enrolled_on: Mapped[str | None] = mapped_column(String(16), nullable=True)
     games_played: Mapped[int] = mapped_column(Integer, default=0)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))

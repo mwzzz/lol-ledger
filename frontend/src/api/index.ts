@@ -479,12 +479,11 @@ export const checkinApi = {
       .then((res) => res.data as CheckinOverviewPayload),
   updateConfig: (payload: {
     enabled?: boolean
-    start_date?: string
     reward_operator_id?: number | null
     milestones?: CheckinMilestone[]
   }) => http.put('/checkin/config', payload).then((res) => res.data as CheckinConfig),
-  rewards: (page = 1, page_size = 30) =>
+  rewards: (params: { achieved_on?: string; page?: number; page_size?: number } = {}) =>
     http
-      .get('/checkin/rewards', { params: { page, page_size } })
+      .get('/checkin/rewards', { params })
       .then((res) => res.data as Paged<CheckinRewardRow>),
 }

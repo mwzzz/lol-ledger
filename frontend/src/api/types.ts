@@ -132,6 +132,8 @@ export interface PlayerRow {
   remark: string
   is_blacklisted: boolean
   custom_tea_cents?: number | null
+  checkin_enrolled?: boolean
+  checkin_enrolled_on?: string | null
   deposit_cents: number
   bonus_cents: number
   balance_cents: number
@@ -157,6 +159,8 @@ export interface PlayerOption {
   account: string
   is_blacklisted: boolean
   custom_tea_cents?: number | null
+  checkin_enrolled?: boolean
+  checkin_enrolled_on?: string | null
   deposit_cents: number
   bonus_cents: number
   balance_cents: number
@@ -786,6 +790,7 @@ export interface CheckinOperatorOption {
 export interface CheckinLeaderboardRow {
   player_id: number
   game_id: string
+  enrolled_on: string
   current_streak: number
   cycle_days: number
   cycle_start_date: string | null
@@ -800,12 +805,14 @@ export interface CheckinOverviewPayload {
   config: CheckinConfig
   operators: CheckinOperatorOption[]
   stats: {
+    enrolled_count: number
     today_checked_in_count: number
     active_streak_count: number
     total_reward_count: number
     total_reward_cents: number
   }
   leaderboard: CheckinLeaderboardRow[]
+  today_rewards: CheckinRewardRow[]
 }
 
 export interface CheckinRewardRow {
@@ -834,6 +841,8 @@ export interface PlayerCheckinReward {
 
 export interface PlayerCheckinStatus {
   enabled: boolean
+  enrolled?: boolean
+  enrolled_on?: string
   start_date?: string
   milestones?: CheckinMilestone[]
   current_streak?: number

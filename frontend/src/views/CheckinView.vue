@@ -4,7 +4,7 @@
       <el-button link @click="router.push({ name: 'tools' })">← 返回小工具</el-button>
       <span class="page-title">频道签到活动</span>
       <span class="page-sub">
-        自然日正常扣茶水 1 局即打卡，达标自动加现金押金并记频道支出
+        玩家库打上「签到」标记即参与，从报名当天起算，达标自动加现金押金并记频道支出
       </span>
       <div class="spacer"></div>
       <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>
@@ -30,7 +30,7 @@
         </div>
         <b class="kpi-val">{{ milestoneSummary }}</b>
         <small class="kpi-sub">
-          起算日：{{ config.start_date }} · 发奖号：{{
+          已报名 {{ stats.enrolled_count }} 人 · 发奖号：{{
             config.reward_operator?.display_name || '未设置'
           }}
         </small>
@@ -39,7 +39,7 @@
       <div class="kpi-card">
         <span class="kpi-label">今日已打卡</span>
         <b class="kpi-val mono">{{ stats.today_checked_in_count }} 人</b>
-        <small class="kpi-sub">按今日正常扣茶水场次实时统计</small>
+        <small class="kpi-sub">在已报名玩家中实时统计</small>
       </div>
 
       <div class="kpi-card">
@@ -55,6 +55,41 @@
       </div>
     </section>
 
+    <!-- 达标发奖群播报卡片（方便管理/店员一键复制发微信群） -->
+    <section class="panel broadcast-panel">
+      <div class="broadcast-head">
+        <div class="bh-left">
+          <span class="section-title">达标发奖群播报</span>
+          <el-date-picker
+            v-model="broadcastDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            format="MM-DD"
+            :clearable="false"
+            size="small"
+            style="width: 120px"
+            @change="loadBroadcastRewards"
+          />
+          <el-tag v-if="broadcastRewards.length" type="success" size="small" effect="light">
+            {{ broadcastRewards.length }} 人达标
+          </el-tag>
+          <span v-else class="muted small">当日暂无达标发奖玩家</span>
+        </div>
+        <el-button
+          type="primary"
+          size="small"
+          :disabled="!broadcastRewards.length"
+          @click="copyBroadcast"
+        >
+          一键复制群播报
+        </el-button>
+      </div>
+
+      <div v-if="broadcastRewards.length" class="broadcast-body">
+        <pre class="broadcast-preview">{{ broadcastText }}</pre>
+      </div>
+    </section>
+
     <!-- 标签切换 -->
     <section class="panel main-panel">
       <div class="tab-bar">
@@ -65,7 +100,7 @@
             :class="{ active: activeTab === 'board' }"
             @click="activeTab = 'board'"
           >
-            打卡进度榜（{{ leaderboard.length }}）
+            已报名进度榜（{{ leaderboard.length }}）
           </button>
           <button
             type="button"
@@ -73,14 +108,14 @@
             :class="{ active: activeTab === 'rewards' }"
             @click="switchToRewards"
           >
-            自动发奖记录（{{ stats.total_reward_count }}）
+            全部发奖记录（{{ stats.total_reward_count }}）
           </button>
         </div>
         <div class="spacer"></div>
         <el-input
           v-if="activeTab === 'board'"
           v-model="keyword"
-          placeholder="搜索玩家 ID…"
+          placeholder="搜索已报名玩家 ID…"
           clearable
           style="width: 220px"
           @input="onSearch"
@@ -92,20 +127,25 @@
         <el-table
           v-loading="loading"
           :data="leaderboard"
-          empty-text="活动开始日期后暂无有效打卡记录"
+          empty-text="暂无已报名玩家，请在「玩家库」操作菜单给玩家点「加入签到活动」"
         >
-          <el-table-column label="玩家 ID" min-width="180">
+          <el-table-column label="玩家 ID" min-width="170">
             <template #default="{ row }">
               <b>{{ row.game_id }}</b>
             </template>
           </el-table-column>
-          <el-table-column label="当前连续天数" width="160">
+          <el-table-column label="报名日期" width="118">
+            <template #default="{ row }">
+              <span class="mono muted small">{{ row.enrolled_on }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="当前连续天数" width="150">
             <template #default="{ row }">
               <b class="mono streak-num">{{ row.current_streak }}</b>
               <span class="muted small"> / {{ row.cycle_days }} 天</span>
             </template>
           </el-table-column>
-          <el-table-column label="今日状态" width="140">
+          <el-table-column label="今日状态" width="136">
             <template #default="{ row }">
               <el-tag v-if="row.cycle_completed_today" type="success" size="small" effect="dark">
                 本轮满 {{ row.cycle_days }} 天
@@ -116,10 +156,10 @@
               <el-tag v-else-if="row.current_streak > 0" type="warning" size="small" effect="light">
                 今日待打卡
               </el-tag>
-              <span v-else class="muted small">已断签</span>
+              <span v-else class="muted small">待开始 / 断签</span>
             </template>
           </el-table-column>
-          <el-table-column label="下一档奖励" min-width="190">
+          <el-table-column label="下一档奖励" min-width="180">
             <template #default="{ row }">
               <template v-if="row.cycle_completed_today">
                 <span class="muted small">明日自动开启新一轮</span>
@@ -131,14 +171,16 @@
               <span v-else class="muted small">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="最近打卡" width="130">
-            <template #default="{ row }">
-              <span class="mono muted small">{{ row.last_checkin_date || '-' }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="累计打卡" width="100" align="right">
+          <el-table-column label="累计打卡" width="96" align="right">
             <template #default="{ row }">
               <span class="mono">{{ row.total_checkin_days }} 天</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="96" align="right">
+            <template #default="{ row }">
+              <el-button link type="danger" size="small" @click="unenrollPlayer(row)">
+                取消资格
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -150,41 +192,43 @@
           :data="rewards"
           empty-text="暂无自动发奖记录"
         >
-          <el-table-column label="达标日期" width="120">
+          <el-table-column label="达标日期" width="116">
             <template #default="{ row }">
               <span class="mono">{{ row.achieved_on }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="玩家 ID" min-width="160">
+          <el-table-column label="玩家 ID" min-width="150">
             <template #default="{ row }">
               <b>{{ row.game_id }}</b>
             </template>
           </el-table-column>
-          <el-table-column label="达成档位" width="130">
+          <el-table-column label="达成档位" width="120">
             <template #default="{ row }">
               <el-tag type="success" size="small" effect="plain">
                 连续 {{ row.milestone_days }} 天
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="自动奖励" width="120" align="right">
+          <el-table-column label="自动奖励" width="110" align="right">
             <template #default="{ row }">
               <b class="mono diff-in">+¥{{ formatCents(row.reward_cents) }}</b>
             </template>
           </el-table-column>
-          <el-table-column label="轮次起点" width="120">
-            <template #default="{ row }">
-              <span class="mono muted small">{{ row.cycle_start_date }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="发奖账号" width="130">
+          <el-table-column label="发奖账号" width="118">
             <template #default="{ row }">
               <span>{{ row.operator?.display_name || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="发放时间" width="150">
+          <el-table-column label="发放时间" width="136">
             <template #default="{ row }">
               <span class="muted small">{{ formatShort(row.created_at) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="84" align="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="copySingleReward(row)">
+                复制
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -202,7 +246,7 @@
       </template>
     </section>
 
-    <!-- 管理员活动配置弹窗 -->
+    <!-- 管理员活动配置弹窗（已移除全局开始日期，统一按每位玩家报名日起算） -->
     <el-dialog
       v-model="configVisible"
       title="频道签到活动设置"
@@ -212,18 +256,6 @@
       <el-form label-width="108px">
         <el-form-item label="开启活动">
           <el-switch v-model="form.enabled" />
-        </el-form-item>
-        <el-form-item label="活动开始日期">
-          <el-date-picker
-            v-model="form.start_date"
-            type="date"
-            value-format="YYYY-MM-DD"
-            format="YYYY-MM-DD"
-            style="width: 100%"
-          />
-          <div class="muted small form-hint">
-            仅统计该日期（含）之后的正常扣茶水对局，不回溯历史场次
-          </div>
         </el-form-item>
         <el-form-item label="发奖操作账号">
           <el-select v-model="form.reward_operator_id" style="width: 100%" placeholder="选择账号">
@@ -269,11 +301,11 @@
 
 <script setup lang="ts">
 import { Setting } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { checkinApi } from '@/api'
+import { checkinApi, playerApi } from '@/api'
 import type {
   CheckinConfig,
   CheckinLeaderboardRow,
@@ -307,12 +339,16 @@ const config = ref<CheckinConfig>({
 })
 const operators = ref<CheckinOperatorOption[]>([])
 const stats = ref({
+  enrolled_count: 0,
   today_checked_in_count: 0,
   active_streak_count: 0,
   total_reward_count: 0,
   total_reward_cents: 0,
 })
 const leaderboard = ref<CheckinLeaderboardRow[]>([])
+
+const broadcastDate = ref(todayText())
+const broadcastRewards = ref<CheckinRewardRow[]>([])
 
 const rewardsLoading = ref(false)
 const rewards = ref<CheckinRewardRow[]>([])
@@ -324,7 +360,6 @@ const configVisible = ref(false)
 const saving = ref(false)
 const form = reactive({
   enabled: false,
-  start_date: todayText(),
   reward_operator_id: null as number | null,
   milestones: [] as { days: number; yuan: string }[],
 })
@@ -333,11 +368,48 @@ function formatYuanShort(cents: number): string {
   return (cents / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
 }
 
+function dayLabel(dayStr: string): string {
+  const parts = dayStr.split('-')
+  if (parts.length !== 3) return dayStr
+  return `${Number(parts[1])}月${Number(parts[2])}日`
+}
+
 const milestoneSummary = computed(() =>
   config.value.milestones
     .map((m) => `${m.days}天¥${formatYuanShort(m.reward_cents)}`)
     .join(' / '),
 )
+
+const broadcastText = computed(() => {
+  if (!broadcastRewards.value.length) return ''
+  const lines = [
+    `🎉【${dayLabel(broadcastDate.value)} · 频道签到发奖播报】🎉`,
+    '恭喜以下玩家达成连续签到奖励，押金已自动到账：',
+    ...broadcastRewards.value.map(
+      (r) => `· ${r.game_id}　连续${r.milestone_days}天　+¥${formatYuanShort(r.reward_cents)}`,
+    ),
+  ]
+  return lines.join('\n')
+})
+
+async function copyText(text: string, okMsg: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(okMsg)
+  } catch {
+    ElMessage.warning('浏览器不支持自动复制，请手动复制')
+  }
+}
+
+async function copyBroadcast() {
+  if (!broadcastText.value) return
+  await copyText(broadcastText.value, '已复制签到发奖群播报')
+}
+
+async function copySingleReward(row: CheckinRewardRow) {
+  const text = `🎉 恭喜【${row.game_id}】达成频道连续签到 ${row.milestone_days} 天，奖励押金 +¥${formatYuanShort(row.reward_cents)} 已自动到账！`
+  await copyText(text, `已复制 ${row.game_id} 的达标播报`)
+}
 
 async function loadOverview() {
   loading.value = true
@@ -347,15 +419,30 @@ async function loadOverview() {
     operators.value = res.operators
     stats.value = res.stats
     leaderboard.value = res.leaderboard
+    if (broadcastDate.value === todayText()) {
+      broadcastRewards.value = res.today_rewards || []
+    }
   } finally {
     loading.value = false
   }
 }
 
+async function loadBroadcastRewards() {
+  const res = await checkinApi.rewards({
+    achieved_on: broadcastDate.value,
+    page: 1,
+    page_size: 100,
+  })
+  broadcastRewards.value = res.items
+}
+
 async function loadRewards() {
   rewardsLoading.value = true
   try {
-    const res = await checkinApi.rewards(rewardsPage.value, rewardsPageSize)
+    const res = await checkinApi.rewards({
+      page: rewardsPage.value,
+      page_size: rewardsPageSize,
+    })
     rewards.value = res.items
     rewardsTotal.value = res.total
   } finally {
@@ -364,7 +451,11 @@ async function loadRewards() {
 }
 
 async function loadAll() {
-  await Promise.all([loadOverview(), activeTab.value === 'rewards' ? loadRewards() : Promise.resolve()])
+  await Promise.all([
+    loadOverview(),
+    broadcastDate.value !== todayText() ? loadBroadcastRewards() : Promise.resolve(),
+    activeTab.value === 'rewards' ? loadRewards() : Promise.resolve(),
+  ])
 }
 
 function onSearch() {
@@ -379,9 +470,23 @@ function switchToRewards() {
   void loadRewards()
 }
 
+async function unenrollPlayer(row: CheckinLeaderboardRow) {
+  try {
+    await ElMessageBox.confirm(
+      `确认取消「${row.game_id}」的签到活动资格？取消后将停止统计打卡与自动发奖（已发奖励不受影响）。`,
+      '取消签到资格',
+      { type: 'warning', confirmButtonText: '确认取消', cancelButtonText: '保留' },
+    )
+  } catch {
+    return
+  }
+  await playerApi.update(row.player_id, { checkin_enrolled: false })
+  ElMessage.success(`已取消「${row.game_id}」的签到资格`)
+  await loadOverview()
+}
+
 function openConfig() {
   form.enabled = config.value.enabled
-  form.start_date = config.value.start_date || todayText()
   form.reward_operator_id = config.value.reward_operator_id
   form.milestones = config.value.milestones.map((m) => ({
     days: m.days,
@@ -411,7 +516,6 @@ async function saveConfig() {
   try {
     await checkinApi.updateConfig({
       enabled: form.enabled,
-      start_date: form.start_date,
       reward_operator_id: form.reward_operator_id,
       milestones,
     })
@@ -470,6 +574,44 @@ onMounted(() => {
 .kpi-sub {
   font-size: 12px;
   color: var(--app-text-muted);
+}
+
+.broadcast-panel {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.broadcast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bh-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.broadcast-body {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+}
+
+.broadcast-preview {
+  margin: 0;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .main-panel {

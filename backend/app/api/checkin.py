@@ -54,11 +54,16 @@ def update_checkin_config(
 
 @router.get("/rewards")
 def checkin_rewards(
+    achieved_on: str | None = Query(default=None, max_length=16),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=30, ge=1, le=100),
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
     return checkin_service.list_rewards(
-        session, actor.merchant_id, page=page, page_size=page_size
+        session,
+        actor.merchant_id,
+        achieved_on=achieved_on,
+        page=page,
+        page_size=page_size,
     )

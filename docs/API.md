@@ -285,14 +285,14 @@ Authorization: Bearer <access_token>
 | GET | `/player-wall/{target_player_id}/comments` | 店员/管理员查看评论区（管理员返回匿名评论的 `real_author_game_id`） |
 | DELETE | `/player-wall/comments/{comment_id}` | 仅门店管理员删除任意违规评论/回复（记审计日志） |
 
-## 频道签到活动（v25）
+## 频道签到活动（v25/v26）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/checkin/overview?q` | 店员/管理员查看活动配置、可选发奖账号、汇总统计与全店连续打卡进度榜 |
-| PUT | `/checkin/config` | 仅门店管理员更新 `{enabled?, start_date?, reward_operator_id?, milestones?}` |
-| GET | `/checkin/rewards?page&page_size` | 店员/管理员分页查看历史自动发奖记录 |
-| GET | `/player-portal/me/checkin` | 玩家端获取本人连续打卡天数、今日状态、下一档提示与个人领奖记录 |
+| GET | `/checkin/overview?q` | 店员/管理员查看活动配置、可选发奖账号、汇总统计（含已报名人数）、已报名玩家进度榜与今日达标播报列表 `today_rewards` |
+| PUT | `/checkin/config` | 仅门店管理员更新 `{enabled?, reward_operator_id?, milestones?}` |
+| GET | `/checkin/rewards?achieved_on&page&page_size` | 店员/管理员分页查看历史自动发奖记录，支持按 `achieved_on (YYYY-MM-DD)` 筛选单日播报 |
+| GET | `/player-portal/me/checkin` | 玩家端获取本人签到状态（未报名返回 `enrolled: false` 引导态；已报名返回连续天数、今日状态、下一档提示与个人领奖记录） |
 
 ## 约定
 

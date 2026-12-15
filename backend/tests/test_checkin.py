@@ -60,12 +60,11 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
     )
 
     start_day = date(2026, 12, 1)
-    # 管理员开启活动，起算日 2026-12-01，指定 gz 为发奖账号，默认 10天2800 / 20天3800
+    # 管理员开启活动，指定 gz 为发奖账号，默认 10天2800 / 20天3800（取消全局开始日，按个人报名日起算）
     cfg = client.put(
         "/api/v1/checkin/config",
         json={
             "enabled": True,
-            "start_date": start_day.isoformat(),
             "reward_operator_id": gz["id"],
             "milestones": [
                 {"days": 10, "reward_cents": 2800},
@@ -79,6 +78,7 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
 
     p_main = new_player(client, admin_headers, "勤奋打卡王")
     p_free = new_player(client, admin_headers, "零元茶水号")
+    p_unenrolled = new_player(client, admin_headers, "未报名路人")
     # 给 p_free 设 0 元专属茶水，不应触发打卡
     assert (
         client.patch(
@@ -88,6 +88,43 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         ).status_code
         == 200
     )
+
+    # 店员和管理员均可为玩家打上「参与签到」标记；p_unenrolled 不打标记
+    enroll_res = client.patch(
+        f"/api/v1/players/{p_main['id']}",
+        json={"checkin_enrolled": True},
+        headers=staff_headers,
+    )
+    assert enroll_res.status_code == 200
+    assert enroll_res.json()["checkin_enrolled"] is True
+    assert enroll_res.json()["checkin_enrolled_on"]
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_free['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 玩家库支持筛选仅看已报名签到
+    enrolled_list = client.get(
+        "/api/v1/players",
+        params={"checkin_enrolled": "true"},
+        headers=staff_headers,
+    ).json()
+    assert {item["id"] for item in enrolled_list["items"]} == {p_main["id"], p_free["id"]}
+
+    # 为测试连续 30 天跨天打卡，把已报名玩家的 checkin_enrolled_on 设为 2026-12-01
+    from app import db as dbmod
+    from app.models import Player
+
+    with dbmod.write_session() as s:
+        for pid in (p_main["id"], p_free["id"]):
+            pl = s.get(Player, pid)
+            assert pl is not None
+            pl.checkin_enrolled_on = start_day.isoformat()
+        s.commit()
 
     # 先给 p_main 充 10000 分现金押金（由 staff 操作，会触发满20送10赠金 1000）
     assert (
@@ -99,14 +136,14 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         == 201
     )
 
-    # 连续开局 10 天（12-01 ~ 12-10），每天茶水 200 分
+    # 连续开局 10 天（12-01 ~ 12-10），每天茶水 200 分（p_unenrolled 也一起打但未报名，不发奖）
     last_sess_id = None
     for idx in range(10):
         day_str = (start_day + timedelta(days=idx)).isoformat()
         res = create_session(
             client,
             staff_headers,
-            [p_main["id"], p_free["id"]],
+            [p_main["id"], p_free["id"], p_unenrolled["id"]],
             tea=200,
             played_at=f"{day_str}T15:00:00+08:00",
         )
@@ -114,7 +151,7 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         if idx < 9:
             assert res["checkin_rewards"] == []
         else:
-            # 第 10 天达标，仅 p_main 获奖 2800（p_free 茶水为 0 不算）
+            # 第 10 天达标，仅 p_main 获奖 2800（p_free 茶水为 0、p_unenrolled 未报名均不算）
             assert len(res["checkin_rewards"]) == 1
             assert res["checkin_rewards"][0]["player_id"] == p_main["id"]
             assert res["checkin_rewards"][0]["milestone_days"] == 10
@@ -199,14 +236,24 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
             assert res["checkin_rewards"][0]["cycle_start_date"] == "2026-12-21"
             assert res["checkin_rewards"][0]["reward_cents"] == 2800
 
-    # 奖励历史共 3 条（2800 + 3800 + 2800 = 9400）
+    # 奖励历史共 3 条（2800 + 3800 + 2800 = 9400），且支持按达标日期筛选群播报
     rewards = client.get("/api/v1/checkin/rewards", headers=admin_headers).json()
     assert rewards["total"] == 3
+    day10_rewards = client.get(
+        "/api/v1/checkin/rewards",
+        params={"achieved_on": "2026-12-10"},
+        headers=staff_headers,
+    ).json()
+    assert day10_rewards["total"] == 1
+    assert day10_rewards["items"][0]["milestone_days"] == 10
+
     overview = client.get("/api/v1/checkin/overview", headers=staff_headers).json()
+    assert overview["stats"]["enrolled_count"] == 2
     assert overview["stats"]["total_reward_count"] == 3
     assert overview["stats"]["total_reward_cents"] == 9400
+    assert {r["player_id"] for r in overview["leaderboard"]} == {p_main["id"], p_free["id"]}
 
-    # 玩家端可查本人签到进度与 3 条领奖记录
+    # 玩家端：已报名玩家可查进度与 3 条领奖记录；未报名玩家返回 enrolled=False 引流态
     assert (
         client.patch(
             "/api/v1/settings",
@@ -226,7 +273,21 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         headers={"Authorization": f"Bearer {ptok}"},
     ).json()
     assert p_checkin["enabled"] is True
+    assert p_checkin["enrolled"] is True
     assert len(p_checkin["rewards"]) == 3
+
+    cred_un = client.post(
+        f"/api/v1/players/{p_unenrolled['id']}/portal-credential", headers=admin_headers
+    ).json()
+    ptok_un = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred_un["portal_token"]}
+    ).json()["access_token"]
+    p_un_checkin = client.get(
+        "/api/v1/player-portal/me/checkin",
+        headers={"Authorization": f"Bearer {ptok_un}"},
+    ).json()
+    assert p_un_checkin["enabled"] is True
+    assert p_un_checkin["enrolled"] is False
 
     # 商家隔离 & 清空商家数据时同步清理签到表
     m2_id = create_merchant_direct("签到二店")

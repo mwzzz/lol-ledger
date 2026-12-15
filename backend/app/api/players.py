@@ -36,6 +36,7 @@ def list_players(
     level: str | None = None,
     sort: str = "deposit_asc",
     blacklisted: bool | None = None,
+    checkin_enrolled: bool | None = None,
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(get_current_user),
@@ -48,6 +49,7 @@ def list_players(
         level=level,
         sort=sort,
         blacklisted=blacklisted,
+        checkin_enrolled=checkin_enrolled,
         page=page,
         page_size=page_size,
     )
@@ -180,6 +182,7 @@ def update_player(
         is_blacklisted=payload.is_blacklisted,
         custom_tea_cents=payload.custom_tea_cents,
         update_custom_tea="custom_tea_cents" in payload.model_fields_set,
+        checkin_enrolled=payload.checkin_enrolled,
         ip=client_ip(request),
     )
     low, high = options.thresholds(session, actor.merchant_id)

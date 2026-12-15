@@ -304,6 +304,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 26 and "CREATE TABLE IF NOT EXISTS players" in statement:
+            statement = re.sub(
+                r"^\s*checkin_enrolled[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 25 and "checkin_" in statement:
             continue
         if version < 24 and ("player_comment" in statement or "ux_players_portal_token" in statement):
@@ -1501,6 +1505,38 @@ def test_upgrade_v24_to_v25_adds_checkin_tables(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v25_to_v26_adds_player_checkin_enrollment(tmp_path) -> None:
+    """v25 → v26：players 新增 checkin_enrolled / checkin_enrolled_on 列，非破坏且幂等。"""
+    path = tmp_path / "v25.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(25)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 25")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()}
+            assert "checkin_enrolled" in cols
+            assert "checkin_enrolled_on" in cols
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v26-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v26-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1524,6 +1560,8 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert "custom_tea_cents" in player_columns
             assert "portal_token" in player_columns
             assert "portal_code" in player_columns
+            assert "checkin_enrolled" in player_columns
+            assert "checkin_enrolled_on" in player_columns
             assert _table_exists(path, "cash_handovers")
             assert _table_exists(path, "player_comments")
             assert _table_exists(path, "player_comment_likes")

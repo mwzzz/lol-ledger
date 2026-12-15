@@ -71,6 +71,15 @@
           <el-option label="仅黑名单" value="only" />
         </el-select>
 
+        <el-button
+          size="small"
+          :type="onlyCheckin ? 'success' : 'default'"
+          :plain="!onlyCheckin"
+          @click="toggleOnlyCheckin"
+        >
+          {{ onlyCheckin ? '✓ 已报名签到' : '已报名签到' }}
+        </el-button>
+
         <el-select v-model="sort" size="small" style="width: 132px" @change="reload">
           <el-option label="最近活跃 ↓" value="last_active_desc" />
           <el-option label="总局数 ↓" value="games_played_desc" />
@@ -131,6 +140,14 @@
                   effect="plain"
                 >
                   茶水 ¥{{ formatCents(row.custom_tea_cents) }}
+                </el-tag>
+                <el-tag
+                  v-if="row.checkin_enrolled"
+                  type="success"
+                  size="small"
+                  effect="plain"
+                >
+                  签到
                 </el-tag>
                 <el-tag v-if="row.is_blacklisted" type="danger" size="small" effect="dark">
                   黑名单
@@ -193,6 +210,9 @@
                   <el-dropdown-menu>
                     <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
                     <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
+                    <el-dropdown-item command="checkin">
+                      {{ row.checkin_enrolled ? '取消签到资格' : '加入签到活动' }}
+                    </el-dropdown-item>
                     <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                     <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
                     <el-dropdown-item
@@ -247,6 +267,9 @@
                 >
                   茶水 ¥{{ formatCents(row.custom_tea_cents) }}
                 </el-tag>
+                <el-tag v-if="row.checkin_enrolled" type="success" size="small" effect="plain">
+                  签到
+                </el-tag>
                 <el-tag v-if="row.is_blacklisted" type="danger" size="small" effect="dark">黑名单</el-tag>
               </div>
               <div class="mc-meta">
@@ -274,6 +297,9 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
                   <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
+                  <el-dropdown-item command="checkin">
+                    {{ row.checkin_enrolled ? '取消签到资格' : '加入签到活动' }}
+                  </el-dropdown-item>
                   <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                   <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
                   <el-dropdown-item
@@ -386,6 +412,7 @@ const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keywor
 const level = ref<LevelFilter>(parseLevel(route.query.level))
 const sort = ref('last_active_desc')
 const blacklisted = ref<'' | 'only' | 'normal'>('')
+const onlyCheckin = ref(false)
 const loading = ref(false)
 
 const totalDeposit = ref(0)
@@ -413,6 +440,11 @@ function selectLevel(next: LevelFilter) {
   reload()
 }
 
+function toggleOnlyCheckin() {
+  onlyCheckin.value = !onlyCheckin.value
+  reload()
+}
+
 function clearKeyword() {
   if (!keyword.value) return
   keyword.value = ''
@@ -434,6 +466,7 @@ async function load() {
           : blacklisted.value === 'normal'
             ? false
             : undefined,
+      checkin_enrolled: onlyCheckin.value ? true : undefined,
       page: page.value,
       page_size: pageSize.value,
     })
@@ -526,6 +559,7 @@ function openPortalCode(row: PlayerRow) {
 function onMoreCommand(cmd: string, row: PlayerRow) {
   if (cmd === 'ledger') openLedger(row)
   else if (cmd === 'portal-code') openPortalCode(row)
+  else if (cmd === 'checkin') void toggleCheckinEnrolled(row)
   else if (cmd === 'edit') openEdit(row)
   else if (cmd === 'bonus') openDeposit(row, 'bonus')
   else if (cmd === 'delete-bonus') void deleteBonus(row)
@@ -555,6 +589,25 @@ function onPlayerChanged(player: PlayerRow) {
   if (active.value?.id === player.id) active.value = player
   if (level.value === 'negative') void load()
   syncAllStats()
+}
+
+async function toggleCheckinEnrolled(row: PlayerRow) {
+  const next = !row.checkin_enrolled
+  if (!next) {
+    try {
+      await ElMessageBox.confirm(
+        `取消「${row.game_id}」的频道签到资格？取消后不再统计连续打卡与自动发奖（已发奖励不变），以后重新加入将从新报名日起算。`,
+        '取消签到资格',
+        { confirmButtonText: '确认取消', cancelButtonText: '保留', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+  }
+  const updated = await playerApi.update(row.id, { checkin_enrolled: next })
+  onPlayerChanged(updated)
+  ElMessage.success(next ? `已为「${row.game_id}」打上参与签到标记（今日起算）` : `已取消「${row.game_id}」的签到资格`)
+  if (onlyCheckin.value && !next) reload()
 }
 
 async function toggleBlacklist(row: PlayerRow) {

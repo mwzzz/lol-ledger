@@ -152,6 +152,7 @@ class PlayerUpdateIn(BaseModel):
     remark: str | None = Field(default=None, max_length=200)
     is_blacklisted: bool | None = None
     custom_tea_cents: int | None = Field(default=None, ge=0, le=1000000)
+    checkin_enrolled: bool | None = None
 
 
 class AmountIn(BaseModel):

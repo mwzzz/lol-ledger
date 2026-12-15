@@ -68,70 +68,87 @@
         </section>
 
         <section v-if="checkin?.enabled" class="card-panel checkin-card">
-          <div class="checkin-head">
-            <div>
-              <span class="panel-title">频道连续签到</span>
-              <span class="checkin-streak mono">
-                {{ checkin.current_streak ?? 0 }} / {{ checkin.cycle_days ?? 20 }} 天
+          <template v-if="checkin.enrolled === false">
+            <div class="checkin-head">
+              <span class="panel-title">频道连续签到活动</span>
+              <el-tag type="info" size="small" effect="plain">未报名</el-tag>
+            </div>
+            <div class="checkin-milestones">
+              <span v-for="m in checkin.milestones || []" :key="m.days" class="m-chip">
+                连续 {{ m.days }} 天 · 送 ¥{{ formatYuanShort(m.reward_cents) }}
               </span>
             </div>
-            <el-tag
-              v-if="checkin.cycle_completed_today"
-              type="success"
-              size="small"
-              effect="dark"
-            >
-              本轮已满 · 明日新一轮
-            </el-tag>
-            <el-tag
-              v-else-if="checkin.checked_in_today"
-              type="success"
-              size="small"
-              effect="light"
-            >
-              今日已打卡
-            </el-tag>
-            <el-tag v-else type="warning" size="small" effect="light">
-              今日待打卡
-            </el-tag>
-          </div>
-
-          <el-progress
-            :percentage="checkinPercent"
-            :stroke-width="10"
-            :show-text="false"
-            color="#0f766e"
-          />
-
-          <div class="checkin-milestones">
-            <span
-              v-for="m in checkin.milestones || []"
-              :key="m.days"
-              class="m-chip"
-              :class="{ reached: (checkin.current_streak ?? 0) >= m.days }"
-            >
-              连续 {{ m.days }} 天 · 送 ¥{{ formatYuanShort(m.reward_cents) }}
-            </span>
-          </div>
-
-          <div class="checkin-tip">
-            <template v-if="checkin.cycle_completed_today">
-              恭喜领满本轮奖励！明天正常对局 1 局自动开启新一轮。
-            </template>
-            <template v-else-if="checkin.next_milestone">
-              再连续正常打卡 <b>{{ checkin.next_milestone.remaining_days }}</b> 天，自动送
-              <b>¥{{ formatYuanShort(checkin.next_milestone.reward_cents) }}</b> 押金
-            </template>
-            <span class="muted small"> · 每日 00:00~23:59 正常扣茶水 1 局即算打卡</span>
-          </div>
-
-          <div v-if="checkin.rewards && checkin.rewards.length" class="checkin-rewards">
-            <div class="cr-title">我的签到领奖记录</div>
-            <div v-for="r in checkin.rewards.slice(0, 5)" :key="r.id" class="cr-row">
-              <span>{{ r.achieved_on }} · 连续 {{ r.milestone_days }} 天</span>
-              <b class="amt-in mono">+¥{{ formatYuanShort(r.reward_cents) }}</b>
+            <div class="checkin-tip">
+              活动进行中！联系本店管理员报名绑定你的游戏 ID 后，每日正常扣茶水 1 局即自动打卡领奖。
             </div>
-          </div>
+          </template>
+
+          <template v-else>
+            <div class="checkin-head">
+              <div>
+                <span class="panel-title">频道连续签到</span>
+                <span class="checkin-streak mono">
+                  {{ checkin.current_streak ?? 0 }} / {{ checkin.cycle_days ?? 20 }} 天
+                </span>
+              </div>
+              <el-tag
+                v-if="checkin.cycle_completed_today"
+                type="success"
+                size="small"
+                effect="dark"
+              >
+                本轮已满 · 明日新一轮
+              </el-tag>
+              <el-tag
+                v-else-if="checkin.checked_in_today"
+                type="success"
+                size="small"
+                effect="light"
+              >
+                今日已打卡
+              </el-tag>
+              <el-tag v-else type="warning" size="small" effect="light">
+                今日待打卡
+              </el-tag>
+            </div>
+
+            <el-progress
+              :percentage="checkinPercent"
+              :stroke-width="10"
+              :show-text="false"
+              color="#0f766e"
+            />
+
+            <div class="checkin-milestones">
+              <span
+                v-for="m in checkin.milestones || []"
+                :key="m.days"
+                class="m-chip"
+                :class="{ reached: (checkin.current_streak ?? 0) >= m.days }"
+              >
+                连续 {{ m.days }} 天 · 送 ¥{{ formatYuanShort(m.reward_cents) }}
+              </span>
+            </div>
+
+            <div class="checkin-tip">
+              <template v-if="checkin.cycle_completed_today">
+                恭喜领满本轮奖励！明天正常对局 1 局自动开启新一轮。
+              </template>
+              <template v-else-if="checkin.next_milestone">
+                再连续正常打卡 <b>{{ checkin.next_milestone.remaining_days }}</b> 天，自动送
+                <b>¥{{ formatYuanShort(checkin.next_milestone.reward_cents) }}</b> 押金
+              </template>
+              <span class="muted small"> · 每日 00:00~23:59 正常扣茶水 1 局即算打卡</span>
+            </div>
+
+            <div v-if="checkin.rewards && checkin.rewards.length" class="checkin-rewards">
+              <div class="cr-title">我的签到领奖记录</div>
+              <div v-for="r in checkin.rewards.slice(0, 5)" :key="r.id" class="cr-row">
+                <span>{{ r.achieved_on }} · 连续 {{ r.milestone_days }} 天</span>
+                <b class="amt-in mono">+¥{{ formatYuanShort(r.reward_cents) }}</b>
+              </div>
+            </div>
+          </template>
         </section>
 
         <section class="card-panel">

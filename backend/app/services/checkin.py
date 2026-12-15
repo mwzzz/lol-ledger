@@ -411,17 +411,14 @@ def process_session_checkins(
     *,
     ip: str = "",
 ) -> list[dict]:
-    """在开局或恢复场次的同一事务内评估参与玩家的连续打卡，达标则自动加押金并记频道支出。"""
+    """在开局或恢复场次的同一事务内评估已报名玩家的连续打卡，达标则自动加押金并记频道支出。"""
     merchant_id = int(game_session.merchant_id)
     config = session.get(CheckinConfig, merchant_id)
     if config is None or not config.enabled:
         return []
-    start_date = (config.start_date or "").strip()
-    if not start_date:
-        return []
 
     played_day = (game_session.played_at or "")[:10]
-    if len(played_day) != 10 or played_day < start_date:
+    if len(played_day) != 10:
         return []
 
     milestones = _load_milestones(config.milestones)
@@ -444,11 +441,19 @@ def process_session_checkins(
 
     for raw_pid in dict.fromkeys(int(pid) for pid in charged_player_ids):
         player = session.get(Player, raw_pid)
-        if player is None or player.deleted_at is not None or player.is_blacklisted:
+        if (
+            player is None
+            or player.deleted_at is not None
+            or player.is_blacklisted
+            or not player.checkin_enrolled
+        ):
+            continue
+        enrolled_on = (player.checkin_enrolled_on or "").strip()
+        if len(enrolled_on) != 10 or played_day < enrolled_on:
             continue
 
         days = _player_valid_days(
-            session, merchant_id, raw_pid, start_date=start_date
+            session, merchant_id, raw_pid, start_date=enrolled_on
         )
         timeline = compute_streak_timeline(days, cycle_days)
         for day_str, cycle_start, streak_day in timeline:
@@ -541,9 +546,18 @@ def get_player_status(session: Session, merchant_id: int, player_id: int) -> dic
         return {"enabled": False}
 
     milestones = _load_milestones(config.milestones)
-    start_date = config.start_date or now_cn().date().isoformat()
+    player = session.get(Player, int(player_id))
+    enrolled_on = (player.checkin_enrolled_on or "").strip() if player else ""
+    if player is None or not player.checkin_enrolled or len(enrolled_on) != 10:
+        return {
+            "enabled": True,
+            "enrolled": False,
+            "milestones": milestones,
+            "cycle_days": milestones[-1]["days"],
+        }
+
     today_str = now_cn().date().isoformat()
-    days = _player_valid_days(session, merchant_id, player_id, start_date=start_date)
+    days = _player_valid_days(session, merchant_id, player_id, start_date=enrolled_on)
     status = compute_current_status(days, today_str=today_str, milestones=milestones)
 
     rewards = list(
@@ -559,7 +573,8 @@ def get_player_status(session: Session, merchant_id: int, player_id: int) -> dic
     )
     return {
         "enabled": True,
-        "start_date": start_date,
+        "enrolled": True,
+        "enrolled_on": enrolled_on,
         "milestones": milestones,
         **status,
         "rewards": [
@@ -577,10 +592,9 @@ def get_player_status(session: Session, merchant_id: int, player_id: int) -> dic
 
 
 def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
-    """门店端「小工具 → 频道签到」总览：配置、可选发奖账号、全店打卡进度榜与汇总统计。"""
+    """门店端「小工具 → 频道签到」总览：配置、可选发奖账号、已报名玩家进度榜、汇总统计与今日达标播报。"""
     config_data = get_config(session, merchant_id)
     milestones = config_data["milestones"]
-    start_date = config_data["start_date"]
     today_str = now_cn().date().isoformat()
 
     # 活跃门店账号列表（供管理员选择发奖账号）
@@ -596,47 +610,52 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
         )
     )
 
-    # 批量查 start_date 之后所有有效打卡 (player_id, day)
-    day_expr = func.substr(GameSession.played_at, 1, 10)
-    raw_pairs = session.execute(
-        select(SessionPlayer.player_id, day_expr)
-        .join(GameSession, SessionPlayer.session_id == GameSession.id)
-        .where(
-            GameSession.merchant_id == merchant_id,
-            GameSession.voided_at.is_(None),
-            SessionPlayer.tea_fee_cents > 0,
-            day_expr >= start_date,
-        )
-        .distinct()
-        .order_by(SessionPlayer.player_id.asc(), day_expr.asc())
-    ).all()
-
-    days_by_player: dict[int, list[str]] = {}
-    for pid, day_val in raw_pairs:
-        if day_val:
-            days_by_player.setdefault(int(pid), []).append(str(day_val))
-
-    players_map: dict[int, Player] = {}
-    if days_by_player:
-        for p in session.scalars(
+    # 只统计与展示已打「参与签到」标记的在库非黑名单玩家
+    enrolled_players = list(
+        session.scalars(
             select(Player).where(
                 Player.merchant_id == merchant_id,
-                Player.id.in_(list(days_by_player.keys())),
                 Player.deleted_at.is_(None),
                 Player.is_blacklisted.is_(False),
+                Player.checkin_enrolled.is_(True),
             )
-        ):
-            players_map[int(p.id)] = p
+        )
+    )
+
+    days_by_player: dict[int, list[str]] = {}
+    if enrolled_players:
+        enrolled_ids = [int(p.id) for p in enrolled_players]
+        min_enrolled_on = min(
+            ((p.checkin_enrolled_on or today_str) for p in enrolled_players),
+            default=today_str,
+        )
+        day_expr = func.substr(GameSession.played_at, 1, 10)
+        raw_pairs = session.execute(
+            select(SessionPlayer.player_id, day_expr)
+            .join(GameSession, SessionPlayer.session_id == GameSession.id)
+            .where(
+                GameSession.merchant_id == merchant_id,
+                GameSession.voided_at.is_(None),
+                SessionPlayer.player_id.in_(enrolled_ids),
+                SessionPlayer.tea_fee_cents > 0,
+                day_expr >= min_enrolled_on,
+            )
+            .distinct()
+            .order_by(SessionPlayer.player_id.asc(), day_expr.asc())
+        ).all()
+        for pid, day_val in raw_pairs:
+            if day_val:
+                days_by_player.setdefault(int(pid), []).append(str(day_val))
 
     keyword = (q or "").strip().lower()
     leaderboard: list[dict] = []
     checked_in_today_count = 0
     active_streak_count = 0
 
-    for pid, day_list in days_by_player.items():
-        player = players_map.get(pid)
-        if player is None:
-            continue
+    for player in enrolled_players:
+        pid = int(player.id)
+        enrolled_on = (player.checkin_enrolled_on or today_str).strip()
+        day_list = [d for d in days_by_player.get(pid, []) if d >= enrolled_on]
         st = compute_current_status(
             day_list, today_str=today_str, milestones=milestones
         )
@@ -650,6 +669,7 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
             {
                 "player_id": pid,
                 "game_id": player.game_id,
+                "enrolled_on": enrolled_on,
                 **st,
             }
         )
@@ -670,6 +690,10 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
         ).where(CheckinReward.merchant_id == merchant_id)
     ).one()
 
+    today_rewards = list_rewards(
+        session, merchant_id, achieved_on=today_str, page=1, page_size=100
+    )["items"]
+
     return {
         "config": config_data,
         "operators": [
@@ -683,12 +707,14 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
             for u in operators
         ],
         "stats": {
+            "enrolled_count": len(enrolled_players),
             "today_checked_in_count": checked_in_today_count,
             "active_streak_count": active_streak_count,
             "total_reward_count": int(reward_stats[0] or 0),
             "total_reward_cents": int(reward_stats[1] or 0),
         },
         "leaderboard": leaderboard,
+        "today_rewards": today_rewards,
     }
 
 
@@ -696,10 +722,13 @@ def list_rewards(
     session: Session,
     merchant_id: int,
     *,
+    achieved_on: str | None = None,
     page: int = 1,
     page_size: int = 30,
 ) -> dict:
     conds = [CheckinReward.merchant_id == merchant_id]
+    if achieved_on and achieved_on.strip():
+        conds.append(CheckinReward.achieved_on == _parse_day(achieved_on))
     total = int(
         session.scalar(select(func.count()).select_from(CheckinReward).where(*conds))
         or 0

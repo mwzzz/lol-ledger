@@ -12,7 +12,7 @@ from app.serializers import player_option, player_row
 from app.scope import scoped_get
 from app.services import options
 from app.services.audit import write_audit
-from app.timeutil import now_text
+from app.timeutil import now_cn, now_text
 
 SORT_OPTIONS = {
     "games_played_desc",
@@ -129,6 +129,7 @@ def update_player(
     is_blacklisted: bool | None = None,
     custom_tea_cents: int | None = None,
     update_custom_tea: bool = False,
+    checkin_enrolled: bool | None = None,
     ip: str = "",
 ) -> Player:
     if update_custom_tea and not actor.is_admin:
@@ -160,6 +161,14 @@ def update_player(
         player.is_blacklisted = bool(is_blacklisted)
     if update_custom_tea:
         player.custom_tea_cents = _validate_custom_tea(custom_tea_cents)
+    if checkin_enrolled is not None:
+        next_enrolled = bool(checkin_enrolled)
+        if next_enrolled and not player.checkin_enrolled:
+            player.checkin_enrolled = True
+            player.checkin_enrolled_on = now_cn().date().isoformat()
+        elif not next_enrolled and player.checkin_enrolled:
+            player.checkin_enrolled = False
+            player.checkin_enrolled_on = None
 
     player.updated_at = now_text()
     write_audit(
@@ -208,6 +217,7 @@ def _filters(
     low: int,
     high: int,
     blacklisted: bool | None = None,
+    checkin_enrolled: bool | None = None,
 ):
     conditions = [
         Player.merchant_id == merchant_id,
@@ -215,6 +225,8 @@ def _filters(
     ]
     if blacklisted is not None:
         conditions.append(Player.is_blacklisted.is_(bool(blacklisted)))
+    if checkin_enrolled is not None:
+        conditions.append(Player.checkin_enrolled.is_(bool(checkin_enrolled)))
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -246,6 +258,7 @@ def list_players(
     level: str | None = None,
     sort: str = "deposit_asc",
     blacklisted: bool | None = None,
+    checkin_enrolled: bool | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> dict:
@@ -255,7 +268,9 @@ def list_players(
     page = max(1, int(page))
     page_size = min(200, max(1, int(page_size)))
 
-    conditions = _filters(keyword, level, merchant_id, low, high, blacklisted)
+    conditions = _filters(
+        keyword, level, merchant_id, low, high, blacklisted, checkin_enrolled
+    )
     agg = session.execute(
         select(
             func.count(),

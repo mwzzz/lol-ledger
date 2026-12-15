@@ -32,6 +32,7 @@ v23 引入发工资定向权限：users 增加 can_pay_salary（0/1，默认 0�
 v24 引入玩家端（自助查账单 + 全员 ID 评论墙）：players 增加可空列 portal_token / portal_code，
 新增 player_comments 与 player_comment_likes 两张表。仅加列/加表、非破坏。
 v25 引入频道签到活动：新增 checkin_configs 与 checkin_rewards 两张表，支持按自然日连续打卡自动发押金并同步记频道支出。仅加表、非破坏。
+v26 频道签到改为玩家报名打标制：players 新增 checkin_enrolled（0/1，默认 0）与 checkin_enrolled_on（报名日期），仅已报名玩家从报名当天起算连续打卡。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -67,7 +68,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -680,6 +681,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         custom_tea_cents INTEGER CHECK (custom_tea_cents IS NULL OR custom_tea_cents >= 0),
         portal_token  TEXT,
         portal_code   TEXT,
+        checkin_enrolled INTEGER NOT NULL DEFAULT 0 CHECK (checkin_enrolled IN (0, 1)),
+        checkin_enrolled_on TEXT,
         games_played  INTEGER NOT NULL DEFAULT 0 CHECK (games_played >= 0),
         creator_id    INTEGER NOT NULL REFERENCES users(id),
         created_at    TEXT    NOT NULL,
@@ -2123,6 +2126,33 @@ def _upgrade_v24_to_v25(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v25_to_v26(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v25 → v26：players 新增签到报名标记与报名日期列。仅加列、非破坏。"""
+    backup = _backup(conn, db_path, "pre-v26")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()}
+        if "checkin_enrolled" not in cols:
+            conn.execute(
+                "ALTER TABLE players ADD COLUMN checkin_enrolled INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (checkin_enrolled IN (0, 1))"
+            )
+        if "checkin_enrolled_on" not in cols:
+            conn.execute("ALTER TABLE players ADD COLUMN checkin_enrolled_on TEXT")
+        conn.execute("PRAGMA user_version = 26")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v25 → v26 迁移完成：玩家签到报名标记列就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2183,6 +2213,8 @@ def ensure_schema() -> None:
             _upgrade_v23_to_v24(conn, path)
         if version < 25:
             _upgrade_v24_to_v25(conn, path)
+        if version < 26:
+            _upgrade_v25_to_v26(conn, path)
     finally:
         conn.close()
 
