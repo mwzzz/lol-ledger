@@ -670,30 +670,58 @@ function padWidth(text: string, target: number): string {
 function buildPayrollTexts(): { payroll: string; income: string } {
   const [from, to] = range.value || [day, day]
   const rows = displayRows.value
-  const names = rows.map((row) => row.user?.display_name || row.user?.username || '未知')
-  const wages = rows.map((row) => formatYuanShort(row.dividend_cents))
-  const nameWidth = Math.max(0, ...names.map(displayWidth))
-  const wageWidth = Math.max(0, ...wages.map(displayWidth))
 
-  const lines = rows.map((row, index) => {
-    const diff =
-      row.cash_diff_cents > 0
-        ? `应交${formatYuanShort(row.cash_diff_cents)}`
-        : row.cash_diff_cents < 0
-          ? `应补${formatYuanShort(-row.cash_diff_cents)}***`
-          : ''
-    const body = `${padWidth(names[index], nameWidth)}　工资${padWidth(wages[index], wageWidth)}`
-    return diff ? `${body}　${diff}` : body
-  })
+  const payInRows = rows
+    .filter((row) => row.cash_diff_cents > 0)
+    .slice()
+    .sort((a, b) => b.cash_diff_cents - a.cash_diff_cents || (a.user?.id ?? 0) - (b.user?.id ?? 0))
+  const payOutRows = rows
+    .filter((row) => row.cash_diff_cents < 0)
+    .slice()
+    .sort((a, b) => a.cash_diff_cents - b.cash_diff_cents || (a.user?.id ?? 0) - (b.user?.id ?? 0))
 
-  const head = `【${momentDate(from)}工资与差额明细】`
-  const period = `统计时段：${momentLabel(from)} 至 ${momentLabel(to)}`
-  const tail = `总计工资支出：${formatYuanShort(data.value.totals.dividend_cents)}元`
+  const nonZeroRows = [...payInRows, ...payOutRows]
+  const nameOf = (row: OperatorSummaryRow) =>
+    row.user?.display_name || row.user?.username || '未知'
+  const nameWidth = Math.max(0, ...nonZeroRows.map((row) => displayWidth(nameOf(row))))
+
+  const sections: string[] = [
+    `📊 ${momentDate(from)} · 差额对账单`,
+    `时段：${momentLabel(from)} ～ ${momentLabel(to)}`,
+    '──────────────',
+  ]
+
+  if (payInRows.length) {
+    sections.push('🟢 应交明细')
+    for (const row of payInRows) {
+      sections.push(`· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(row.cash_diff_cents)}`)
+    }
+  }
+
+  if (payOutRows.length) {
+    if (payInRows.length) sections.push('')
+    sections.push('🔴 应补明细')
+    for (const row of payOutRows) {
+      sections.push(`· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(-row.cash_diff_cents)}`)
+    }
+  }
+
+  if (!payInRows.length && !payOutRows.length) {
+    sections.push('（本时段无应交或应补差额）')
+  }
+
+  const totalInCents = payInRows.reduce((sum, row) => sum + row.cash_diff_cents, 0)
+  const totalOutCents = payOutRows.reduce((sum, row) => sum + -row.cash_diff_cents, 0)
+  sections.push('──────────────')
+  sections.push(
+    `应交合计 ¥${formatYuanShort(totalInCents)} ｜ 应补合计 ¥${formatYuanShort(totalOutCents)}`,
+  )
+
   const channelIncomeCents =
     (data.value.totals.tea_cents || 0) - (data.value.totals.dividend_cents || 0)
   const incomeLine = `${momentDate(from)}频道收入${formatYuanShort(channelIncomeCents)}元`
   return {
-    payroll: [head, period, ...lines, tail].join('\n'),
+    payroll: sections.join('\n'),
     income: incomeLine,
   }
 }
