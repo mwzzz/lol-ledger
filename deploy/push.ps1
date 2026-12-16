@@ -79,9 +79,11 @@ try {
     Write-Host "==> 打包后端、官网与前端产物" -ForegroundColor Cyan
     $backendTar = Join-Path $tmp "backend.tar.gz"
     $distTar = Join-Path $tmp "dist.tar.gz"
-    tar -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env backend deploy jiguang
+    # 显式用系统 bsdtar：PATH 里的 Git MSYS tar 会把 C:\ 路径当远程主机
+    $tarExe = Join-Path $env:SystemRoot "System32\tar.exe"
+    & $tarExe -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env backend deploy jiguang
     if ($LASTEXITCODE -ne 0) { throw "打包 backend 失败" }
-    tar -czf $distTar -C (Join-Path $root "frontend") dist
+    & $tarExe -czf $distTar -C (Join-Path $root "frontend") dist
     if ($LASTEXITCODE -ne 0) { throw "打包 dist 失败" }
 
     Write-Host "==> 上传到 $Server" -ForegroundColor Cyan
@@ -107,7 +109,9 @@ BK=/opt/lol-ledger/data/backups
 if [ -d /opt/lol-ledger/backend ]; then
   sudo mkdir -p "$BK"
   STAMP=$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)
-  sudo tar -czf "$BK/code-$STAMP.tar.gz" -C /opt/lol-ledger backend deploy jiguang frontend/dist
+  MEMBERS="backend deploy frontend/dist"
+  if [ -d /opt/lol-ledger/jiguang ]; then MEMBERS="$MEMBERS jiguang"; fi
+  sudo tar -czf "$BK/code-$STAMP.tar.gz" -C /opt/lol-ledger $MEMBERS
   sudo ls -1t "$BK"/code-*.tar.gz 2>/dev/null | tail -n +6 | xargs -r sudo rm -f
   echo "   已留存 code-$STAMP.tar.gz（回滚：sudo bash /opt/lol-ledger/deploy/rollback.sh --list）"
 fi
