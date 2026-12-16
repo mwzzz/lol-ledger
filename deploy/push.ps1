@@ -76,10 +76,10 @@ try {
         }
     }
 
-    Write-Host "==> 打包后端与前端产物" -ForegroundColor Cyan
+    Write-Host "==> 打包后端、官网与前端产物" -ForegroundColor Cyan
     $backendTar = Join-Path $tmp "backend.tar.gz"
     $distTar = Join-Path $tmp "dist.tar.gz"
-    tar -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env backend deploy
+    tar -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env backend deploy jiguang
     if ($LASTEXITCODE -ne 0) { throw "打包 backend 失败" }
     tar -czf $distTar -C (Join-Path $root "frontend") dist
     if ($LASTEXITCODE -ne 0) { throw "打包 dist 失败" }
@@ -107,7 +107,7 @@ BK=/opt/lol-ledger/data/backups
 if [ -d /opt/lol-ledger/backend ]; then
   sudo mkdir -p "$BK"
   STAMP=$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)
-  sudo tar -czf "$BK/code-$STAMP.tar.gz" -C /opt/lol-ledger backend deploy frontend/dist
+  sudo tar -czf "$BK/code-$STAMP.tar.gz" -C /opt/lol-ledger backend deploy jiguang frontend/dist
   sudo ls -1t "$BK"/code-*.tar.gz 2>/dev/null | tail -n +6 | xargs -r sudo rm -f
   echo "   已留存 code-$STAMP.tar.gz（回滚：sudo bash /opt/lol-ledger/deploy/rollback.sh --list）"
 fi
@@ -122,7 +122,7 @@ sudo rm -rf /opt/lol-ledger/frontend/dist
 sudo tar -xzf /tmp/dist.tar.gz -C /opt/lol-ledger/frontend
 
 echo "==> 修正属主与权限"
-sudo chown -R lol:lol /opt/lol-ledger/backend /opt/lol-ledger/deploy /opt/lol-ledger/frontend
+sudo chown -R lol:lol /opt/lol-ledger/backend /opt/lol-ledger/deploy /opt/lol-ledger/frontend /opt/lol-ledger/jiguang
 sudo find /opt/lol-ledger/backend /opt/lol-ledger/deploy -type d -exec chmod 755 {} +
 sudo find /opt/lol-ledger/backend -type f -exec chmod 644 {} +
 # deploy 下的 .sh 必须可执行，否则 systemd 的 backup.service 会 203/EXEC
@@ -130,6 +130,8 @@ sudo find /opt/lol-ledger/deploy -type f ! -name '*.sh' -exec chmod 644 {} +
 sudo find /opt/lol-ledger/deploy -type f -name '*.sh' -exec chmod 755 {} +
 sudo find /opt/lol-ledger/frontend -type d -exec chmod 755 {} +
 sudo find /opt/lol-ledger/frontend -type f -exec chmod 644 {} +
+sudo find /opt/lol-ledger/jiguang -type d -exec chmod 755 {} +
+sudo find /opt/lol-ledger/jiguang -type f -exec chmod 644 {} +
 
 echo "==> 停服务并安装依赖"
 sudo systemctl stop lol-ledger-api

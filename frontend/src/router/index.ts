@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { useZjAuthStore } from '@/stores/zjAuth'
-import { isPlayerPortalHost } from '@/utils/playerDomain'
+import { isPlayerPortalHost, PLAYER_HOST_PATH } from '@/utils/playerDomain'
 
 const playerHost = isPlayerPortalHost()
 
@@ -13,14 +13,14 @@ const router = createRouter({
   routes: playerHost
     ? [
         {
-          path: '/',
+          path: PLAYER_HOST_PATH,
           name: 'player-host',
           component: () => import('@/views/player/PlayerHostEntry.vue'),
           meta: { public: true, playerPortal: true },
         },
         {
           path: '/:pathMatch(.*)*',
-          redirect: (to) => ({ path: '/', query: to.query }),
+          redirect: (to) => ({ path: PLAYER_HOST_PATH, query: to.query }),
         },
       ]
     : [

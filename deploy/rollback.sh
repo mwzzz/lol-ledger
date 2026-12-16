@@ -4,7 +4,7 @@
 #   sudo bash deploy/rollback.sh --list            看有哪些版本可回滚
 #   sudo bash deploy/rollback.sh code-20261105-101530
 #
-# 每次 push 前，部署脚本都会把「当前代码 + deploy + 前端 dist」打包成
+# 每次 push 前，部署脚本都会把「当前代码 + deploy + 官网 jiguang + 前端 dist」打包成
 # /opt/lol-ledger/data/backups/code-<时间>.tar.gz，保留最近 5 份。
 #
 # 只回滚代码；如果这次发布改过数据库结构，必须同时用迁移前备份还原数据库，
@@ -60,10 +60,15 @@ tar -xzf "$FILE" -C "$APP"
 echo "== 修正权限 =="
 chown -R lol:lol "$APP/backend" "$APP/deploy"
 [ -d "$APP/frontend/dist" ] && chown -R lol:lol "$APP/frontend"
+[ -d "$APP/jiguang" ] && chown -R lol:lol "$APP/jiguang"
 find "$APP/backend" -type f -exec chmod 644 {} +
 find "$APP/deploy" -type d -exec chmod 755 {} +
 find "$APP/deploy" -type f ! -name '*.sh' -exec chmod 644 {} +
 find "$APP/deploy" -type f -name '*.sh' -exec chmod 755 {} +
+if [ -d "$APP/jiguang" ]; then
+  find "$APP/jiguang" -type d -exec chmod 755 {} +
+  find "$APP/jiguang" -type f -exec chmod 644 {} +
+fi
 
 echo "== 启动服务 =="
 systemctl start lol-ledger-api

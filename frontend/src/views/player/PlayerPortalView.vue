@@ -417,7 +417,7 @@ import type {
 import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { formatShort } from '@/utils/datetime'
 import { formatCents } from '@/utils/money'
-import { isPlayerPortalHost } from '@/utils/playerDomain'
+import { isPlayerPortalHost, PLAYER_HOST_PATH } from '@/utils/playerDomain'
 import { isLedgerCredit, LEDGER_REASON_LABELS, wallHeatTier } from '@/utils/wallHeat'
 
 const route = useRoute()
@@ -668,11 +668,11 @@ onMounted(async () => {
   if (token) {
     try {
       await playerAuth.loginByToken(token)
-      await router.replace(isPlayerPortalHost() ? '/' : { name: 'player-portal' })
+      await router.replace(isPlayerPortalHost() ? PLAYER_HOST_PATH : { name: 'player-portal' })
     } catch (err) {
       ElMessage.error(playerErrorMessage(err))
       if (isPlayerPortalHost()) {
-        await router.replace('/')
+        await router.replace(PLAYER_HOST_PATH)
       } else {
         await router.replace({ name: 'player-login' })
       }

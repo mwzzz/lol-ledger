@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05080E">
+<title>极光电竞 · LOL 内战频道</title>
+<meta name="description" content="极光电竞 —— 英雄联盟内战频道。YY 频道 1455930722，内战开黑、频道规则与历史荣誉一览。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305080E'/%3E%3Cpath d='M26 12h12l-6 14h10L28 52l4-18H22z' fill='%23C8AA6E'/%3E%3C/svg%3E">
+<style>
+  /* ============================================================
+     DESIGN TOKENS — Tactical HUD
+     ============================================================ */
+  :root{
+    --ink:#05080E;
+    --ink-2:#070C14;
+    --panel:#0A121C;
+    --panel-2:#0D1826;
+
+    --gold:#C8AA6E;
+    --gold-lt:#F0E6D2;
+    --gold-dp:#8B6F3A;
+    --gold-glow:rgba(var(--accent-rgb),.28);
+    --cyan:#22D3EE;
+    --cyan-dp:#0E7490;
+    --red:#E4404A;
+
+    --text:#ECE7DC;
+    --muted:#93A1B5;
+    --dim:#5D6B7D;
+
+    --line:rgba(var(--accent-rgb),.16);
+    --line-2:rgba(var(--accent-rgb),.34);
+    --line-3:rgba(var(--accent-rgb),.55);
+    --hair:rgba(var(--glass-rgb),.07);
+
+    --font:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",ui-monospace,Consolas,"Courier New",monospace;
+
+    --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:64px;
+
+    --ease:cubic-bezier(.22,.61,.36,1);
+    --fast:160ms var(--ease);
+    --base:280ms var(--ease);
+
+    --cut:12px;
+    --text-2:#D5DCE6;
+    --cyan-lt:#7FE7F5;
+    --mint:#34D399;
+    --accent-0:#FFF9EC;
+    --accent-1:#EBD9B4;
+    --accent-2:#9C7C42;
+    --accent-ink:#0A0E14;
+    --chip-a:#1a2432;
+    --chip-b:#0b1420;
+    --accent-rgb:200,170,110;
+    --glass-rgb:255,255,255;
+    --panel-rgb:5,8,14;
+    --shade-rgb:0,0,0;
+  }
+  /* ========== 亮色主题（蓝白） ========== */
+  html[data-theme="light"]{
+    --ink:#EDF3FC;
+    --ink-2:#F6FAFF;
+    --panel:#FFFFFF;
+    --panel-2:#F3F8FF;
+
+    --gold:#2563EB;
+    --gold-lt:#12336E;
+    --gold-dp:#5B7CC9;
+    --gold-glow:rgba(37,99,235,.20);
+    --cyan:#0EA5E9;
+    --cyan-lt:#0E7490;
+    --cyan-dp:#0369A1;
+    --red:#DC2626;
+    --mint:#059669;
+
+    --text:#0E1F3A;
+    --text-2:#24395C;
+    --muted:#4C5F7C;
+    --dim:#7C8EA8;
+
+    --line:rgba(37,99,235,.16);
+    --line-2:rgba(37,99,235,.32);
+    --line-3:rgba(37,99,235,.50);
+    --hair:rgba(14,31,58,.09);
+
+    --accent-0:#EAF3FF;
+    --accent-1:#9CC3FF;
+    --accent-2:#1E40AF;
+    --accent-ink:#FFFFFF;
+    --chip-a:#E8F0FC;
+    --chip-b:#D7E5FA;
+    --accent-rgb:37,99,235;
+    --glass-rgb:14,31,58;
+    --panel-rgb:255,255,255;
+    --shade-rgb:20,45,90;
+  }
+  html[data-theme="light"] .bg-scan{display:none}
+  html[data-theme="light"] .bg-aurora{opacity:.55;filter:blur(62px)}
+  html[data-theme="light"] .bg-vig{background:radial-gradient(ellipse 100% 70% at 50% 0%,transparent 38%,rgba(215,229,250,.85) 100%)}
+  html[data-theme="light"] .bg-grid{opacity:.7}
+  html[data-theme="light"] .brand-mark{box-shadow:inset 0 0 0 1px var(--line-2)}
+  html[data-theme="light"] .hero-title{
+    background:linear-gradient(178deg,#1E40AF 4%,#2563EB 42%,#3B82F6 72%,#60A5FA 96%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 8px 26px rgba(37,99,235,.18));
+  }
+  html[data-theme="light"] .toast{box-shadow:0 18px 40px -18px rgba(14,31,58,.45)}
+
+  /* 主题切换按钮 */
+  .theme-btn{
+    width:36px;height:36px;flex:none;display:grid;place-items:center;
+    border:0;background:rgba(var(--glass-rgb),.06);color:var(--muted);cursor:pointer;
+    box-shadow:inset 0 0 0 1px var(--hair);
+    clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);
+    transition:color var(--fast),background var(--fast),box-shadow var(--fast);
+  }
+  .theme-btn:hover{color:var(--gold);background:rgba(var(--accent-rgb),.10);box-shadow:inset 0 0 0 1px var(--line-2)}
+  .theme-btn svg{width:17px;height:17px}
+
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:86px}
+  body{
+    margin:0;background:var(--ink);color:var(--text);
+    font-family:var(--font);line-height:1.6;
+    -webkit-font-smoothing:antialiased;overflow-x:hidden;
+    font-feature-settings:"tnum" 1;
+  }
+  a{color:inherit;text-decoration:none}
+  button{font-family:inherit;cursor:pointer}
+  h1,h2,h3,h4{margin:0;line-height:1.18;letter-spacing:.02em}
+
+  .mono, .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  /* ========== BACKGROUND ========== */
+  .bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:var(--ink)}
+  .bg-grid{
+    position:absolute;inset:-10%;
+    background-image:
+      linear-gradient(rgba(var(--accent-rgb),.055) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(var(--accent-rgb),.055) 1px,transparent 1px);
+    background-size:72px 72px;
+    -webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 22%,#000 0%,transparent 78%);
+    mask-image:radial-gradient(ellipse 70% 60% at 50% 22%,#000 0%,transparent 78%);
+  }
+  .bg-aurora{
+    position:absolute;inset:-20% -10% auto -10%;height:70vh;
+    background:
+      radial-gradient(closest-side at 22% 30%,rgba(34,211,238,.2),transparent 70%),
+      radial-gradient(closest-side at 70% 10%,rgba(var(--accent-rgb),.22),transparent 72%),
+      radial-gradient(closest-side at 55% 55%,rgba(37,99,235,.15),transparent 70%);
+    filter:blur(48px);
+    animation:aurora 26s var(--ease) infinite alternate;
+  }
+  @keyframes aurora{
+    0%{transform:translate3d(0,0,0) scale(1);opacity:.85}
+    100%{transform:translate3d(-3%,4%,0) scale(1.08);opacity:1}
+  }
+  .bg-ring{position:absolute;left:50%;top:-36vw;width:96vw;height:96vw;transform:translateX(-50%);border:1px solid rgba(var(--accent-rgb),.1);border-radius:50%}
+  .bg-ring::after{content:"";position:absolute;inset:9vw;border:1px solid rgba(34,211,238,.06);border-radius:50%}
+  .bg-scan{
+    position:absolute;inset:0;opacity:.5;
+    background:repeating-linear-gradient(to bottom,rgba(var(--glass-rgb),.026) 0 1px,transparent 1px 3px);
+    mix-blend-mode:screen;
+  }
+  .bg-vig{position:absolute;inset:0;background:radial-gradient(ellipse 100% 70% at 50% 0%,transparent 30%,rgba(var(--panel-rgb),.92) 100%)}
+
+  /* ========== LAYOUT ========== */
+  .wrap{width:min(1200px,calc(100% - 48px));margin:0 auto;position:relative;z-index:1}
+
+  /* ========== TOP BAR ========== */
+  .topbar{position:sticky;top:0;z-index:60;background:rgba(var(--panel-rgb),.82);backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%)}
+  .topbar-inner{display:flex;align-items:center;gap:var(--s5);height:72px}
+  .topbar-line{height:1px;background:linear-gradient(90deg,transparent,rgba(var(--accent-rgb),.42) 15%,rgba(var(--accent-rgb),.42) 85%,transparent)}
+
+  .brand{display:flex;align-items:center;gap:12px;flex:none;user-select:none}
+  .brand-mark{
+    width:38px;height:38px;display:grid;place-items:center;position:relative;
+    background:linear-gradient(150deg,var(--chip-a),var(--chip-b));
+    box-shadow:inset 0 0 0 1px var(--line-2),0 0 24px -8px var(--gold-glow);
+    clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);
+  }
+  .brand-mark svg{width:20px;height:20px}
+  .brand-txt{display:flex;flex-direction:column;gap:1px}
+  .brand-txt b{font-size:16px;letter-spacing:.18em;font-weight:800}
+  .brand-txt span{font-family:var(--mono);font-size:9.5px;letter-spacing:.22em;color:var(--dim);text-transform:uppercase}
+
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:var(--s3)}
+  .yy-pill{
+    display:flex;align-items:center;gap:8px;padding:7px 14px;
+    box-shadow:inset 0 0 0 1px var(--line);background:rgba(var(--accent-rgb),.05);
+    font-size:12px;color:var(--muted);letter-spacing:.1em;
+    clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  }
+  .yy-pill b{color:var(--gold);font-family:var(--mono);font-size:13px;letter-spacing:.06em}
+
+  /* ========== BUTTONS ========== */
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:9px;
+    padding:13px 26px;border:0;font-size:14px;font-weight:700;letter-spacing:.1em;
+    position:relative;overflow:hidden;min-height:44px;
+    transition:transform var(--fast),filter var(--fast),box-shadow var(--base);
+    clip-path:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut));
+  }
+  .btn:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+
+  .btn-gold{background:linear-gradient(160deg,var(--accent-1) 0%,var(--gold) 42%,var(--accent-2) 100%);color:var(--accent-ink);box-shadow:0 8px 26px -12px rgba(var(--accent-rgb),.85)}
+  .btn-gold::after{
+    content:"";position:absolute;top:0;bottom:0;left:-60%;width:45%;
+    background:linear-gradient(100deg,transparent,rgba(var(--glass-rgb),.6),transparent);
+    transform:skewX(-18deg);transition:left 620ms var(--ease);
+  }
+  .btn-gold:hover{filter:brightness(1.07);transform:translateY(-1px);box-shadow:0 12px 32px -12px rgba(var(--accent-rgb),1)}
+  .btn-gold:hover::after{left:130%}
+
+  .btn-ghost{background:rgba(var(--accent-rgb),.04);color:var(--gold-lt);box-shadow:inset 0 0 0 1px var(--line-2)}
+  .btn-ghost:hover{background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px var(--line-3);transform:translateY(-1px)}
+
+  .btn-sm{padding:10px 18px;font-size:13px;min-height:40px;--cut:9px}
+
+  /* ========== CARD ========== */
+  .card{
+    position:relative;background:linear-gradient(170deg,rgba(var(--panel-rgb),.72),rgba(var(--panel-rgb),.9));
+    box-shadow:inset 0 0 0 1px var(--line);
+    transition:box-shadow var(--base),transform var(--base);
+  }
+  .card::before{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:2;
+    background:
+      linear-gradient(var(--gold),var(--gold)) left top/11px 1px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) left top/1px 11px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) right top/11px 1px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) right top/1px 11px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) left bottom/11px 1px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) left bottom/1px 11px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) right bottom/11px 1px no-repeat,
+      linear-gradient(var(--gold),var(--gold)) right bottom/1px 11px no-repeat;
+    opacity:.55;transition:opacity var(--base);
+  }
+  .card:hover{box-shadow:inset 0 0 0 1px var(--line-2),0 22px 50px -30px rgba(var(--shade-rgb),.9)}
+  .card:hover::before{opacity:1}
+
+  /* ========== SECTION HEAD ========== */
+  .sec{padding:var(--s8) 0 0}
+  .sec-head{margin-bottom:var(--s5);position:relative}
+  .kicker{display:inline-flex;align-items:center;gap:10px;font-family:var(--mono);font-size:10.5px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold-dp)}
+  .kicker::before{content:"";width:26px;height:1px;background:var(--gold-dp)}
+  .sec-head h2{font-size:clamp(24px,3.2vw,34px);font-weight:900;letter-spacing:.06em;margin-top:10px}
+  .sec-head p{margin:10px 0 0;color:var(--muted);font-size:14.5px;max-width:60ch}
+  .rule-gold{height:1px;margin-top:18px;background:linear-gradient(90deg,rgba(var(--accent-rgb),.55),rgba(var(--accent-rgb),.14) 40%,transparent)}
+
+  /* ========== HERO ========== */
+  .hero{padding-top:var(--s7)}
+  .hero-grid{display:grid;grid-template-columns:1fr 348px;gap:var(--s7);align-items:start}
+
+  .hero-tag{
+    display:inline-flex;align-items:center;gap:9px;padding:6px 13px;
+    box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(34,211,238,.06);
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.26em;color:#8CE7F3;text-transform:uppercase;
+    clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);
+  }
+  .led{width:6px;height:6px;background:var(--mint);box-shadow:0 0 8px var(--mint);animation:blink 2.4s infinite;display:inline-block}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+
+  .hero-title{
+    margin:22px 0 0;font-weight:900;font-size:clamp(56px,9.2vw,112px);
+    letter-spacing:.09em;line-height:.94;
+    background:linear-gradient(178deg,var(--accent-0) 4%,var(--accent-1) 38%,var(--gold) 62%,var(--gold-dp) 96%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 6px 30px rgba(var(--accent-rgb),.28));
+  }
+  .hero-en{margin-top:12px;font-family:var(--mono);font-size:clamp(11px,1.5vw,13px);letter-spacing:.52em;color:var(--gold-dp);text-transform:uppercase}
+  .hero-desc{margin:22px 0 0;max-width:52ch;color:var(--text-2);font-size:16px;line-height:1.75}
+
+  .yy-card{
+    display:inline-flex;align-items:center;gap:var(--s4);margin-top:var(--s5);
+    padding:14px 16px 14px 20px;background:rgba(var(--panel-rgb),.8);
+    box-shadow:inset 0 0 0 1px var(--line-2);
+    clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+  }
+  .yy-card .k{font-family:var(--mono);font-size:9.5px;letter-spacing:.28em;color:var(--dim);text-transform:uppercase}
+  .yy-card .v{font-family:var(--mono);font-size:26px;font-weight:700;letter-spacing:.1em;color:var(--gold-lt);line-height:1.2}
+  .copy-btn{
+    display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border:0;
+    background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px var(--line-2);
+    color:var(--gold);font-size:12px;font-weight:700;letter-spacing:.08em;
+    transition:background var(--fast),color var(--fast);
+    clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  }
+  .copy-btn:hover{background:var(--gold);color:var(--accent-ink)}
+  .copy-btn svg{width:13px;height:13px}
+
+  .hero-cta{display:flex;gap:var(--s3);flex-wrap:wrap;margin-top:var(--s5)}
+
+  /* HUD */
+  .hud{background:linear-gradient(170deg,rgba(var(--panel-rgb),.92),rgba(var(--panel-rgb),.96));box-shadow:inset 0 0 0 1px var(--line),0 30px 60px -40px #000}
+  .hud-head{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:9.5px;letter-spacing:.26em;color:var(--gold-dp);text-transform:uppercase}
+  .hud-head .dot-live{margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:var(--mint);letter-spacing:.14em;font-size:9px}
+  .hud-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--hair)}
+  .hud-row:last-child{border-bottom:0}
+  .hud-row .lbl{font-size:12px;color:var(--muted);letter-spacing:.06em}
+  .hud-row .val{font-family:var(--mono);font-size:20px;font-weight:700;color:var(--gold-lt);letter-spacing:.02em}
+  .hud-row .val small{font-size:11px;color:var(--dim);margin-left:3px;font-weight:400;letter-spacing:.06em}
+  .hud-row .val.cy{color:var(--cyan-lt)}
+  .hud-row .val.mint{color:var(--mint)}
+  .hud-foot{padding:11px 16px;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;background:rgba(var(--accent-rgb),.03);border-top:1px solid var(--line)}
+  .hud-foot .sq{width:5px;height:5px;background:var(--gold-dp)}
+
+  .hero-marquee{margin-top:var(--s7);padding:11px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);overflow:hidden;position:relative}
+  .hero-marquee::before,.hero-marquee::after{content:"";position:absolute;top:0;bottom:0;width:80px;z-index:2;pointer-events:none}
+  .hero-marquee::before{left:0;background:linear-gradient(90deg,var(--ink),transparent)}
+  .hero-marquee::after{right:0;background:linear-gradient(270deg,var(--ink),transparent)}
+  .marquee-track{display:flex;gap:var(--s7);white-space:nowrap;width:max-content;animation:marquee 38s linear infinite;font-family:var(--mono);font-size:10.5px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+  @keyframes marquee{to{transform:translateX(-50%)}}
+  .marquee-track span{display:inline-flex;align-items:center;gap:10px}
+  .marquee-track i{width:4px;height:4px;background:var(--gold-dp);display:inline-block}
+
+  /* ========== ACTIVITY ========== */
+  .cols{display:grid;grid-template-columns:1.5fr 1fr;gap:var(--s4)}
+  .pad{padding:var(--s5)}
+
+  .card-head{display:flex;align-items:center;gap:10px;margin-bottom:var(--s4)}
+  .idx{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--gold);padding:3px 7px;box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--accent-rgb),.08)}
+  .card-head .ttl{font-size:11.5px;letter-spacing:.22em;color:var(--muted);text-transform:uppercase;font-family:var(--mono)}
+  .card-head .st{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;color:var(--mint)}
+
+  .act-title{font-size:clamp(22px,2.6vw,29px);font-weight:800;letter-spacing:.03em;line-height:1.35}
+  .act-body{margin-top:12px;color:var(--text-2);font-size:15px;word-break:break-word;line-height:1.8}
+
+  .tiers{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3);margin-top:var(--s4)}
+  .tier{padding:14px 16px;box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--accent-rgb),.06)}
+  .tier .d{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:var(--muted)}
+  .tier .d b{color:var(--gold-lt);font-size:15px}
+  .tier .amt{display:block;margin-top:8px;font-size:13px;color:var(--text-2);letter-spacing:.04em}
+  .tier .amt i,.tier-total i{
+    font-style:normal;font-family:var(--mono);font-weight:700;line-height:1;
+    background:linear-gradient(170deg,var(--accent-0),var(--gold) 60%,var(--gold-dp));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .tier .amt i{font-size:30px;vertical-align:-2px}
+  .tier-total{margin-top:var(--s3);text-align:center;font-size:14px;font-weight:700;letter-spacing:.08em;color:var(--gold-lt)}
+  .tier-total i{font-size:22px;vertical-align:-1px}
+  .check-list{margin:0;padding:0;list-style:none}
+  .check-list li{position:relative;padding:9px 0 9px 26px;font-size:13.5px;color:var(--text-2);line-height:1.8;border-bottom:1px dashed var(--hair)}
+  .check-list li:last-child{border-bottom:0;padding-bottom:0}
+  .check-list li::before{content:"✓";position:absolute;left:2px;top:9px;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--mint)}
+  .span2{grid-column:1/-1}
+  .portal-cta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:var(--s4)}
+  .portal-url{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--dim)}
+  .sec-slogan{margin-top:var(--s5);text-align:center;font-size:clamp(18px,2.4vw,24px);font-weight:800;letter-spacing:.14em;color:var(--gold-lt)}
+
+  /* ========== HOUSE RULES ========== */
+  .rules-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s4)}
+  .rule-card{padding:var(--s5)}
+  .rule-card h3{font-size:clamp(19px,2.2vw,24px);font-weight:800;letter-spacing:.05em;margin-bottom:var(--s3)}
+  .rule-card ol{margin:0;padding:0;list-style:none;counter-reset:hr}
+  .rule-card ol li{
+    counter-increment:hr;position:relative;padding:11px 0 11px 36px;
+    font-size:13.5px;color:var(--text-2);line-height:1.8;border-bottom:1px dashed var(--hair);
+  }
+  .rule-card ol li:last-child{border-bottom:0;padding-bottom:0}
+  .rule-card ol li::before{
+    content:counter(hr,decimal-leading-zero);
+    position:absolute;left:0;top:13px;
+    font-family:var(--mono);font-size:11px;font-weight:700;color:var(--gold);
+    padding:1px 5px;box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--accent-rgb),.07);
+  }
+  .rules-foot{
+    margin-top:var(--s4);text-align:center;
+    font-family:var(--mono);font-size:10px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;
+  }
+
+  /* ========== 马甲规则 ========== */
+  .alias-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s4)}
+  .alias-card{
+    --lv:#E6C56B;--lvbg:rgba(230,197,107,.10);
+    padding:var(--s5);position:relative;overflow:hidden;
+    display:flex;flex-direction:column;gap:10px;
+  }
+  .alias-card::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lv);opacity:.72}
+  .alias-card.alias-green{--lv:var(--mint);--lvbg:rgba(52,211,153,.10)}
+  .alias-card.alias-blue{--lv:#60A5FA;--lvbg:rgba(96,165,250,.10)}
+  .alias-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .alias-chip{
+    font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.16em;
+    padding:4px 10px;color:var(--lv);background:var(--lvbg);
+    box-shadow:inset 0 0 0 1px rgba(var(--glass-rgb),.09);
+    clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  }
+  .alias-en{font-family:var(--mono);font-size:9px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+  .alias-role{margin-top:2px;font-size:clamp(19px,2.1vw,23px);font-weight:800;letter-spacing:.04em;color:var(--gold-lt)}
+  .alias-card p{margin:0;font-size:13px;line-height:1.75;color:var(--muted)}
+
+  /* ========== 历史事件 ========== */
+  .hist-list{position:relative}
+  .hist-item{
+    display:grid;grid-template-columns:170px 1fr;gap:var(--s4);
+    position:relative;padding:0 0 var(--s5) 34px;animation:histIn .5s var(--ease) both;
+  }
+  @keyframes histIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .hist-item::before{
+    content:"";position:absolute;left:2px;top:7px;width:9px;height:9px;
+    background:var(--gold);transform:rotate(45deg);box-shadow:0 0 12px var(--gold-glow);
+  }
+  .hist-item::after{
+    content:"";position:absolute;left:6px;top:26px;bottom:0;width:1px;
+    background:linear-gradient(180deg,var(--line-2),rgba(var(--accent-rgb),.06));
+  }
+  .hist-item:last-child{padding-bottom:0}
+  .hist-item:last-child::after{display:none}
+  .hist-date{font-family:var(--mono);font-size:12px;letter-spacing:.12em;color:var(--gold);padding-top:1px;line-height:1.6}
+  .hist-body b{display:block;font-size:15.5px;font-weight:800;letter-spacing:.03em;line-height:1.5}
+  .hist-body p{margin:6px 0 0;font-size:13.5px;color:var(--muted);line-height:1.8}
+
+  /* ========== FOOTER ========== */
+  footer{margin-top:var(--s8);border-top:1px solid var(--line);position:relative;z-index:1;background:rgba(var(--panel-rgb),.6)}
+  .foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:26px 0;font-size:12.5px;color:var(--dim)}
+  .foot .sp{margin-left:auto}
+  .foot .mono{letter-spacing:.1em}
+
+  /* ========== TOAST ========== */
+  #toast{
+    position:fixed;left:50%;bottom:30px;transform:translate(-50%,16px);z-index:130;
+    padding:12px 20px;font-size:13.5px;font-weight:600;letter-spacing:.04em;
+    background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line-2),0 24px 60px -24px #000;color:var(--text);
+    opacity:0;pointer-events:none;transition:opacity var(--base),transform var(--base);
+    max-width:calc(100% - 32px);text-align:center;
+    clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px);
+  }
+  #toast.on{opacity:1;transform:translate(-50%,0)}
+  #toast.err{box-shadow:inset 0 0 0 1px rgba(228,64,74,.55);color:#FFC9CE}
+  #toast.ok{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.6);color:var(--gold-lt)}
+
+  /* ========== MOTION ========== */
+  .reveal{opacity:0;transform:translateY(18px);transition:opacity 700ms var(--ease),transform 700ms var(--ease)}
+  .reveal.in{opacity:1;transform:none}
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+    .reveal{opacity:1;transform:none}
+    html{scroll-behavior:auto}
+  }
+
+  /* ========== RESPONSIVE ========== */
+  @media (max-width:1080px){
+    .hero-grid{grid-template-columns:1fr;gap:var(--s6)}
+    .hud{max-width:420px}
+  }
+  @media (max-width:900px){
+    .cols,.rules-grid,.alias-grid{grid-template-columns:1fr}
+    .hist-item{grid-template-columns:1fr;gap:4px;padding-bottom:var(--s4)}
+    .yy-pill{display:none}
+    .hero{padding-top:var(--s5)}
+    .sec{padding-top:var(--s7)}
+    .wrap{width:calc(100% - 36px)}
+  }
+  @media (max-width:560px){
+    html{scroll-padding-top:74px}
+    .topbar-inner{height:62px;gap:var(--s3)}
+    .brand-txt b{font-size:14px;letter-spacing:.12em}
+    .brand-txt span{display:none}
+    .hero-title{letter-spacing:.05em}
+    .hero-cta .btn{flex:1 1 100%}
+    .yy-card{width:100%;justify-content:space-between}
+    .tiers{grid-template-columns:1fr}
+    .tier .amt i{font-size:26px}
+    .foot .sp{display:none}
+    .topbar-right .btn-sm{padding:9px 12px;font-size:12px;letter-spacing:.04em}
+  }
+
+  html[data-theme="light"] .hero-tag{color:#0E7490;background:rgba(14,165,233,.10);box-shadow:inset 0 0 0 1px rgba(14,165,233,.35)}
+  html[data-theme="light"] #toast.err{color:#7F1D1D}
+</style>
+<script>
+/* 主题：先于渲染应用，避免闪白/闪黑 */
+(function () {
+  try {
+    var t = localStorage.getItem("jg_theme");
+    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+
+<div class="bg">
+  <div class="bg-aurora"></div>
+  <div class="bg-ring"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-scan"></div>
+  <div class="bg-vig"></div>
+</div>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M13.8 2 5 14.2h5.4L8.6 22 18 9.6h-5.5L13.8 2Z" fill="#C8AA6E"></path></svg>
+      </div>
+      <div class="brand-txt">
+        <b>极光电竞</b>
+        <span>Jiguang Esports</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="theme-btn" id="themeBtn" type="button" aria-label="切换亮暗主题" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+      </button>
+      <div class="yy-pill"><span>YY</span><b>1455930722</b></div>
+      <a class="btn btn-gold btn-sm" href="/p">玩家自助查询</a>
+    </div>
+  </div>
+  <div class="topbar-line"></div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <div class="hero-tag"><i class="led"></i>LOL 内战频道 · 开放中</div>
+
+        <h1 class="hero-title">极光电竞</h1>
+        <div class="hero-en">Jiguang Esports Channel</div>
+
+        <p class="hero-desc">开黑、内战、荣誉，一站到底。进 YY 频道报 ID，管理统一开房拉人，规则透明、判罚有据。</p>
+
+        <div class="yy-card">
+          <div>
+            <div class="k">YY Channel</div>
+            <div class="v" id="yyBig">1455930722</div>
+          </div>
+          <button class="copy-btn" id="copyYY">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
+            复制
+          </button>
+        </div>
+
+        <div class="hero-cta">
+          <a class="btn btn-gold" href="#activity">
+            查看签到活动
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h13M13 6l6 6-6 6"></path></svg>
+          </a>
+          <a class="btn btn-ghost" href="/p">玩家自助查询</a>
+        </div>
+      </div>
+
+      <aside class="hud card">
+        <div class="hud-head">
+          Channel Status
+          <span class="dot-live"><i class="led"></i>OPEN</span>
+        </div>
+        <div class="hud-row">
+          <span class="lbl">YY 频道</span>
+          <span class="val cy">1455930722</span>
+        </div>
+        <div class="hud-row">
+          <span class="lbl">可开房间</span>
+          <span class="val" style="font-size:15px">极光 111–999</span>
+        </div>
+        <div class="hud-row">
+          <span class="lbl">频道状态</span>
+          <span class="val mint" style="font-size:15px">开放中</span>
+        </div>
+        <div class="hud-foot"><i class="sq"></i>JIGUANG · TACTICAL TERMINAL</div>
+      </aside>
+    </div>
+
+    <div class="hero-marquee">
+      <div class="marquee-track" id="marquee">
+        <span><i></i>极光电竞 · LOL 内战</span>
+        <span><i></i>YY 1455930722</span>
+        <span><i></i>房间号段 极光 111 – 999</span>
+        <span><i></i>公平竞技 · 拒绝挂机</span>
+        <span><i></i>规则透明 · 判罚有据</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="activity">
+    <div class="sec-head reveal">
+      <span class="kicker">01 · Briefing</span>
+      <h2>频道连续签到</h2>
+      <p>报名绑定游戏 ID，正常打局即打卡，达标自动送押金。</p>
+      <div class="rule-gold"></div>
+    </div>
+
+    <div class="cols">
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">A1</span>
+          <span class="ttl">Check-in Briefing</span>
+          <span class="st"><i class="led"></i>已上线</span>
+        </div>
+        <h3>连续签到福利活动</h3>
+        <p class="act-body">即日起，找管理员或店员报名绑定你的游戏 ID，即可参与连续签到打卡，达标自动送押金！</p>
+        <ol>
+          <li>先报名后起算：私聊管理/店员登记你的游戏 ID（每人限绑 1 个常用号，禁止一人多号刷奖），登记当天起算连续打卡；</li>
+          <li>自然日（00:00~23:59）内，使用已报名 ID 正常参与 1 局（正常扣茶水对局），即算当日打卡成功；</li>
+        </ol>
+        <div class="tiers">
+          <div class="tier">
+            <span class="d">连续打卡 <b>10</b> 天</span>
+            <span class="amt">自动送 <i>¥28</i> 押金</span>
+          </div>
+          <div class="tier">
+            <span class="d">连续打卡 <b>20</b> 天</span>
+            <span class="amt">自动再送 <i>¥38</i> 押金</span>
+          </div>
+        </div>
+        <div class="tier-total">一轮累计可领 <i>¥66</i>！</div>
+      </div>
+
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">A2</span>
+          <span class="ttl">Cycle &amp; Notes</span>
+        </div>
+        <h3>循环与说明</h3>
+        <ul class="check-list">
+          <li>领满 20 天后，次日打卡自动开启新一轮，从第 1 天重新累计；</li>
+          <li>中途若某天未打卡（断签），连续天数清零重新计算；</li>
+          <li>达标后系统自动将奖励充入本人押金账户，无需手动找管理领取；</li>
+          <li>仅统计正常扣茶水对局（免茶水/撤回场次不计入）。</li>
+        </ul>
+      </div>
+
+      <div class="card rule-card reveal span2">
+        <div class="card-head">
+          <span class="idx">A3</span>
+          <span class="ttl">Player Portal</span>
+          <span class="st"><i class="led"></i>¥1 开通</span>
+        </div>
+        <h3>玩家自助查询 &amp; 玩家墙</h3>
+        <p class="act-body">仅需 1 元找店员开通你的专属查询链接 / 查询码：</p>
+        <ul class="check-list">
+          <li>随时自助查自己的押金余额、消费流水与连续打卡天数；</li>
+          <li>解锁「玩家墙」，支持给频道全员 ID 评论留言、点赞互动（支持实名/匿名）！</li>
+        </ul>
+        <div class="portal-cta">
+          <a class="btn btn-gold btn-sm" href="/p">打开玩家自助查询</a>
+          <span class="portal-url">jg.mwdec25.cn/p</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec-slogan reveal">坚持打卡，福利不断！</div>
+  </section>
+
+  <section class="sec" id="rules">
+    <div class="sec-head reveal">
+      <span class="kicker">02 · House Rules</span>
+      <h2>频道规则</h2>
+      <p>内战押金与对局规范。开打前先过一遍，避免扣款纠纷。</p>
+      <div class="rule-gold"></div>
+    </div>
+
+    <div class="rules-grid">
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">R1</span>
+          <span class="ttl">Stand-in &amp; Start</span>
+        </div>
+        <h3>选人与开局</h3>
+        <ol>
+          <li>选完人觉得打不了就负 6，第二次也是负六。</li>
+          <li>选完英雄（不打）是每人负六。</li>
+          <li>开始游戏之后三分钟内没爆发人头，可以给对面每人负六结束游戏。</li>
+        </ol>
+      </div>
+
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">R2</span>
+          <span class="ttl">Ban / Pick</span>
+        </div>
+        <h3>Ban 位规范</h3>
+        <ol>
+          <li>选人阶段对手未确定英雄时可以换 ban 位；不能 ban 对手亮了的英雄（对手亮了超过两个英雄，此条作废）。</li>
+          <li>对手只要锁了一个英雄，就不能秒了换我方前两手英雄。</li>
+          <li>对手已经亮了一个英雄的情况下，不能秒了抢夺对手英雄；对手亮了超过两个英雄，此条作废。</li>
+        </ol>
+      </div>
+
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">R3</span>
+          <span class="ttl">AG Rules</span>
+        </div>
+        <h3>AG（重开）规则</h3>
+        <ol>
+          <li>对局开始红蓝双方两分钟内有权免费 AG 一次，但 AG 需要缴纳 100 押金。</li>
+          <li>第二次 AG，AG 者个人需支付对方每人 2 元。</li>
+          <li>三分钟之内可以 AG，但需要遵循还原重塑游戏原则。</li>
+          <li>AG 可以入野区、可以换天赋符文；换路需要和管理以及对手沟通之后进行。</li>
+        </ol>
+      </div>
+
+      <div class="card rule-card reveal">
+        <div class="card-head">
+          <span class="idx">R4</span>
+          <span class="ttl">AFK Rules</span>
+        </div>
+        <h3>掉线挂机</h3>
+        <ol>
+          <li>掉线挂机，需对位挂机三分钟。</li>
+          <li>12 分钟或一塔后，任意挂机三分钟。</li>
+          <li>30 分钟以后掉线，可不挂机。</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="rules-foot reveal">最终解释权归极光电竞管理组 · 规则更新会同步在频道公告</div>
+  </section>
+
+  <section class="sec" id="alias">
+    <div class="sec-head reveal">
+      <span class="kicker">03 · Alias Rules</span>
+      <h2>马甲规则</h2>
+      <p>频道马甲按身份与段位发放，由管理统一添加。段位有变动随时找管理更新马甲。</p>
+      <div class="rule-gold"></div>
+    </div>
+
+    <div class="alias-grid">
+      <div class="card alias-card alias-gold reveal">
+        <div class="alias-top">
+          <span class="alias-chip">黄马</span>
+          <span class="alias-en">Channel Admin</span>
+        </div>
+        <b class="alias-role">管理</b>
+        <p>开房、拉人、判罚与纠纷处理都由黄马负责，有事直接在频道里找黄马。</p>
+      </div>
+
+      <div class="card alias-card alias-green reveal">
+        <div class="alias-top">
+          <span class="alias-chip">绿马</span>
+          <span class="alias-en">Tier A</span>
+        </div>
+        <b class="alias-role">翡翠 2 或以上</b>
+        <p>段位在翡翠 2 或以上的选手发放绿马，凭此参与频道内战与赛事排位。</p>
+      </div>
+
+      <div class="card alias-card alias-blue reveal">
+        <div class="alias-top">
+          <span class="alias-chip">蓝马</span>
+          <span class="alias-en">Tier B</span>
+        </div>
+        <b class="alias-role">翡翠 2 或以下</b>
+        <p>段位在翡翠 2 或以下的选手发放蓝马，同样可以正常参加内战。</p>
+      </div>
+    </div>
+
+    <div class="rules-foot reveal">马甲由管理统一发放 · 段位以游戏内当前段位为准</div>
+  </section>
+
+  <section class="sec" id="history">
+    <div class="sec-head reveal">
+      <span class="kicker">04 · History</span>
+      <h2>历史事件</h2>
+      <p>频道一路走来的比赛结果、奖金与荣誉都记在这里。</p>
+      <div class="rule-gold"></div>
+    </div>
+
+    <div class="hist-list">
+      <div class="hist-item">
+        <div class="hist-date">某年某月某日</div>
+        <div class="hist-body"><b>极光杯 S1 冠亚军</b>
+          <p>大蛇队获得冠军，奖金 1500；仙人获亚军，奖金 500。</p>
+        </div>
+      </div>
+      <div class="hist-item">
+        <div class="hist-date">某年某月某日</div>
+        <div class="hist-body"><b>大蛇 21 把胜场最高</b>
+          <p>大蛇 21 把胜场最高，奖励 200 元。</p>
+        </div>
+      </div>
+      <div class="hist-item">
+        <div class="hist-date">某年某月头日</div>
+        <div class="hist-body"><b>大蛇、代盐 33 场并列第一</b>
+          <p>大蛇、代盐 33 场胜场最高并列第一，瓜分 200 元。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div class="brand-mark" style="width:26px;height:26px">
+      <svg viewBox="0 0 24 24" fill="none" style="width:14px;height:14px"><path d="M13.8 2 5 14.2h5.4L8.6 22 18 9.6h-5.5L13.8 2Z" fill="#C8AA6E"></path></svg>
+    </div>
+    <span>极光电竞 · LOL 内战频道</span>
+    <span class="sp"></span>
+    <span class="mono">YY 1455930722</span>
+  </div>
+</footer>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  function $(id) { return document.getElementById(id); }
+
+  var toastTimer = null;
+  function toast(msg, kind) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.className = "on " + (kind || "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = ""; }, 2600);
+  }
+
+  function copyYY() {
+    var yy = $("yyBig").textContent.trim();
+    var done = function () { toast("YY 频道号已复制：" + yy, "ok"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(yy).then(done).catch(fallback);
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = yy; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动记录：" + yy, "err"); }
+      document.body.removeChild(ta);
+    }
+  }
+
+  function initReveal() {
+    var items = document.querySelectorAll(".reveal");
+    if (!("IntersectionObserver" in window)) {
+      for (var i = 0; i < items.length; i++) items[i].classList.add("in");
+      return;
+    }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -8% 0px" });
+    for (var k = 0; k < items.length; k++) io.observe(items[k]);
+  }
+
+  function initMarquee() {
+    var track = $("marquee");
+    if (!track) return;
+    track.innerHTML = track.innerHTML + track.innerHTML;
+  }
+
+  /* ---------- 亮暗主题切换 ---------- */
+  function initTheme() {
+    var btn = $("themeBtn");
+    if (!btn) return;
+    var SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>';
+    var MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>';
+    function sync() {
+      var light = document.documentElement.getAttribute("data-theme") === "light";
+      btn.innerHTML = light ? SUN : MOON;
+      btn.setAttribute("aria-pressed", light ? "true" : "false");
+      btn.setAttribute("title", light ? "切换到暗色" : "切换到亮色");
+    }
+    btn.addEventListener("click", function () {
+      var light = document.documentElement.getAttribute("data-theme") === "light";
+      var next = light ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem("jg_theme", next); } catch (e) {}
+      sync();
+    });
+    sync();
+  }
+
+  function boot() {
+    $("copyYY").addEventListener("click", copyYY);
+    initTheme();
+    initReveal();
+    initMarquee();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

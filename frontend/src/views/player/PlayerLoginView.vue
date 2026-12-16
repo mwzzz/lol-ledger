@@ -76,7 +76,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { playerErrorMessage } from '@/api/playerPortal'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
-import { isPlayerPortalHost } from '@/utils/playerDomain'
+import { isPlayerPortalHost, PLAYER_HOST_PATH } from '@/utils/playerDomain'
 
 const route = useRoute()
 const router = useRouter()
@@ -113,7 +113,7 @@ onMounted(async () => {
     errorMsg.value = ''
     try {
       await playerAuth.loginByToken(token)
-      await router.replace(isPlayerPortalHost() ? '/' : { name: 'player-portal' })
+      await router.replace(isPlayerPortalHost() ? PLAYER_HOST_PATH : { name: 'player-portal' })
       return
     } catch (err) {
       errorMsg.value = playerErrorMessage(err)
