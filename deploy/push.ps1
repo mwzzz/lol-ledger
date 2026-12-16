@@ -12,7 +12,7 @@
 
   .env：默认把本机 backend/.env 合并到服务器 /opt/lol-ledger/.env。
   只覆盖本机存在的键，保留服务器独有键；JWT_SECRET、DB_PATH、DEBUG、
-  CORS_ORIGINS 永不覆盖；合并前自动备份为 data/backups/env-<时间>.bak。
+  CORS_ORIGINS 及 AI_* 配置永不覆盖；合并前自动备份为 data/backups/env-<时间>.bak。
 #>
 param(
     [string]$Server = "root@116.62.242.2",
@@ -36,7 +36,17 @@ $hostOnly = $Server.Split("@")[-1]
 $envMerge = Join-Path $tmp "lol-env.merge"
 $hasEnvMerge = $false
 $localEnv = Join-Path $root "backend\.env"
-$protectedEnvKeys = @("JWT_SECRET", "DB_PATH", "DEBUG", "CORS_ORIGINS")
+$protectedEnvKeys = @(
+    "JWT_SECRET",
+    "DB_PATH",
+    "DEBUG",
+    "CORS_ORIGINS",
+    "AI_ENABLED",
+    "AI_API_KEY",
+    "AI_BASE_URL",
+    "AI_MODEL",
+    "AI_TIMEOUT_SECONDS"
+)
 if (-not $SkipEnv -and (Test-Path -LiteralPath $localEnv)) {
     $kept = foreach ($line in (Get-Content -LiteralPath $localEnv -Encoding UTF8)) {
         $trim = $line.Trim()
@@ -83,6 +93,8 @@ try {
         scp -i $Key -o BatchMode=yes $envMerge "${Server}:/tmp/lol-env.merge"
         if ($LASTEXITCODE -ne 0) { throw "上传 .env 失败" }
         ssh -i $Key -o BatchMode=yes $Server "chmod 600 /tmp/lol-env.merge"
+    } else {
+        ssh -i $Key -o BatchMode=yes $Server "rm -f /tmp/lol-env.merge"
     }
 
     $remote = @'
