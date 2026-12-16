@@ -19,7 +19,11 @@
     <!-- 全局更新日志抽屉 -->
     <el-drawer v-model="app.changelogVisible" title="更新日志" size="min(440px, 92vw)">
       <div class="changelog">
-        <section v-for="entry in CHANGELOG" :key="entry.date" class="log-entry">
+        <section
+          v-for="entry in CHANGELOG"
+          :key="`${entry.date}-${entry.version ?? ''}`"
+          class="log-entry"
+        >
           <div class="log-head">
             <span class="log-date">{{ entry.date }}</span>
             <span v-if="entry.version" class="log-version">{{ entry.version }}</span>

@@ -8,6 +8,7 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/dark.css'
+import './styles/kawaii.css'
 
 import App from './App.vue'
 import router from './router'

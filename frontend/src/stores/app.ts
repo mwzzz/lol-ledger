@@ -4,9 +4,16 @@ import { overviewApi, summaryApi } from '@/api'
 import type { OverviewTodayTotals, SummaryTotals } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { todayText } from '@/utils/datetime'
-import { getThemeMeta, normalizeTheme, THEMES, type ThemeId } from '@/utils/themes'
+import {
+  getThemeMeta,
+  normalizeTheme,
+  THEME_ANNOUNCEMENT_VERSION,
+  THEMES,
+  type ThemeId,
+} from '@/utils/themes'
 
 const THEME_KEY = 'lol_theme'
+const THEME_SEEN_KEY = 'lol_theme_seen_version'
 const SUMMARY_RANGE_KEY = 'lol_summary_range'
 
 const MOMENT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/
@@ -54,6 +61,7 @@ const initialStoredSummaryRange = readSummaryRange()
 export const useAppStore = defineStore('app', {
   state: () => ({
     theme: normalizeTheme(localStorage.getItem(THEME_KEY)) as ThemeId,
+    themeSeenVersion: localStorage.getItem(THEME_SEEN_KEY) ?? '',
     summaryRange: (initialStoredSummaryRange?.range ?? null) as [string, string] | null,
     summaryRangeDay: (initialStoredSummaryRange?.savedDay ?? null) as string | null,
     changelogVisible: false,
@@ -72,7 +80,21 @@ export const useAppStore = defineStore('app', {
     sessionTick: 0,
     playerTick: 0,
   }),
+  getters: {
+    hasUnreadTheme(state): boolean {
+      return state.themeSeenVersion !== THEME_ANNOUNCEMENT_VERSION
+    },
+  },
   actions: {
+    markThemeAnnouncementSeen() {
+      if (this.themeSeenVersion === THEME_ANNOUNCEMENT_VERSION) return
+      this.themeSeenVersion = THEME_ANNOUNCEMENT_VERSION
+      try {
+        localStorage.setItem(THEME_SEEN_KEY, THEME_ANNOUNCEMENT_VERSION)
+      } catch {
+        // ignore storage quota errors
+      }
+    },
     applyTheme() {
       const meta = getThemeMeta(this.theme)
       const root = document.documentElement

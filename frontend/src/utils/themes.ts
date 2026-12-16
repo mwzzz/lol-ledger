@@ -1,4 +1,4 @@
-export type ThemeId = 'dark' | 'light' | 'hextech' | 'warm' | 'cyber'
+export type ThemeId = 'dark' | 'light' | 'warm' | 'kawaii'
 
 export interface ThemeMeta {
   id: ThemeId
@@ -7,9 +7,12 @@ export interface ThemeMeta {
   isDark: boolean
   swatchBg: string
   swatchAccent: string
+  isNew?: boolean
 }
 
 export const DEFAULT_THEME: ThemeId = 'warm'
+/** 每次新增主题时更新此版本号，所有尚未点开过主题菜单的浏览器会自动亮起小红点 */
+export const THEME_ANNOUNCEMENT_VERSION = '2026-12-16-kawaii'
 
 export const THEMES: ThemeMeta[] = [
   {
@@ -29,28 +32,21 @@ export const THEMES: ThemeMeta[] = [
     swatchAccent: '#3b82f6',
   },
   {
+    id: 'kawaii',
+    label: '可爱极简',
+    desc: '暖白粉彩轻弹跳',
+    isDark: false,
+    swatchBg: '#fff7ed',
+    swatchAccent: '#f9a8d4',
+    isNew: true,
+  },
+  {
     id: 'dark',
     label: '暗夜蓝',
     desc: '深色专业终端',
     isDark: true,
     swatchBg: '#0c0f16',
     swatchAccent: '#4f8cff',
-  },
-  {
-    id: 'hextech',
-    label: '海克斯金',
-    desc: 'LOL 经典暗金',
-    isDark: true,
-    swatchBg: '#09111a',
-    swatchAccent: '#c8aa6e',
-  },
-  {
-    id: 'cyber',
-    label: '电竞霓虹紫',
-    desc: '暗紫电竞氛围',
-    isDark: true,
-    swatchBg: '#0f0c1a',
-    swatchAccent: '#a855f7',
   },
 ]
 

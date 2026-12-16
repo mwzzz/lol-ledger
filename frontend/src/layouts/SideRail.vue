@@ -38,11 +38,11 @@
       </el-tooltip>
 
       <ThemePicker placement="right-end">
-        <template #default="{ current }">
+        <template #default="{ current, hasUnread }">
           <button
             type="button"
             class="rail-tool"
-            :title="`切换主题（当前：${current.label}）`"
+            :title="hasUnread ? `发现新主题！点此体验（当前：${current.label}）` : `切换主题（当前：${current.label}）`"
             aria-label="切换主题"
           >
             <span
@@ -51,6 +51,7 @@
                 background: `linear-gradient(135deg, ${current.swatchBg} 50%, ${current.swatchAccent} 50%)`,
               }"
             ></span>
+            <span v-if="hasUnread" class="rail-unread-dot" aria-hidden="true"></span>
           </button>
         </template>
       </ThemePicker>
@@ -282,6 +283,7 @@ async function onUserCommand(command: string) {
 }
 
 .rail-tool {
+  position: relative;
   width: 36px;
   height: 36px;
   border: none;
@@ -298,6 +300,18 @@ async function onUserCommand(command: string) {
 .rail-tool:hover {
   background: var(--app-bg-hover);
   color: var(--app-text-main);
+}
+
+.rail-unread-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 1.5px solid var(--app-bg-rail);
+  pointer-events: none;
 }
 
 .rail-avatar {

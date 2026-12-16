@@ -1,0 +1,661 @@
+/* 可爱极简（StyleKit kawaii-minimal）浅色主题
+ * 规范要点：
+ * - 暖白底 #fff7ed + 纯白卡片 #ffffff + 粉洗强调 rgba(249,168,212,0.14)
+ * - 粉彩配色：Pink #f9a8d4 / Deep Pink #f47abd / Lavender #a78bfa / Sky #67e8f9 / Butter #fde68a
+ * - 全圆角按钮/单行输入框（999px）、大圆角卡片（24px）与面板（32px）
+ * - 招牌弹跳曲线：200ms cubic-bezier(0.34, 1.56, 0.64, 1)（hover scale 1.05 / active scale 0.95）
+ * - 柔和粉色阴影、圆润字体、字重 <= 700、严禁深色/霓虹/粗黑边框/锐利直角
+ */
+
+html[data-theme='kawaii'] {
+  color-scheme: light;
+
+  /* Element Plus 变量映射 */
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #fff7ed;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color: #fff1f5;
+  --el-fill-color-light: #fff5f8;
+  --el-fill-color-lighter: #fff9fb;
+  --el-fill-color-dark: #fce7f3;
+
+  --el-border-color: #fbcfe8;
+  --el-border-color-light: #fce7f3;
+  --el-border-color-lighter: #fdf2f8;
+  --el-border-color-extra-light: #fff7ed;
+
+  --el-text-color-primary: #57534e;
+  --el-text-color-regular: #57534e;
+  --el-text-color-secondary: #78716c;
+  --el-text-color-placeholder: rgba(244, 122, 189, 0.68);
+  --el-text-color-disabled: #c7bfb9;
+
+  --el-color-primary: #f47abd;
+  --el-color-primary-light-3: #f9a8d4;
+  --el-color-primary-light-5: #fbcfe8;
+  --el-color-primary-light-7: #fce7f3;
+  --el-color-primary-light-8: #fdf2f8;
+  --el-color-primary-light-9: #fff5f8;
+  --el-color-primary-dark-2: #e660a8;
+
+  --el-color-success: #0d9488;
+  --el-color-warning: #d97706;
+  --el-color-danger: #f43f5e;
+  --el-color-error: #f43f5e;
+  --el-color-info: #a78bfa;
+
+  --el-border-radius-base: 20px;
+  --el-border-radius-small: 14px;
+  --el-border-radius-round: 999px;
+
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-expanded-cell-bg-color: transparent;
+  --el-table-header-bg-color: #fff5f8;
+  --el-table-header-text-color: #78716c;
+  --el-table-border-color: #fce7f3;
+  --el-table-row-hover-bg-color: rgba(249, 168, 212, 0.09);
+  --el-table-text-color: #57534e;
+  --el-table-current-row-bg-color: rgba(249, 168, 212, 0.16);
+
+  --el-dialog-bg-color: #ffffff;
+  --el-popover-bg-color: #ffffff;
+  --el-mask-color: rgba(87, 83, 78, 0.22);
+  --el-box-shadow-light: var(--kawaii-shadow);
+  --el-box-shadow: var(--kawaii-shadow-hover);
+}
+
+/* 圆润无衬线字体与舒适行高（优先本地圆体，避免外链字体拖慢首屏） */
+html[data-theme='kawaii'] body {
+  background: #fff7ed;
+  color: #57534e;
+  font-family:
+    'Nunito', ui-rounded, 'Hiragino Maru Gothic ProN', 'PingFang SC', 'Segoe UI',
+    'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  line-height: 1.65;
+}
+
+html[data-theme='kawaii'] .page-title,
+html[data-theme='kawaii'] .el-dialog__title,
+html[data-theme='kawaii'] .section-title {
+  color: #57534e;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* 键盘焦点（排除输入控件内层，外层 wrapper 已有圆角聚焦柔环） */
+html[data-theme='kawaii'] button:focus-visible,
+html[data-theme='kawaii'] a:focus-visible,
+html[data-theme='kawaii'] [tabindex]:not(input):not(textarea):not(.el-input__inner):focus-visible {
+  outline: 2px solid #f47abd;
+  outline-offset: 2px;
+}
+
+html[data-theme='kawaii'] .el-input__inner:focus,
+html[data-theme='kawaii'] .el-input__inner:focus-visible,
+html[data-theme='kawaii'] .el-select__input:focus,
+html[data-theme='kawaii'] .el-select__input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* ========== 壳层：侧栏 / 顶栏 / 底部导航 ========== */
+html[data-theme='kawaii'] .side-rail {
+  background: #ffffff;
+  border-right: 1px solid #fbcfe8;
+  box-shadow: 4px 0 16px rgba(249, 168, 212, 0.12);
+}
+
+/* Gentle Avatar：全圆 + hover 旋转 6 度并放大 1.08 */
+html[data-theme='kawaii'] .rail-brand,
+html[data-theme='kawaii'] .brand-badge {
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f9a8d4, #f47abd);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(249, 168, 212, 0.3);
+  transition: transform 200ms var(--kawaii-bounce), box-shadow 200ms ease;
+}
+
+html[data-theme='kawaii'] .rail-brand:hover,
+html[data-theme='kawaii'] .brand-badge:hover {
+  transform: rotate(6deg) scale(1.08);
+  box-shadow: 0 8px 20px rgba(249, 168, 212, 0.38);
+}
+
+html[data-theme='kawaii'] .rail-item {
+  border-radius: 18px;
+  color: #78716c;
+  transition:
+    transform 200ms var(--kawaii-bounce),
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+html[data-theme='kawaii'] .rail-item:hover {
+  background: rgba(249, 168, 212, 0.12);
+  color: #57534e;
+  transform: scale(1.04);
+}
+
+html[data-theme='kawaii'] .rail-item.active {
+  background: rgba(249, 168, 212, 0.18);
+  border-color: #fbcfe8;
+  color: #e660a8;
+}
+
+html[data-theme='kawaii'] .rail-item.active::before {
+  background: #f47abd;
+  border-radius: 999px;
+}
+
+html[data-theme='kawaii'] .rail-badge {
+  background: #a78bfa;
+  color: #ffffff;
+}
+
+html[data-theme='kawaii'] .rail-tool {
+  border-radius: 999px;
+  transition: transform 200ms var(--kawaii-bounce), background-color 180ms ease, color 180ms ease;
+}
+
+html[data-theme='kawaii'] .rail-tool:hover {
+  background: rgba(249, 168, 212, 0.16);
+  color: #f47abd;
+  transform: scale(1.06);
+}
+
+html[data-theme='kawaii'] .rail-avatar,
+html[data-theme='kawaii'] .m-avatar {
+  border-radius: 999px;
+  background: rgba(249, 168, 212, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  color: #e660a8;
+  box-shadow: 0 3px 10px rgba(249, 168, 212, 0.2);
+  transition: transform 200ms var(--kawaii-bounce), box-shadow 200ms ease;
+}
+
+html[data-theme='kawaii'] .rail-avatar:hover,
+html[data-theme='kawaii'] .m-avatar:hover {
+  transform: rotate(6deg) scale(1.08);
+  border-color: #f9a8d4;
+  box-shadow: 0 6px 16px rgba(249, 168, 212, 0.3);
+}
+
+html[data-theme='kawaii'] .pos-header {
+  background: rgba(255, 255, 255, 0.88);
+  border-bottom: 1px solid #fbcfe8;
+  backdrop-filter: blur(10px);
+}
+
+html[data-theme='kawaii'] .bottom-nav {
+  background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid #fbcfe8;
+  box-shadow: 0 -4px 16px rgba(249, 168, 212, 0.12);
+}
+
+html[data-theme='kawaii'] .bottom-item {
+  border-radius: 999px;
+}
+
+html[data-theme='kawaii'] .hint-chip,
+html[data-theme='kawaii'] .theme-pill,
+html[data-theme='kawaii'] .clock-btn,
+html[data-theme='kawaii'] .my-shift-pill {
+  border-radius: 999px;
+  border: 1px solid #fbcfe8;
+  transition:
+    transform 200ms var(--kawaii-bounce),
+    box-shadow 200ms ease,
+    border-color 180ms ease;
+}
+
+html[data-theme='kawaii'] .hint-chip:hover,
+html[data-theme='kawaii'] .theme-pill:hover,
+html[data-theme='kawaii'] .clock-btn:hover {
+  border-color: #f9a8d4;
+  box-shadow: var(--kawaii-shadow);
+  transform: scale(1.04);
+}
+
+html[data-theme='kawaii'] .hint-chip:active,
+html[data-theme='kawaii'] .theme-pill:active,
+html[data-theme='kawaii'] .clock-btn:active {
+  transform: scale(0.95);
+}
+
+html[data-theme='kawaii'] .pos-kbd {
+  border-radius: 999px;
+  border-color: #fbcfe8;
+  background: #fff5f8;
+  color: #e660a8;
+}
+
+/* ========== Soft Card：白底、24px 大圆角、1px 粉 200 描边、柔和粉影 ========== */
+html[data-theme='kawaii'] .panel,
+html[data-theme='kawaii'] .el-card {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  border-radius: 24px;
+  box-shadow: var(--kawaii-shadow);
+  transition: transform 200ms var(--kawaii-bounce), box-shadow 200ms ease;
+}
+
+html[data-theme='kawaii'] .el-card__header {
+  border-bottom: 1px solid #fce7f3;
+}
+
+html[data-theme='kawaii'] .tool-card,
+html[data-theme='kawaii'] .kpi-card,
+html[data-theme='kawaii'] .stat-card,
+html[data-theme='kawaii'] .summary-card,
+html[data-theme='kawaii'] .cf-card {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  border-radius: 24px;
+  box-shadow: var(--kawaii-shadow);
+  transition: transform 200ms var(--kawaii-bounce), box-shadow 200ms ease;
+}
+
+/* 保留押金不足等警报卡片的奶油黄（Butter）温柔高亮 */
+html[data-theme='kawaii'] .kpi-card.alert {
+  background: rgba(253, 230, 138, 0.32);
+  border-color: #fcd34d;
+}
+
+html[data-theme='kawaii'] .tool-card:hover,
+html[data-theme='kawaii'] .kpi-card.clickable:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--kawaii-shadow-hover);
+}
+
+html[data-theme='kawaii'] .handover-box {
+  border-radius: 18px;
+  border-color: #fbcfe8;
+  background: #fff5f8;
+}
+
+html[data-theme='kawaii'] .el-dialog {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  border-radius: 28px;
+  box-shadow: var(--kawaii-shadow-hover);
+}
+
+html[data-theme='kawaii'] .el-drawer {
+  background: #fff7ed;
+  border-left: 1px solid #fbcfe8;
+}
+
+html[data-theme='kawaii'] .el-message-box {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  border-radius: 24px;
+  box-shadow: var(--kawaii-shadow-hover);
+}
+
+html[data-theme='kawaii'] .el-popper.is-light,
+html[data-theme='kawaii'] .el-dropdown__popper.el-popper,
+html[data-theme='kawaii'] .el-select__popper.el-popper,
+html[data-theme='kawaii'] .el-picker__popper.el-popper {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  border-radius: 20px;
+  box-shadow: var(--kawaii-shadow-hover);
+}
+
+html[data-theme='kawaii'] .el-dropdown-menu {
+  border-radius: 20px;
+  padding: 6px;
+}
+
+html[data-theme='kawaii'] .el-dropdown-menu__item {
+  border-radius: 999px;
+  color: #57534e;
+}
+
+html[data-theme='kawaii'] .el-dropdown-menu__item:hover,
+html[data-theme='kawaii'] .el-dropdown-menu__item.is-selected {
+  background: rgba(249, 168, 212, 0.16);
+  color: #e660a8;
+}
+
+/* ========== Bouncy Button：999px 全圆角 + 弹跳曲线 ========== */
+html[data-theme='kawaii'] .el-button:not(.is-link):not(.is-text) {
+  border-radius: 999px;
+  font-weight: 500;
+  transition:
+    transform 200ms var(--kawaii-bounce),
+    box-shadow 200ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+html[data-theme='kawaii'] .el-button:not(.is-link):not(.is-text):hover:not(.is-disabled) {
+  transform: scale(1.05);
+}
+
+html[data-theme='kawaii'] .el-button:not(.is-link):not(.is-text):active:not(.is-disabled) {
+  transform: scale(0.95);
+}
+
+/* 密集表格与小尺寸按钮收敛弹跳幅度，避免相邻按钮碰撞抖动 */
+html[data-theme='kawaii'] .el-button--small:not(.is-link):not(.is-text):hover:not(.is-disabled),
+html[data-theme='kawaii'] .el-table .el-button:not(.is-link):not(.is-text):hover:not(.is-disabled) {
+  transform: scale(1.02);
+}
+
+html[data-theme='kawaii'] .el-button--small:not(.is-link):not(.is-text):active:not(.is-disabled),
+html[data-theme='kawaii'] .el-table .el-button:not(.is-link):not(.is-text):active:not(.is-disabled) {
+  transform: scale(0.97);
+}
+
+html[data-theme='kawaii'] .el-button--default {
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+  color: #57534e;
+  box-shadow: 0 2px 8px rgba(249, 168, 212, 0.12);
+}
+
+html[data-theme='kawaii'] .el-button--default:hover:not(.is-disabled) {
+  background: #fff5f8;
+  border-color: #f9a8d4;
+  color: #e660a8;
+  box-shadow: var(--kawaii-shadow);
+}
+
+/* 主按钮用更清晰的深粉渐变，兼顾粉彩可爱感与白字高可读性 */
+html[data-theme='kawaii'] .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
+  background: linear-gradient(135deg, #f792c8, #f47abd);
+  border: none;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(244, 122, 189, 0.3);
+}
+
+html[data-theme='kawaii']
+  .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover:not(.is-disabled) {
+  background: linear-gradient(135deg, #f47abd, #ec5fa9);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(244, 122, 189, 0.38);
+}
+
+html[data-theme='kawaii'] .el-button--primary.is-plain {
+  background: rgba(249, 168, 212, 0.16);
+  border: 1px solid #fbcfe8;
+  color: #e660a8;
+}
+
+html[data-theme='kawaii'] .el-button--primary.is-plain:hover:not(.is-disabled) {
+  background: #f47abd;
+  border-color: #f47abd;
+  color: #ffffff;
+}
+
+html[data-theme='kawaii'] .el-button--info:not(.is-link):not(.is-text):not(.is-plain) {
+  background: #a78bfa;
+  border: none;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(167, 139, 250, 0.24);
+}
+
+html[data-theme='kawaii'] .el-button.is-disabled,
+html[data-theme='kawaii'] .el-button.is-disabled:hover {
+  transform: none !important;
+  box-shadow: none !important;
+  opacity: 0.55;
+}
+
+/* 收银台玩家列表专属操作按钮与段位胶囊（消除 4px/6px 锐利小方角） */
+html[data-theme='kawaii'] .pos-search-box {
+  border-radius: 999px;
+  border-color: #fbcfe8;
+  background: #ffffff;
+}
+
+html[data-theme='kawaii'] .pos-search-box:focus-within {
+  border-color: #f9a8d4;
+  box-shadow: 0 0 0 3px rgba(249, 168, 212, 0.24);
+}
+
+html[data-theme='kawaii'] .ps-input::placeholder {
+  color: rgba(244, 122, 189, 0.65);
+}
+
+html[data-theme='kawaii'] .cash-btn {
+  border-radius: 999px;
+  border-color: #fbcfe8;
+  background: #ffffff;
+  color: #57534e;
+  transition:
+    transform 200ms var(--kawaii-bounce),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+html[data-theme='kawaii'] .cash-btn:hover {
+  transform: scale(1.04);
+  border-color: #f9a8d4;
+  background: #fff5f8;
+  color: #e660a8;
+}
+
+html[data-theme='kawaii'] .cash-btn:active {
+  transform: scale(0.95);
+}
+
+html[data-theme='kawaii'] .cash-btn.add {
+  border-color: rgba(103, 232, 249, 0.75);
+  background: rgba(103, 232, 249, 0.22);
+  color: #0e7490;
+}
+
+html[data-theme='kawaii'] .cash-btn.add:hover {
+  border-color: #22d3ee;
+  background: rgba(103, 232, 249, 0.34);
+  color: #0e7490;
+}
+
+html[data-theme='kawaii'] .p-rank {
+  border-radius: 999px;
+  padding: 1px 8px;
+  border: none;
+  background: rgba(167, 139, 250, 0.14);
+  color: #6d28d9;
+}
+
+/* 收银弹窗快捷金额按钮圆润胶囊化 */
+html[data-theme='kawaii'] .preset-chip {
+  border-radius: 999px;
+  border-color: #fbcfe8;
+  background: #ffffff;
+  transition:
+    transform 200ms var(--kawaii-bounce),
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+html[data-theme='kawaii'] .preset-chip:hover {
+  transform: scale(1.04);
+  border-color: #f9a8d4;
+  background: #fff5f8;
+  box-shadow: 0 3px 10px rgba(249, 168, 212, 0.2);
+}
+
+html[data-theme='kawaii'] .preset-chip:active {
+  transform: scale(0.95);
+}
+
+html[data-theme='kawaii'] .preset-chip.active {
+  border-color: #f47abd;
+  background: rgba(249, 168, 212, 0.2);
+  color: #e660a8;
+}
+
+/* ========== Pill Input：白底、999px 全圆角、1px 粉 200 描边 ========== */
+html[data-theme='kawaii'] .el-input__wrapper,
+html[data-theme='kawaii'] .el-select__wrapper {
+  background-color: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px #fbcfe8 inset;
+  transition: box-shadow 180ms ease;
+}
+
+/* 日期范围选择器、多行文本域用柔和 20px 圆角，避免换行或宽控件边缘截断 */
+html[data-theme='kawaii'] .el-date-editor--datetimerange.el-input__wrapper,
+html[data-theme='kawaii'] .el-date-editor--daterange.el-input__wrapper,
+html[data-theme='kawaii'] .el-textarea__inner {
+  background-color: #ffffff;
+  border-radius: 20px;
+  box-shadow: 0 0 0 1px #fbcfe8 inset;
+  transition: box-shadow 180ms ease;
+}
+
+/* 数字输入框裁切两侧加减按钮，消除直角露边 */
+html[data-theme='kawaii'] .el-input-number {
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+html[data-theme='kawaii'] .el-input-number__decrease,
+html[data-theme='kawaii'] .el-input-number__increase {
+  background: #fff5f8;
+  border-color: #fce7f3;
+  color: #e660a8;
+}
+
+html[data-theme='kawaii'] .el-input__wrapper:hover,
+html[data-theme='kawaii'] .el-select__wrapper:hover,
+html[data-theme='kawaii'] .el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px #f9a8d4 inset;
+}
+
+html[data-theme='kawaii'] .el-input__wrapper.is-focus,
+html[data-theme='kawaii'] .el-select__wrapper.is-focused,
+html[data-theme='kawaii'] .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px #f9a8d4 inset, 0 0 0 3px rgba(249, 168, 212, 0.24);
+}
+
+/* ========== Pastel Chip & Segmented & Switch ========== */
+html[data-theme='kawaii'] .el-tag {
+  border: none;
+  border-radius: 999px;
+  font-weight: 500;
+  padding: 0 12px;
+  background: rgba(249, 168, 212, 0.16);
+  color: #57534e;
+}
+
+html[data-theme='kawaii'] .el-tag--primary {
+  background: rgba(249, 168, 212, 0.2);
+  color: #db4d9b;
+}
+
+html[data-theme='kawaii'] .el-tag--info {
+  background: rgba(167, 139, 250, 0.16);
+  color: #6d28d9;
+}
+
+html[data-theme='kawaii'] .el-tag--success {
+  background: rgba(103, 232, 249, 0.24);
+  color: #0e7490;
+}
+
+html[data-theme='kawaii'] .el-tag--warning {
+  background: rgba(253, 230, 138, 0.42);
+  color: #92400e;
+}
+
+html[data-theme='kawaii'] .el-tag--danger {
+  background: rgba(244, 63, 94, 0.13);
+  color: #be123c;
+}
+
+html[data-theme='kawaii'] .dim-tag {
+  border: none;
+  border-radius: 999px;
+  background: rgba(167, 139, 250, 0.14);
+  color: #6d28d9;
+  padding: 0 10px;
+}
+
+html[data-theme='kawaii'] .pos-seg {
+  border-radius: 999px;
+  background: #fff1f5;
+  border: 1px solid #fbcfe8;
+  padding: 3px;
+}
+
+html[data-theme='kawaii'] .pos-seg-btn {
+  border-radius: 999px;
+  color: #78716c;
+}
+
+html[data-theme='kawaii'] .pos-seg-btn.active {
+  background: #ffffff;
+  color: #e660a8;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(249, 168, 212, 0.22);
+}
+
+html[data-theme='kawaii'] .el-switch.is-checked .el-switch__core {
+  background-color: #f47abd;
+  border-color: #f47abd;
+}
+
+/* ========== 表格、Tabs、分页 ========== */
+html[data-theme='kawaii'] .el-table {
+  --el-table-border-color: #fce7f3;
+}
+
+html[data-theme='kawaii'] .el-table__inner-wrapper::before {
+  display: none;
+}
+
+html[data-theme='kawaii'] .el-tabs__active-bar {
+  background-color: #f47abd;
+  height: 3px;
+  border-radius: 999px;
+}
+
+html[data-theme='kawaii'] .el-tabs__item.is-active {
+  color: #e660a8;
+  font-weight: 600;
+}
+
+html[data-theme='kawaii'] .el-pagination .el-pager li,
+html[data-theme='kawaii'] .el-pagination button {
+  border-radius: 999px;
+}
+
+html[data-theme='kawaii'] .el-pagination .el-pager li.is-active {
+  background: #f47abd;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* 减少动态效果 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme='kawaii'] *,
+  html[data-theme='kawaii'] *::before,
+  html[data-theme='kawaii'] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  html[data-theme='kawaii'] .el-button:hover,
+  html[data-theme='kawaii'] .el-button:active,
+  html[data-theme='kawaii'] .cash-btn:hover,
+  html[data-theme='kawaii'] .cash-btn:active,
+  html[data-theme='kawaii'] .tool-card:hover,
+  html[data-theme='kawaii'] .kpi-card.clickable:hover,
+  html[data-theme='kawaii'] .rail-brand:hover,
+  html[data-theme='kawaii'] .brand-badge:hover,
+  html[data-theme='kawaii'] .rail-avatar:hover,
+  html[data-theme='kawaii'] .rail-item:hover {
+    transform: none !important;
+  }
+}

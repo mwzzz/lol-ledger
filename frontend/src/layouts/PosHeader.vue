@@ -118,9 +118,15 @@
       </div>
 
       <!-- 移动端账号菜单（桌面端在左侧 SideRail 底部） -->
-      <el-dropdown trigger="click" class="mobile-user mobile-only" @command="onMobileCommand">
+      <el-dropdown
+        trigger="click"
+        class="mobile-user mobile-only"
+        @command="onMobileCommand"
+        @visible-change="(v: boolean) => v && app.markThemeAnnouncementSeen()"
+      >
         <button type="button" class="m-avatar">
           {{ (auth.displayName || '用').slice(0, 1) }}
+          <span v-if="app.hasUnreadTheme" class="m-unread-dot" aria-hidden="true"></span>
         </button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -140,6 +146,7 @@
                   }"
                 ></span>
                 <span>{{ item.label }}</span>
+                <span v-if="item.isNew" class="m-theme-new">NEW</span>
                 <span v-if="app.theme === item.id" class="m-theme-active">✓</span>
               </span>
             </el-dropdown-item>
@@ -434,6 +441,7 @@ async function onMobileCommand(cmd: string) {
 }
 
 .m-avatar {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -464,6 +472,31 @@ async function onMobileCommand(cmd: string) {
   margin-left: auto;
   color: var(--app-primary);
   font-weight: 700;
+}
+
+.m-unread-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 1.5px solid var(--app-bg-panel);
+  pointer-events: none;
+}
+
+.m-theme-new {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 @media (max-width: 768px) {
