@@ -12,6 +12,18 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-12-16',
+    version: '新增「吉卜力·森野」主题',
+    groups: [
+      {
+        title: '系统主题',
+        items: [
+          '新增吉卜力风浅色主题：奶油纸张、森林绿与暖阳黄配色，搭配手绘感天空草地背景、叶片点缀和柔和圆角，覆盖登录、看板、玩家库、账本、弹窗与移动端。',
+        ],
+      },
+    ],
+  },
+  {
+    date: '2026-12-16',
     version: '新增「可爱极简」主题 + 主题精简',
     groups: [
       {

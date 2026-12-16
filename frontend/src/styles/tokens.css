@@ -1,4 +1,4 @@
-/* 全站 POS 设计令牌：4 套主题（暖纸护眼 / 清爽白 / 可爱极简 / 暗夜蓝） */
+/* 全站 POS 设计令牌：5 套主题（暖纸护眼 / 清爽白 / 可爱极简 / 吉卜力·森野 / 暗夜蓝） */
 :root {
   --app-bg-canvas: #f3f5fa;
   --app-bg-page: #f3f5fa;
@@ -148,4 +148,46 @@ html[data-theme='kawaii'] {
   --app-radius-sm: 18px;
   --app-radius-md: 24px;
   --app-radius-lg: 32px;
+}
+
+html[data-theme='ghibli'] {
+  --ghibli-forest: #52754f;
+  --ghibli-moss: #7f9567;
+  --ghibli-sun: #e6b85c;
+  --ghibli-paper: #fffaf0;
+  --ghibli-ink: #35463a;
+  --ghibli-shadow: 0 3px 0 rgba(255, 255, 255, 0.56), 0 10px 26px rgba(74, 83, 55, 0.09);
+  --ghibli-shadow-hover: 0 4px 0 rgba(255, 255, 255, 0.64), 0 14px 32px rgba(74, 83, 55, 0.14);
+
+  --app-bg-canvas: #edf0df;
+  --app-bg-page: #edf0df;
+  --app-bg-rail: #f8f2df;
+  --app-bg-panel: #fffaf0;
+  --app-bg-panel-glass: rgba(255, 250, 240, 0.9);
+  --app-bg-elevated: #fffdf6;
+  --app-bg-subtle: #eef0df;
+  --app-bg-hover: #e8edda;
+  --app-bg-active: #dfe9d2;
+  --app-border: #d6d8bd;
+  --app-border-strong: #b8bea0;
+  --app-text-main: #35463a;
+  --app-text-muted: #6c7663;
+  --app-text-faint: #99a08b;
+  --app-primary: #52754f;
+  --app-primary-hover: #3e6242;
+  --app-on-primary: #fffdf4;
+  --app-brand-gradient: linear-gradient(135deg, #809a68, #466d4d);
+  --app-primary-soft: rgba(82, 117, 79, 0.12);
+  --app-primary-ring: rgba(82, 117, 79, 0.24);
+  --app-danger-soft: rgba(180, 83, 66, 0.1);
+  --app-warning-soft: rgba(211, 157, 54, 0.15);
+  --app-success-soft: rgba(74, 128, 86, 0.13);
+  --app-panel-shadow: var(--ghibli-shadow);
+  --app-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --app-shadow: var(--ghibli-shadow-hover);
+
+  --app-radius-xs: 8px;
+  --app-radius-sm: 11px;
+  --app-radius-md: 17px;
+  --app-radius-lg: 24px;
 }

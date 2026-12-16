@@ -1,4 +1,4 @@
-export type ThemeId = 'dark' | 'light' | 'warm' | 'kawaii'
+export type ThemeId = 'dark' | 'light' | 'warm' | 'kawaii' | 'ghibli'
 
 export interface ThemeMeta {
   id: ThemeId
@@ -12,7 +12,7 @@ export interface ThemeMeta {
 
 export const DEFAULT_THEME: ThemeId = 'warm'
 /** 每次新增主题时更新此版本号，所有尚未点开过主题菜单的浏览器会自动亮起小红点 */
-export const THEME_ANNOUNCEMENT_VERSION = '2026-12-16-kawaii'
+export const THEME_ANNOUNCEMENT_VERSION = '2026-12-16-ghibli'
 
 export const THEMES: ThemeMeta[] = [
   {
@@ -38,6 +38,14 @@ export const THEMES: ThemeMeta[] = [
     isDark: false,
     swatchBg: '#fff7ed',
     swatchAccent: '#f9a8d4',
+  },
+  {
+    id: 'ghibli',
+    label: '吉卜力·森野',
+    desc: '奶油纸感与草木青',
+    isDark: false,
+    swatchBg: '#f7f0dc',
+    swatchAccent: '#587b52',
     isNew: true,
   },
   {

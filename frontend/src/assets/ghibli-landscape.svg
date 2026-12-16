@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 560" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="800" y1="0" x2="800" y2="560" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#CFE5DF"/>
+      <stop offset="0.58" stop-color="#E9EDCF"/>
+      <stop offset="1" stop-color="#F6E9C9"/>
+    </linearGradient>
+    <linearGradient id="farHill" x1="800" y1="238" x2="800" y2="466" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A8C3A4"/>
+      <stop offset="1" stop-color="#C5D1A5"/>
+    </linearGradient>
+    <linearGradient id="middleHill" x1="800" y1="322" x2="800" y2="540" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8EAC7E"/>
+      <stop offset="1" stop-color="#B8C68D"/>
+    </linearGradient>
+    <linearGradient id="nearHill" x1="800" y1="390" x2="800" y2="560" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#78966B"/>
+      <stop offset="1" stop-color="#9DB27A"/>
+    </linearGradient>
+    <linearGradient id="path" x1="1130" y1="350" x2="940" y2="560" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E9D8A8"/>
+      <stop offset="1" stop-color="#F2E2B9"/>
+    </linearGradient>
+    <radialGradient id="sunGlow">
+      <stop stop-color="#FFF5C9" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FFF5C9" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-30%" width="140%" height="160%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <filter id="paint" x="-4%" y="-8%" width="108%" height="116%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.025" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.72" numOctaves="3" seed="12" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.055"/>
+      </feComponentTransfer>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#grain)">
+    <path d="M0 0H1600V560H0V0Z" fill="url(#sky)"/>
+    <ellipse cx="1268" cy="118" rx="150" ry="142" fill="url(#sunGlow)"/>
+    <circle cx="1268" cy="118" r="47" fill="#F4D98C" opacity="0.82"/>
+
+    <g fill="#FFFDF2" opacity="0.84" filter="url(#paint)">
+      <path d="M105 151C119 119 150 111 174 126C186 91 225 78 254 99C278 77 320 88 329 121C362 112 389 130 394 154C336 170 164 174 105 151Z"/>
+      <path d="M554 92C565 67 589 60 611 72C627 39 671 38 688 69C714 51 749 63 755 91C782 83 807 96 814 116C745 128 615 124 554 92Z"/>
+      <path d="M1030 189C1041 162 1068 155 1089 168C1101 137 1138 129 1163 151C1189 131 1225 146 1230 174C1257 165 1284 180 1289 202C1227 216 1091 214 1030 189Z"/>
+    </g>
+    <g fill="#FFFFFF" opacity="0.35" filter="url(#soft)">
+      <ellipse cx="245" cy="162" rx="157" ry="21"/>
+      <ellipse cx="682" cy="118" rx="131" ry="17"/>
+      <ellipse cx="1160" cy="207" rx="127" ry="15"/>
+    </g>
+
+    <g filter="url(#paint)">
+      <path d="M0 337L110 273L174 302L303 196L407 281L506 226L626 319L738 253L847 318L975 221L1070 284L1182 205L1302 291L1408 237L1600 332V456H0V337Z" fill="#A5BDB0" opacity="0.55"/>
+      <path d="M0 357C127 303 212 295 326 319C443 344 485 286 613 289C746 292 788 350 918 325C1048 300 1131 269 1257 297C1390 327 1474 291 1600 277V468H0V357Z" fill="url(#farHill)"/>
+      <path d="M0 390C128 348 224 363 329 391C439 421 558 342 690 347C822 352 865 409 1001 379C1128 351 1218 315 1346 350C1450 378 1524 353 1600 339V501H0V390Z" fill="url(#middleHill)"/>
+      <path d="M0 448C141 397 267 407 383 445C502 484 607 409 743 413C887 417 932 480 1071 438C1220 393 1330 393 1450 430C1510 449 1558 446 1600 430V560H0V448Z" fill="url(#nearHill)"/>
+    </g>
+
+    <g opacity="0.55" fill="#6F9275">
+      <path d="M75 351L92 292L109 351H75Z"/>
+      <path d="M112 350L132 276L151 350H112Z"/>
+      <path d="M148 352L164 302L182 352H148Z"/>
+      <path d="M1402 340L1422 270L1442 340H1402Z"/>
+      <path d="M1440 342L1465 251L1488 342H1440Z"/>
+      <path d="M1485 346L1503 285L1522 346H1485Z"/>
+    </g>
+
+    <g transform="translate(1128 283)">
+      <path d="M15 79H127V143H15V79Z" fill="#F1E4C3"/>
+      <path d="M0 83L60 31L144 82L132 91L61 51L13 94L0 83Z" fill="#A66E52"/>
+      <path d="M12 81L61 42L133 82" stroke="#805844" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M89 45V17H108V59" fill="#D7C6A2"/>
+      <path d="M86 17H111" stroke="#8C6B52" stroke-width="5" stroke-linecap="round"/>
+      <path d="M55 143V101C55 91 63 85 72 85C81 85 89 91 89 101V143H55Z" fill="#6E8061"/>
+      <path d="M24 96H45V116H24V96ZM101 96H120V116H101V96Z" fill="#9FC1BB"/>
+      <path d="M34 96V116M24 106H45M110 96V116M101 106H120" stroke="#F8F0D8" stroke-width="3"/>
+      <circle cx="79" cy="115" r="2.5" fill="#E9CF83"/>
+      <path d="M5 143C21 127 39 132 50 143H5ZM91 143C109 124 136 128 150 143H91Z" fill="#6F8E61"/>
+    </g>
+
+    <path d="M1197 423C1157 442 1101 451 1075 471C1038 499 1071 524 1002 560H1145C1189 524 1147 502 1167 477C1184 456 1212 445 1232 428L1197 423Z" fill="url(#path)" opacity="0.92"/>
+    <path d="M1198 426C1159 449 1112 452 1088 473" stroke="#F8EBC9" stroke-width="4" stroke-linecap="round" opacity="0.65"/>
+
+    <g fill="#557A58" opacity="0.88" filter="url(#paint)">
+      <path d="M0 403C27 382 49 387 64 404C77 371 119 369 137 399C161 378 199 390 203 421C150 438 61 440 0 430V403Z"/>
+      <path d="M1352 409C1370 381 1407 382 1423 407C1444 375 1487 383 1497 415C1528 389 1571 402 1600 428V463C1527 466 1414 452 1352 439V409Z"/>
+    </g>
+    <g fill="#87A56E" opacity="0.85">
+      <ellipse cx="61" cy="411" rx="48" ry="25"/>
+      <ellipse cx="152" cy="416" rx="50" ry="24"/>
+      <ellipse cx="1430" cy="421" rx="60" ry="26"/>
+      <ellipse cx="1540" cy="432" rx="65" ry="27"/>
+    </g>
+
+    <g stroke-linecap="round">
+      <g stroke="#5F8158" stroke-width="3" opacity="0.72">
+        <path d="M250 492L246 475M250 486L260 477M391 518L388 500M390 509L399 501M684 484L681 468M682 476L691 469M1308 502L1311 481M1310 491L1320 483M1458 526L1454 505M1455 514L1466 506"/>
+      </g>
+      <g fill="#F6E7A9">
+        <circle cx="246" cy="474" r="4"/><circle cx="260" cy="476" r="3.5"/>
+        <circle cx="388" cy="499" r="4"/><circle cx="399" cy="500" r="3"/>
+        <circle cx="681" cy="467" r="4"/><circle cx="691" cy="468" r="3"/>
+        <circle cx="1311" cy="480" r="4"/><circle cx="1320" cy="482" r="3.5"/>
+        <circle cx="1454" cy="504" r="4"/><circle cx="1466" cy="505" r="3"/>
+      </g>
+      <g fill="#F7F1DA" opacity="0.95">
+        <circle cx="307" cy="474" r="3"/><circle cx="319" cy="481" r="2.5"/>
+        <circle cx="581" cy="514" r="3"/><circle cx="595" cy="506" r="2.5"/>
+        <circle cx="1270" cy="528" r="3"/><circle cx="1280" cy="517" r="2.5"/>
+      </g>
+    </g>
+
+    <g stroke="#637D68" stroke-width="3" stroke-linecap="round" opacity="0.55">
+      <path d="M845 161Q854 151 863 161Q872 151 881 161"/>
+      <path d="M913 119Q921 111 929 119Q937 111 945 119"/>
+    </g>
+  </g>
+</svg>
