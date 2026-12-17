@@ -302,7 +302,7 @@ def list_wall(
     *,
     q: str = "",
 ) -> dict:
-    """全员 ID 墙：本店所有未删除、非黑名单玩家，按评论总数降序，供前端按数量渲染颜色由深到浅。"""
+    """全员 ID 墙：本店所有未删除、非黑名单玩家，先按评论总数降序、同评论数（含无评论）按总局数降序。"""
     conds = [
         Player.merchant_id == merchant_id,
         Player.deleted_at.is_(None),
@@ -341,7 +341,15 @@ def list_wall(
         }
         for p in players
     ]
-    items.sort(key=lambda item: (-item["comment_count"], item["game_id"], item["id"]))
+    games_by_id = {int(p.id): int(p.games_played or 0) for p in players}
+    items.sort(
+        key=lambda item: (
+            -item["comment_count"],
+            -games_by_id[item["id"]],
+            item["game_id"],
+            item["id"],
+        )
+    )
     max_count = max((item["comment_count"] for item in items), default=0)
     total_comments = sum(item["comment_count"] for item in items)
     return {

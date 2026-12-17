@@ -352,3 +352,62 @@ def test_player_wall_comments_replies_likes_anonymous_and_admin_moderation(
         headers=superadmin["headers"],
     )
     assert purge.status_code == 200
+
+
+def test_player_wall_sort_by_comments_then_games_played(
+    client, admin_headers, staff_headers
+) -> None:
+    portal_service.clear_login_rate_limits()
+    _enable_portal(client, admin_headers)
+
+    p_2c_0g = new_player(client, admin_headers, "A两评零局")
+    p_1c_1g = new_player(client, admin_headers, "B一评一局")
+    p_0c_3g = new_player(client, admin_headers, "Z零评三局")
+    p_0c_1g = new_player(client, admin_headers, "M零评一局")
+    p_0c_0g = new_player(client, admin_headers, "A零评零局")
+
+    # 开 3 局，让 p_0c_3g=3局, p_1c_1g=1局, p_0c_1g=1局
+    create_session(client, staff_headers, [p_0c_3g["id"], p_1c_1g["id"]], tea=200)
+    create_session(client, staff_headers, [p_0c_3g["id"], p_0c_1g["id"]], tea=200)
+    create_session(client, staff_headers, [p_0c_3g["id"]], tea=200)
+
+    # 给 p_0c_0g 签玩家端登录用来发评论
+    cred = client.post(
+        f"/api/v1/players/{p_0c_0g['id']}/portal-credential", headers=admin_headers
+    ).json()
+    ptok = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred["portal_token"]}
+    ).json()["access_token"]
+    ph = {"Authorization": f"Bearer {ptok}"}
+
+    for _ in range(2):
+        assert (
+            client.post(
+                f"/api/v1/player-portal/wall/{p_2c_0g['id']}/comments",
+                json={"content": "热度高"},
+                headers=ph,
+            ).status_code
+            == 201
+        )
+    assert (
+        client.post(
+            f"/api/v1/player-portal/wall/{p_1c_1g['id']}/comments",
+            json={"content": "一条评论"},
+            headers=ph,
+        ).status_code
+        == 201
+    )
+
+    expected = [
+        p_2c_0g["id"],  # 2 评 0 局
+        p_1c_1g["id"],  # 1 评 1 局
+        p_0c_3g["id"],  # 0 评 3 局
+        p_0c_1g["id"],  # 0 评 1 局
+        p_0c_0g["id"],  # 0 评 0 局
+    ]
+
+    player_wall = client.get("/api/v1/player-portal/wall", headers=ph).json()
+    assert [item["id"] for item in player_wall["items"]] == expected
+
+    admin_wall = client.get("/api/v1/player-wall", headers=admin_headers).json()
+    assert [item["id"] for item in admin_wall["items"]] == expected
