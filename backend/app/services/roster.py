@@ -5,20 +5,30 @@ from __future__ import annotations
 import json
 import re
 import secrets
+from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app import db as dbmod
 from app.defaults import DEFAULT_ROSTER_TITLE
 from app.deps import Actor
 from app.errors import AppError, NotFoundError
-from app.models import RosterConfig, RosterEntry
+from app.models import Merchant, RosterConfig, RosterEntry
 from app.services.audit import write_audit
+from app.services.channel_finance import _detect_image_type
 from app.timeutil import now_text
 
 MAX_ENTRIES = 500
 MAX_EXTRA_COLUMNS = 15
 MAX_CELL_LEN = 120
+MAX_POSTER_BYTES = 8 * 1024 * 1024  # 8 MB（nginx 限制 10 MB）
+_POSTER_EXT_MIME: dict[str, str] = {
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 RESERVED_COLUMN_LABELS = {"序号", "游戏 id", "游戏id", "段位", "位置", "操作"}
 
 _LP_RE = re.compile(r"(\d+)\s*分")
@@ -103,6 +113,29 @@ def _ensure_config(session: Session, merchant_id: int) -> RosterConfig:
     return cfg
 
 
+def poster_root() -> Path:
+    """赛事海报文件目录（与数据库同目录，不随代码发布被覆盖）。"""
+    return dbmod.current_path().resolve().parent / "roster_posters"
+
+
+def _find_poster_file(merchant_id: int) -> tuple[Path, str] | None:
+    root = poster_root()
+    if not root.is_dir():
+        return None
+    for ext, mime in _POSTER_EXT_MIME.items():
+        candidate = root / f"merchant_{merchant_id}{ext}"
+        if candidate.is_file():
+            return candidate, mime
+    return None
+
+
+def _poster_meta(merchant_id: int) -> tuple[bool, str]:
+    found = _find_poster_file(merchant_id)
+    if found is None:
+        return False, ""
+    return True, str(int(found[0].stat().st_mtime * 1000))
+
+
 def get_roster(session: Session, merchant_id: int) -> dict:
     cfg = session.get(RosterConfig, merchant_id)
     title = cfg.title if cfg is not None else DEFAULT_ROSTER_TITLE
@@ -113,10 +146,13 @@ def get_roster(session: Session, merchant_id: int) -> dict:
         .where(RosterEntry.merchant_id == merchant_id)
         .order_by(RosterEntry.sort_order, RosterEntry.id)
     ).all()
+    has_poster, poster_ver = _poster_meta(merchant_id)
     return {
         "title": title,
         "extra_columns": columns,
         "entries": [_entry_row(row, valid_keys) for row in rows],
+        "has_poster": has_poster,
+        "poster_version": poster_ver,
     }
 
 
@@ -534,3 +570,158 @@ def sort_entries(
         ip=ip,
     )
     return get_roster(session, actor.merchant_id)
+
+
+def clear_entries(session: Session, actor: Actor, *, ip: str = "") -> dict:
+    """清空当前商家报名名单的所有行，保留名单标题与自定义列结构。"""
+    result = session.execute(
+        delete(RosterEntry).where(RosterEntry.merchant_id == actor.merchant_id)
+    )
+    deleted = int(result.rowcount or 0)
+    cfg = session.get(RosterConfig, actor.merchant_id)
+    if cfg is not None:
+        cfg.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_entries_clear",
+        target_type="roster_config",
+        target_id=actor.merchant_id,
+        detail=f"清空报名名单，共删除 {deleted} 条记录",
+        ip=ip,
+    )
+    return {**get_roster(session, actor.merchant_id), "cleared_count": deleted}
+
+
+def _resolve_public_merchant(session: Session, merchant_name: str) -> Merchant:
+    target_name = (merchant_name or "").strip()
+    if not target_name:
+        raise NotFoundError("未找到对应的公开报名名单")
+    merchant = session.scalar(
+        select(Merchant)
+        .where(
+            Merchant.name == target_name,
+            Merchant.is_system == False,  # noqa: E712
+            Merchant.status == "active",
+        )
+        .order_by(Merchant.id)
+        .limit(1)
+    )
+    if merchant is None:
+        raise NotFoundError("未找到对应的公开报名名单")
+    return merchant
+
+
+def upload_poster(
+    session: Session,
+    actor: Actor,
+    *,
+    file_name: str,
+    data: bytes,
+    ip: str = "",
+) -> dict:
+    """上传或替换当前商家的自定义赛事海报。"""
+    if not data:
+        raise AppError("上传的海报图片为空")
+    if len(data) > MAX_POSTER_BYTES:
+        raise AppError("赛事海报不能超过 8 MB")
+    ext, _ = _detect_image_type(data)
+    safe_name = (Path((file_name or "").strip()).name or f"poster{ext}")[:120]
+
+    root = poster_root().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    for old_ext in _POSTER_EXT_MIME:
+        old_path = root / f"merchant_{actor.merchant_id}{old_ext}"
+        if old_path.is_file():
+            old_path.unlink(missing_ok=True)
+
+    target = (root / f"merchant_{actor.merchant_id}{ext}").resolve()
+    if not target.is_relative_to(root):  # pragma: no cover - 防御性检查
+        raise AppError("文件路径无效")
+    target.write_bytes(data)
+
+    cfg = _ensure_config(session, actor.merchant_id)
+    cfg.updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="roster_poster_upload",
+        target_type="roster_config",
+        target_id=actor.merchant_id,
+        detail=f"上传赛事海报：{safe_name}（{len(data)} 字节）",
+        ip=ip,
+    )
+    return get_roster(session, actor.merchant_id)
+
+
+def delete_poster(session: Session, actor: Actor, *, ip: str = "") -> dict:
+    """移除当前商家的自定义赛事海报，恢复官网默认海报。"""
+    root = poster_root()
+    removed = False
+    if root.is_dir():
+        for ext in _POSTER_EXT_MIME:
+            candidate = root / f"merchant_{actor.merchant_id}{ext}"
+            if candidate.is_file():
+                candidate.unlink(missing_ok=True)
+                removed = True
+    if removed:
+        cfg = session.get(RosterConfig, actor.merchant_id)
+        if cfg is not None:
+            cfg.updated_at = now_text()
+        session.flush()
+        write_audit(
+            session,
+            merchant_id=actor.merchant_id,
+            user_id=actor.id,
+            action="roster_poster_delete",
+            target_type="roster_config",
+            target_id=actor.merchant_id,
+            detail="移除自定义赛事海报",
+            ip=ip,
+        )
+    return get_roster(session, actor.merchant_id)
+
+
+def get_poster_file(merchant_id: int) -> tuple[Path, str]:
+    found = _find_poster_file(merchant_id)
+    if found is None:
+        raise NotFoundError("暂未上传自定义赛事海报")
+    return found
+
+
+def get_public_roster(session: Session, merchant_name: str) -> dict:
+    """供官网赛事页公开展示的只读报名名单，仅读取指定商家的配置与全部列。"""
+    merchant = _resolve_public_merchant(session, merchant_name)
+    data = get_roster(session, merchant.id)
+    cfg = session.get(RosterConfig, merchant.id)
+    timestamps = [
+        *(
+            [cfg.updated_at]
+            if cfg is not None and cfg.updated_at
+            else []
+        ),
+        *(e["updated_at"] for e in data["entries"] if e.get("updated_at")),
+    ]
+    latest_updated_at = max(timestamps) if timestamps else ""
+    has_poster = bool(data["has_poster"])
+    poster_url = (
+        f"/api/v1/public/roster/poster?v={data['poster_version']}"
+        if has_poster
+        else None
+    )
+    return {
+        **data,
+        "merchant_name": merchant.name,
+        "updated_at": latest_updated_at,
+        "has_custom_poster": has_poster,
+        "poster_url": poster_url,
+    }
+
+
+def get_public_poster_file(session: Session, merchant_name: str) -> tuple[Path, str]:
+    merchant = _resolve_public_merchant(session, merchant_name)
+    return get_poster_file(merchant.id)

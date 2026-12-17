@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     zj_batch_ttl_minutes: int = 30
     zj_cache_ttl_seconds: int = 300
 
+    # 官网赛事页公开只读报名名单默认关联商家（按 name + active + 非系统商家匹配）
+    public_roster_merchant_name: str = "极光电竞"
+
     @property
     def using_dev_secret(self) -> bool:
         return self.jwt_secret == DEV_SECRET

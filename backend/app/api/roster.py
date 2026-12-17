@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.deps import Actor, client_ip, get_current_user, get_read_db, get_write_db
+from app.errors import AppError
 from app.schemas import (
     RosterColumnIn,
     RosterEntryCreateIn,
@@ -16,6 +19,7 @@ from app.schemas import (
 from app.services import roster as roster_service
 
 router = APIRouter(prefix="/tools/roster", tags=["报名名单"])
+public_router = APIRouter(prefix="/public", tags=["公开接口"])
 
 
 @router.get("")
@@ -113,6 +117,15 @@ def update_entry(
     )
 
 
+@router.delete("/entries")
+def clear_entries(
+    request: Request,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return roster_service.clear_entries(session, actor, ip=client_ip(request))
+
+
 @router.delete("/entries/{entry_id}")
 def delete_entry(
     entry_id: int,
@@ -134,4 +147,67 @@ def sort_entries(
 ) -> dict:
     return roster_service.sort_entries(
         session, actor, payload.by, ip=client_ip(request)
+    )
+
+
+@router.post("/poster", status_code=201)
+async def upload_poster(
+    request: Request,
+    file: UploadFile = File(...),
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    data = await file.read(roster_service.MAX_POSTER_BYTES + 1)
+    if len(data) > roster_service.MAX_POSTER_BYTES:
+        raise AppError("赛事海报不能超过 8 MB")
+    return roster_service.upload_poster(
+        session,
+        actor,
+        file_name=file.filename or "poster.png",
+        data=data,
+        ip=client_ip(request),
+    )
+
+
+@router.delete("/poster")
+def delete_poster(
+    request: Request,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return roster_service.delete_poster(session, actor, ip=client_ip(request))
+
+
+@router.get("/poster")
+def get_poster(
+    actor: Actor = Depends(get_current_user),
+) -> FileResponse:
+    path, mime_type = roster_service.get_poster_file(actor.merchant_id)
+    return FileResponse(
+        path=path,
+        media_type=mime_type,
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
+@public_router.get("/roster")
+def get_public_roster(
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return roster_service.get_public_roster(
+        session, settings.public_roster_merchant_name
+    )
+
+
+@public_router.get("/roster/poster")
+def get_public_roster_poster(
+    session: Session = Depends(get_read_db),
+) -> FileResponse:
+    path, mime_type = roster_service.get_public_poster_file(
+        session, settings.public_roster_merchant_name
+    )
+    return FileResponse(
+        path=path,
+        media_type=mime_type,
+        headers={"Cache-Control": "public, max-age=60"},
     )

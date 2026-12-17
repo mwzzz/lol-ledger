@@ -53,6 +53,19 @@
 
       <el-button :icon="CopyDocument" @click="copyText">复制文本</el-button>
       <el-button :icon="Download" @click="exportCsv">导出 CSV</el-button>
+      <el-button :icon="Picture" @click="openPosterDialog">
+        {{ hasPoster ? '赛事海报 · 已自定义' : '赛事海报' }}
+      </el-button>
+      <el-button
+        type="danger"
+        plain
+        :icon="Delete"
+        :disabled="!entries.length || clearing"
+        :loading="clearing"
+        @click="clearAllEntries"
+      >
+        清空数据
+      </el-button>
     </div>
 
     <div v-loading="loading" class="table-card">
@@ -164,11 +177,68 @@
         </table>
       </div>
     </div>
+
+    <el-dialog v-model="posterDialogVisible" title="赛事海报设置" width="460px">
+      <div v-loading="posterPreviewLoading" class="poster-dialog-body">
+        <div v-if="hasPoster && posterPreviewUrl" class="poster-preview-box">
+          <img
+            :src="posterPreviewUrl"
+            alt="自定义赛事海报预览"
+            class="poster-preview-img"
+            title="点击放大查看"
+            @click="posterZoomVisible = true"
+          />
+          <div class="poster-preview-tip">当前使用自定义海报（点击缩略图可放大预览）</div>
+        </div>
+        <div v-else class="poster-empty-box">
+          当前未上传自定义海报，官网赛事页将使用默认海报
+        </div>
+
+        <input
+          ref="posterFileInputRef"
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          style="display: none"
+          @change="onPosterFileChange"
+        />
+
+        <div class="poster-actions">
+          <el-button
+            type="primary"
+            :icon="Picture"
+            :loading="posterUploading"
+            @click="triggerPosterUpload"
+          >
+            {{ hasPoster ? '更换海报' : '上传自定义海报' }}
+          </el-button>
+          <el-button
+            v-if="hasPoster"
+            type="danger"
+            plain
+            :icon="Delete"
+            :loading="posterDeleting"
+            @click="removePoster"
+          >
+            移除自定义海报（恢复默认）
+          </el-button>
+        </div>
+
+        <div class="poster-sync-hint">
+          上传后会立即同步到官网赛事页（/events），点开即可查看大图与扫码。支持 JPG / PNG / WEBP / GIF，最大 8 MB。
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="posterZoomVisible" title="赛事海报大图" width="min(760px, 92vw)">
+      <div v-if="posterPreviewUrl" class="poster-zoom-wrap">
+        <img :src="posterPreviewUrl" alt="赛事海报大图" class="poster-zoom-img" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
@@ -177,6 +247,7 @@ import {
   Download,
   EditPen,
   FolderAdd,
+  Picture,
   Plus,
   Refresh,
   Search,
@@ -189,6 +260,15 @@ import type { RosterColumn, RosterEntry, RosterPayload } from '@/api/types'
 const loading = ref(false)
 const addingRow = ref(false)
 const sorting = ref(false)
+const clearing = ref(false)
+const hasPoster = ref(false)
+const posterDialogVisible = ref(false)
+const posterZoomVisible = ref(false)
+const posterPreviewUrl = ref('')
+const posterPreviewLoading = ref(false)
+const posterUploading = ref(false)
+const posterDeleting = ref(false)
+const posterFileInputRef = ref<HTMLInputElement | null>(null)
 const title = ref('报名名单')
 const extraColumns = ref<RosterColumn[]>([])
 const entries = ref<RosterEntry[]>([])
@@ -234,9 +314,93 @@ function applyPayload(data: RosterPayload) {
   title.value = data.title
   extraColumns.value = data.extra_columns
   entries.value = data.entries.map(normalizeEntry)
+  hasPoster.value = Boolean(data.has_poster)
   snapshots.clear()
   for (const row of entries.value) {
     snapshots.set(row.id, rowFingerprint(row))
+  }
+}
+
+function revokePosterPreview() {
+  if (posterPreviewUrl.value) {
+    URL.revokeObjectURL(posterPreviewUrl.value)
+    posterPreviewUrl.value = ''
+  }
+}
+
+async function loadPosterPreview() {
+  if (!hasPoster.value) {
+    revokePosterPreview()
+    return
+  }
+  posterPreviewLoading.value = true
+  try {
+    const blob = await rosterApi.fetchPosterBlob()
+    revokePosterPreview()
+    posterPreviewUrl.value = URL.createObjectURL(blob)
+  } catch {
+    revokePosterPreview()
+  } finally {
+    posterPreviewLoading.value = false
+  }
+}
+
+function openPosterDialog() {
+  posterDialogVisible.value = true
+  void loadPosterPreview()
+}
+
+function triggerPosterUpload() {
+  posterFileInputRef.value?.click()
+}
+
+async function onPosterFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 8 * 1024 * 1024) {
+    ElMessage.warning('赛事海报图片不能超过 8 MB')
+    return
+  }
+  posterUploading.value = true
+  try {
+    const payload = await rosterApi.uploadPoster(file)
+    applyPayload(payload)
+    await loadPosterPreview()
+    ElMessage.success('赛事海报已上传并同步到官网赛事页')
+  } catch {
+    // http 拦截器已提示错误
+  } finally {
+    posterUploading.value = false
+  }
+}
+
+async function removePoster() {
+  try {
+    await ElMessageBox.confirm(
+      '确定移除自定义赛事海报并恢复官网默认海报吗？',
+      '移除海报确认',
+      {
+        type: 'warning',
+        confirmButtonText: '确认移除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+  posterDeleting.value = true
+  try {
+    const payload = await rosterApi.deletePoster()
+    applyPayload(payload)
+    revokePosterPreview()
+    ElMessage.success('已移除自定义海报，已恢复官网默认海报')
+  } catch {
+    // http 拦截器已提示错误
+  } finally {
+    posterDeleting.value = false
   }
 }
 
@@ -355,6 +519,34 @@ async function removeRow(row: RosterEntry) {
     ElMessage.success('已删除')
   } catch {
     // 用户取消或拦截器已提示
+  }
+}
+
+async function clearAllEntries() {
+  if (!entries.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      `确定清空当前全部 ${entries.value.length} 条报名记录吗？清空后不可恢复，名单标题与自定义列结构会保留。`,
+      '清空报名名单',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清空',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+  clearing.value = true
+  try {
+    const res = await rosterApi.clearEntries()
+    applyPayload(res)
+    ElMessage.success(`已清空 ${res.cleared_count ?? 0} 条报名记录`)
+  } catch {
+    // http 拦截器已提示错误
+  } finally {
+    clearing.value = false
   }
 }
 
@@ -491,6 +683,7 @@ function exportCsv() {
 }
 
 onMounted(load)
+onBeforeUnmount(revokePosterPreview)
 </script>
 
 <style scoped>
@@ -751,5 +944,69 @@ onMounted(load)
   padding: 36px 16px !important;
   color: var(--app-text-muted);
   font-size: 13px;
+}
+
+.poster-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.poster-preview-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-subtle);
+}
+
+.poster-preview-img {
+  max-height: 220px;
+  max-width: 100%;
+  border-radius: 8px;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.poster-preview-tip {
+  font-size: 12px;
+  color: var(--app-text-muted);
+}
+
+.poster-empty-box {
+  padding: 24px 16px;
+  text-align: center;
+  border-radius: 10px;
+  border: 1px dashed var(--app-border-strong);
+  color: var(--app-text-muted);
+  font-size: 13px;
+  background: var(--app-bg-subtle);
+}
+
+.poster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.poster-sync-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--app-text-muted);
+}
+
+.poster-zoom-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.poster-zoom-img {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: 8px;
 }
 </style>

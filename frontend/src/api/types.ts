@@ -72,6 +72,8 @@ export interface RosterPayload {
   title: string
   extra_columns: RosterColumn[]
   entries: RosterEntry[]
+  has_poster?: boolean
+  poster_version?: string
 }
 
 export type QueueStatus = 'waiting' | 'playing' | 'done' | 'cancelled'

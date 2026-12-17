@@ -316,8 +316,23 @@ export const rosterApi = {
       .patch(`/tools/roster/entries/${entryId}`, payload)
       .then((res) => res.data as RosterEntry),
   deleteEntry: (entryId: number) => http.delete(`/tools/roster/entries/${entryId}`),
+  clearEntries: () =>
+    http
+      .delete('/tools/roster/entries')
+      .then((res) => res.data as RosterPayload & { cleared_count?: number }),
   sort: (by: string) =>
     http.post('/tools/roster/sort', { by }).then((res) => res.data as RosterPayload),
+  uploadPoster: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post('/tools/roster/poster', fd).then((res) => res.data as RosterPayload)
+  },
+  deletePoster: () =>
+    http.delete('/tools/roster/poster').then((res) => res.data as RosterPayload),
+  fetchPosterBlob: () =>
+    http
+      .get('/tools/roster/poster', { responseType: 'blob', params: { _t: Date.now() } })
+      .then((res) => res.data as Blob),
 }
 
 export const queueApi = {

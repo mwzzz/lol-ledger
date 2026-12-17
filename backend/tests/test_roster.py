@@ -152,3 +152,174 @@ def test_roster_tenant_isolation(client, admin_headers, admin_b_headers) -> None
         ).status_code
         == 404
     )
+
+
+def test_clear_entries_preserves_title_and_columns(
+    client, admin_headers, staff_headers, admin_b_headers
+) -> None:
+    # 商家 A 修改标题、加自定义列、添 2 条记录
+    assert (
+        client.patch(
+            f"{BASE}/title", json={"title": "极光宝宝杯 S1"}, headers=admin_headers
+        ).status_code
+        == 200
+    )
+    col_res = client.post(f"{BASE}/columns", json={"label": "队伍"}, headers=admin_headers)
+    assert col_res.status_code == 201
+    col_key = col_res.json()["extra_columns"][0]["key"]
+
+    for name in ("选手甲", "选手乙"):
+        assert (
+            client.post(
+                f"{BASE}/entries",
+                json={"game_id": name, "rank_text": "翡翠1", "extra_values": {col_key: "1队"}},
+                headers=admin_headers,
+            ).status_code
+            == 201
+        )
+
+    # 商家 B 也有一条数据，验证清空互不影响
+    assert (
+        client.post(
+            f"{BASE}/entries",
+            json={"game_id": "外店选手"},
+            headers=admin_b_headers,
+        ).status_code
+        == 201
+    )
+
+    # 店员也可以清空商家 A 名单
+    cleared = client.delete(f"{BASE}/entries", headers=staff_headers)
+    assert cleared.status_code == 200
+    data = cleared.json()
+    assert data["cleared_count"] == 2
+    assert data["entries"] == []
+    assert data["title"] == "极光宝宝杯 S1"
+    assert len(data["extra_columns"]) == 1
+    assert data["extra_columns"][0]["label"] == "队伍"
+
+    # 空表重复清空依然幂等返回 0
+    again = client.delete(f"{BASE}/entries", headers=admin_headers)
+    assert again.status_code == 200
+    assert again.json()["cleared_count"] == 0
+
+    # 商家 B 数据不受影响
+    assert len(client.get(BASE, headers=admin_b_headers).json()["entries"]) == 1
+
+
+def test_public_roster_endpoint(client, admin, admin_headers, monkeypatch) -> None:
+    from app.config import settings
+
+    # 修改标题、加自定义列并添一条记录，配置公开名单指向测试商家
+    assert (
+        client.patch(
+            f"{BASE}/title", json={"title": "宝宝杯参赛名单"}, headers=admin_headers
+        ).status_code
+        == 200
+    )
+    col_res = client.post(f"{BASE}/columns", json={"label": "是否缴费"}, headers=admin_headers)
+    col_key = col_res.json()["extra_columns"][0]["key"]
+    assert (
+        client.post(
+            f"{BASE}/entries",
+            json={
+                "game_id": "公开选手",
+                "rank_text": "翡翠2",
+                "role_text": "打野",
+                "extra_values": {col_key: "已交"},
+            },
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    monkeypatch.setattr(
+        settings, "public_roster_merchant_name", admin["merchant_name"]
+    )
+    # 无需登录头即可访问
+    pub = client.get("/api/v1/public/roster")
+    assert pub.status_code == 200
+    payload = pub.json()
+    assert payload["merchant_name"] == admin["merchant_name"]
+    assert payload["title"] == "宝宝杯参赛名单"
+    assert payload["extra_columns"][0]["label"] == "是否缴费"
+    assert len(payload["entries"]) == 1
+    assert payload["entries"][0]["game_id"] == "公开选手"
+    assert payload["entries"][0]["extra_values"][col_key] == "已交"
+
+    # 找不到目标商家返回 404
+    monkeypatch.setattr(settings, "public_roster_merchant_name", "不存在的商家XYZ")
+    missing = client.get("/api/v1/public/roster")
+    assert missing.status_code == 404
+
+
+def test_roster_poster_upload_preview_public_and_delete(
+    client, admin, admin_headers, staff_headers, admin_b_headers, monkeypatch
+) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(
+        settings, "public_roster_merchant_name", admin["merchant_name"]
+    )
+
+    # 初始无自定义海报
+    init = client.get(BASE, headers=admin_headers).json()
+    assert init["has_poster"] is False
+    assert client.get(f"{BASE}/poster", headers=admin_headers).status_code == 404
+    assert client.get("/api/v1/public/roster/poster").status_code == 404
+
+    # 非图片魔数被拒
+    bad = client.post(
+        f"{BASE}/poster",
+        files={"file": ("evil.png", b"not-a-real-image", "image/png")},
+        headers=staff_headers,
+    )
+    assert bad.status_code == 400
+
+    # 店员可上传合法 PNG
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    up = client.post(
+        f"{BASE}/poster",
+        files={"file": ("cup-poster.png", png_bytes, "image/png")},
+        headers=staff_headers,
+    )
+    assert up.status_code == 201, up.text
+    up_data = up.json()
+    assert up_data["has_poster"] is True
+    assert up_data["poster_version"]
+
+    # 本店私有预览返回一致内容，另一商家 404（多商家隔离）
+    priv = client.get(f"{BASE}/poster", headers=admin_headers)
+    assert priv.status_code == 200
+    assert priv.content == png_bytes
+    assert client.get(f"{BASE}/poster", headers=admin_b_headers).status_code == 404
+
+    # 公开名单同步返回自定义海报地址，并可直接访问该图片
+    pub = client.get("/api/v1/public/roster").json()
+    assert pub["has_custom_poster"] is True
+    assert pub["poster_url"] and pub["poster_url"].startswith("/api/v1/public/roster/poster?v=")
+    pub_img = client.get(pub["poster_url"])
+    assert pub_img.status_code == 200
+    assert pub_img.content == png_bytes
+
+    # 用 JPG 替换原 PNG，应清理旧文件并更新 MIME
+    jpg_bytes = b"\xff\xd8\xff\xe0" + b"\x11" * 40
+    replaced = client.post(
+        f"{BASE}/poster",
+        files={"file": ("next-cup.jpg", jpg_bytes, "image/jpeg")},
+        headers=admin_headers,
+    )
+    assert replaced.status_code == 201
+    pub_jpg = client.get("/api/v1/public/roster/poster")
+    assert pub_jpg.status_code == 200
+    assert pub_jpg.headers["content-type"].startswith("image/jpeg")
+    assert pub_jpg.content == jpg_bytes
+
+    # 删除自定义海报后恢复默认，公开接口 poster_url=None
+    deleted = client.delete(f"{BASE}/poster", headers=staff_headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["has_poster"] is False
+    pub_after = client.get("/api/v1/public/roster").json()
+    assert pub_after["has_custom_poster"] is False
+    assert pub_after["poster_url"] is None
+    assert client.get("/api/v1/public/roster/poster").status_code == 404

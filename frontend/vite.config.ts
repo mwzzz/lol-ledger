@@ -6,14 +6,26 @@ import { defineConfig, type Plugin } from 'vite'
 
 const apiTarget = process.env.VITE_API_TARGET || 'http://127.0.0.1:8010'
 
-/** 开发期镜像线上 nginx：根路径给 jiguang 官网，/?t= 旧专属链接 302 到 /p，其余走 SPA */
+/** 开发期镜像线上 nginx：根路径给 jiguang 官网，/events 给赛事页，/?t= 旧专属链接 302 到 /p，其余走 SPA */
 function jiguangSite(): Plugin {
-  const siteFile = fileURLToPath(new URL('../jiguang/index.html', import.meta.url))
+  const indexFile = fileURLToPath(new URL('../jiguang/index.html', import.meta.url))
+  const eventsFile = fileURLToPath(new URL('../jiguang/events.html', import.meta.url))
+  const posterFile = fileURLToPath(new URL('../jiguang/event-poster.jpg', import.meta.url))
   return {
     name: 'jiguang-site',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url || '/', 'http://localhost')
+        if (url.pathname === '/event-poster.jpg') {
+          res.setHeader('Content-Type', 'image/jpeg')
+          res.end(readFileSync(posterFile))
+          return
+        }
+        if (url.pathname === '/events' || url.pathname === '/events/' || url.pathname === '/events.html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(readFileSync(eventsFile))
+          return
+        }
         if (url.pathname !== '/' && url.pathname !== '/index.html') return next()
         if (url.searchParams.has('t')) {
           res.statusCode = 302
@@ -22,7 +34,7 @@ function jiguangSite(): Plugin {
           return
         }
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
-        res.end(readFileSync(siteFile))
+        res.end(readFileSync(indexFile))
       })
     },
   }
