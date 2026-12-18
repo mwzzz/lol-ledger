@@ -225,11 +225,13 @@ class SessionCreateIn(BaseModel):
 class SettlePreviewIn(BaseModel):
     winner_ids: list[int] = []
     loser_ids: list[int] = []
+    tea_only_ids: list[int] = []
 
 
 class SettleCreateIn(BaseModel):
     winner_ids: list[int] = []
     loser_ids: list[int] = []
+    tea_only_ids: list[int] = []
     name: str = Field(default="", max_length=64)
     played_at: str | None = None
     note: str = Field(default="", max_length=200)
@@ -255,6 +257,7 @@ class SettingsUpdateIn(BaseModel):
     player_portal_enabled: bool | None = None
     settle_mode_enabled: bool | None = None
     settle_stake_cents: int | None = None
+    website_url: str | None = Field(default=None, max_length=200)
 
 
 # ---------------- 查战绩（多用户版） ----------------

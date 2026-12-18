@@ -350,13 +350,83 @@ def test_settle_guards_5v5_duplicates_blacklist(client, admin_headers) -> None:
         headers=admin_headers,
     )
 
-    # 非 5V5 (4 vs 5)
+    # 胜负人数不等 (4 vs 5) 被拒绝
     assert (
         client.post(
             "/api/v1/sessions/settle",
             json={
                 "winner_ids": [p["id"] for p in players[:4]],
                 "loser_ids": [p["id"] for p in players[5:]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 胜负均为空 (0 vs 0) 被拒绝
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [],
+                "loser_ids": [],
+                "tea_only_ids": [players[0]["id"]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 每侧超过 5 人 (6V6) 被拒绝
+    p_extra2 = new_player(client, admin_headers, "第十二人#9998")
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [*[p["id"] for p in players[:5]], p_extra["id"]],
+                "loser_ids": [*[p["id"] for p in players[5:]], p_extra2["id"]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 总人数超过 10 人 (4V4 + 3发包 = 11) 被拒绝
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:4]],
+                "loser_ids": [p["id"] for p in players[4:8]],
+                "tea_only_ids": [players[8]["id"], players[9]["id"], p_extra["id"]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 发包玩家与胜方重复被拒绝
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:4]],
+                "loser_ids": [p["id"] for p in players[4:8]],
+                "tea_only_ids": [players[0]["id"]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 发包包含黑名单玩家被拒绝
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:4]],
+                "loser_ids": [p["id"] for p in players[4:8]],
+                "tea_only_ids": [p_black["id"]],
             },
             headers=admin_headers,
         ).status_code
@@ -673,4 +743,211 @@ def test_session_match_image_upload_portal_isolation_and_expiry(
     )
 
     # 对账依然全绿
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+
+def test_settle_flexible_counts_and_tea_only_void_restore(
+    client, admin_headers, staff_headers
+) -> None:
+    """1V1~5V5 灵活偶数清包 + 发包只扣茶水（含专属茶水/赠金/免茶/签到/重复预警/撤回恢复）。"""
+    gz = create_user_direct("gz_flex", role="admin", can_pay_salary=True)
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={"enabled": True, "reward_operator_id": gz["id"]},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    players = _create_10_players(client, admin_headers, "混打选手")
+
+    # 1. 纯 3V3 清包（6 人局，无发包）
+    pv_3v3 = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={
+            "winner_ids": [p["id"] for p in players[:3]],
+            "loser_ids": [p["id"] for p in players[3:6]],
+        },
+        headers=staff_headers,
+    )
+    assert pv_3v3.status_code == 200, pv_3v3.text
+    pv3 = pv_3v3.json()
+    assert len(pv3["winners"]) == 3
+    assert len(pv3["losers"]) == 3
+    assert pv3["tea_only"] == []
+    assert pv3["tea_total_cents"] == 1800
+
+    s_3v3 = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:3]],
+            "loser_ids": [p["id"] for p in players[3:6]],
+            "name": "3V3测试局",
+        },
+        headers=staff_headers,
+    )
+    assert s_3v3.status_code == 201, s_3v3.text
+    assert s_3v3.json()["player_count"] == 6
+    assert s_3v3.json()["tea_total_cents"] == 1800
+    assert client.get(f"/api/v1/players/{players[0]['id']}", headers=admin_headers).json()["deposit_cents"] == 12700
+    assert client.get(f"/api/v1/players/{players[3]['id']}", headers=admin_headers).json()["deposit_cents"] == 6700
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 验证看板分红与差额=0
+    today = date.today().isoformat()
+    sm = client.get(
+        f"/api/v1/summary/operators?date_from={today}&date_to={today}",
+        headers=admin_headers,
+    ).json()
+    assert sm["totals"]["tea_cents"] == 1800
+    assert sm["totals"]["dividend_cents"] == 900
+    staff_row = next(r for r in sm["rows"] if r["user"]["username"] == "xiaomei")
+    assert staff_row["cash_diff_cents"] == 0
+
+    # 2. 混打 4V4 + 2 发包（p8 专属茶水 ¥1 + ¥2 赠金 + 报名签到；p9 免茶水名单 + 报名签到）
+    p8 = players[8]
+    p9 = players[9]
+    assert (
+        client.patch(
+            f"/api/v1/players/{p8['id']}",
+            json={"custom_tea_cents": 100, "checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/players/{p8['id']}/bonus",
+            json={"amount_cents": 200, "note": "发包赠金"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p9['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": p9["game_id"]},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    w4 = [p["id"] for p in players[:4]]
+    l4 = [p["id"] for p in players[4:8]]
+    t2 = [p8["id"], p9["id"]]
+
+    pv_mix = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w4, "loser_ids": l4, "tea_only_ids": t2},
+        headers=staff_headers,
+    )
+    assert pv_mix.status_code == 200, pv_mix.text
+    pvm = pv_mix.json()
+    assert len(pvm["winners"]) == 4
+    assert len(pvm["losers"]) == 4
+    assert len(pvm["tea_only"]) == 2
+    assert pvm["tea_only"][0]["side"] == "tea_only"
+    assert pvm["tea_only"][0]["settle_cents"] == 0
+    assert pvm["tea_only"][0]["net_cents"] == -100
+    assert pvm["tea_only"][1]["tea_fee_cents"] == 0
+    assert pvm["tea_only"][1]["net_cents"] == 0
+    # 8 人普通茶水 2400 + p8 100 + p9 0 = 2500
+    assert pvm["tea_total_cents"] == 2500
+    assert pvm["bonus_deduct_total_cents"] == 100
+
+    res_mix = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": w4,
+            "loser_ids": l4,
+            "tea_only_ids": t2,
+            "name": "4V4混打局",
+        },
+        headers=staff_headers,
+    )
+    assert res_mix.status_code == 201, res_mix.text
+    smix = res_mix.json()
+    mix_id = smix["id"]
+    assert smix["player_count"] == 10
+    assert smix["tea_total_cents"] == 2500
+
+    # 发包玩家只扣茶水不加减本金、局数 +1
+    p8_after = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
+    assert p8_after["deposit_cents"] == 10000
+    assert p8_after["bonus_cents"] == 100
+    assert p8_after["games_played"] == 1
+
+    p9_after = client.get(f"/api/v1/players/{p9['id']}", headers=admin_headers).json()
+    assert p9_after["deposit_cents"] == 10000
+    assert p9_after["games_played"] == 1
+
+    # 发包扣茶水者触发签到打卡，免茶水不触发
+    ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
+    board = {row["player_id"]: row for row in ov["leaderboard"]}
+    assert board[p8["id"]]["checked_in_today"] is True
+    assert board[p9["id"]]["checked_in_today"] is False
+
+    # 120s 重复预警：相同 4V4+2发包 触发；去掉 1 个发包不触发
+    dup_same = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w4, "loser_ids": l4, "tea_only_ids": t2},
+        headers=staff_headers,
+    ).json()
+    assert dup_same["recent_duplicate"] is True
+    assert dup_same["duplicate_session_name"] == "4V4混打局"
+
+    dup_diff = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w4, "loser_ids": l4, "tea_only_ids": [p8["id"]]},
+        headers=staff_headers,
+    ).json()
+    assert dup_diff["recent_duplicate"] is False
+
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 撤回混打局：发包玩家仅还原茶水/赠金/局数，胜负方同步还原，不生成发包 settle_void 流水
+    vr = client.post(
+        f"/api/v1/sessions/{mix_id}/void",
+        json={"note": "撤回混打测试"},
+        headers=staff_headers,
+    )
+    assert vr.status_code == 200, vr.text
+
+    p8_voided = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
+    assert p8_voided["deposit_cents"] == 10000
+    assert p8_voided["bonus_cents"] == 200
+    assert p8_voided["games_played"] == 0
+
+    p8_ledger = client.get(
+        f"/api/v1/players/{p8['id']}/ledger", headers=admin_headers
+    ).json()["items"]
+    assert all(
+        item["reason"] not in ("settle_win", "settle_loss", "settle_void_in", "settle_void_out")
+        for item in p8_ledger
+    )
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 管理员恢复混打局：精确重演
+    rr = client.post(
+        f"/api/v1/sessions/{mix_id}/restore",
+        json={"note": "恢复混打测试"},
+        headers=admin_headers,
+    )
+    assert rr.status_code == 200, rr.text
+
+    p8_restored = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
+    assert p8_restored["deposit_cents"] == 10000
+    assert p8_restored["bonus_cents"] == 100
+    assert p8_restored["games_played"] == 1
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True

@@ -44,6 +44,8 @@ from app.timeutil import (
 
 MAX_PLAYERS = 10
 SETTLE_TEAM_SIZE = 5
+SETTLE_MAX_TEAM_SIZE = 5
+SETTLE_MAX_TOTAL_PLAYERS = 10
 
 
 def default_name(session: Session, played_at: str, merchant_id: int) -> str:
@@ -280,31 +282,50 @@ def _validate_settle_sides(
     merchant_id: int,
     winner_ids: list[int],
     loser_ids: list[int],
-) -> tuple[int, int, list[Player], list[Player]]:
+    tea_only_ids: list[int] | None = None,
+) -> tuple[int, int, list[Player], list[Player], list[Player]]:
     if not options.settle_mode_enabled(session, merchant_id):
         raise AppError("本店尚未开启记账清包模式，请先在设置中启用")
     stake_cents = options.settle_stake_cents(session, merchant_id)
     tea_fee_cents = options.last_tea_cents(session, merchant_id)
 
+    raw_tea_only = list(tea_only_ids or [])
     w_ids = _unique_ids(winner_ids)
     l_ids = _unique_ids(loser_ids)
-    if len(w_ids) != len(winner_ids) or len(l_ids) != len(loser_ids):
-        raise AppError("同一阵营不能重复选择同一位玩家")
-    if len(w_ids) != SETTLE_TEAM_SIZE or len(l_ids) != SETTLE_TEAM_SIZE:
-        raise AppError("清包局必须恰好选择 5 名胜方和 5 名败方")
-    if set(w_ids) & set(l_ids):
-        raise AppError("同一位玩家不能同时在胜方和败方")
+    t_ids = _unique_ids(raw_tea_only)
+    if (
+        len(w_ids) != len(winner_ids)
+        or len(l_ids) != len(loser_ids)
+        or len(t_ids) != len(raw_tea_only)
+    ):
+        raise AppError("同一组内不能重复选择同一位玩家")
+    w_set, l_set, t_set = set(w_ids), set(l_ids), set(t_ids)
+    if (w_set & l_set) or (w_set & t_set) or (l_set & t_set):
+        raise AppError("同一位玩家不能重复出现在多个阵营或发包名单中")
+    if len(w_ids) < 1 or len(l_ids) < 1:
+        raise AppError("清包局至少需要 1 名胜方和 1 名败方")
+    if len(w_ids) != len(l_ids):
+        raise AppError("清包局胜方和败方人数必须相等（1V1 ~ 5V5）")
+    if len(w_ids) > SETTLE_MAX_TEAM_SIZE:
+        raise AppError(f"清包局每侧最多 {SETTLE_MAX_TEAM_SIZE} 名玩家")
+    if len(w_ids) + len(l_ids) + len(t_ids) > SETTLE_MAX_TOTAL_PLAYERS:
+        raise AppError(f"单局参与总人数不能超过 {SETTLE_MAX_TOTAL_PLAYERS} 人")
 
     winners = [get_player(session, pid, merchant_id) for pid in w_ids]
     losers = [get_player(session, pid, merchant_id) for pid in l_ids]
-    blocked = [p.game_id for p in (*winners, *losers) if p.is_blacklisted]
+    tea_only = [get_player(session, pid, merchant_id) for pid in t_ids]
+    blocked = [p.game_id for p in (*winners, *losers, *tea_only) if p.is_blacklisted]
     if blocked:
         raise AppError("黑名单玩家不能参与清包：" + "、".join(blocked))
-    return stake_cents, tea_fee_cents, winners, losers
+    return stake_cents, tea_fee_cents, winners, losers, tea_only
 
 
 def _recent_duplicate_settle(
-    session: Session, merchant_id: int, winner_ids: list[int], loser_ids: list[int]
+    session: Session,
+    merchant_id: int,
+    winner_ids: list[int],
+    loser_ids: list[int],
+    tea_only_ids: list[int] | None = None,
 ) -> str | None:
     cutoff = (now_cn() - timedelta(seconds=120)).isoformat(timespec="seconds")
     recent_games = list(
@@ -324,6 +345,7 @@ def _recent_duplicate_settle(
         return None
     w_set = {int(x) for x in winner_ids}
     l_set = {int(x) for x in loser_ids}
+    t_set = {int(x) for x in (tea_only_ids or [])}
     for g in recent_games:
         rows = list(
             session.scalars(
@@ -332,7 +354,8 @@ def _recent_duplicate_settle(
         )
         g_w = {int(r.player_id) for r in rows if r.side == "win"}
         g_l = {int(r.player_id) for r in rows if r.side == "loss"}
-        if g_w == w_set and g_l == l_set:
+        g_t = {int(r.player_id) for r in rows if not r.side}
+        if g_w == w_set and g_l == l_set and g_t == t_set:
             return g.name or f"#{g.id}"
     return None
 
@@ -342,9 +365,10 @@ def preview_settle_session(
     merchant_id: int,
     winner_ids: list[int],
     loser_ids: list[int],
+    tea_only_ids: list[int] | None = None,
 ) -> dict:
-    stake_cents, tea_fee_cents, winners, losers = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids
+    stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids
     )
     low, high = options.thresholds(session, merchant_id)
     tea_free = tea_free_name_keys(session, merchant_id)
@@ -360,7 +384,12 @@ def preview_settle_session(
         before_total = deposit_before + bonus_before
         bonus_used = min(bonus_before, player_tea)
         tea_cash = player_tea - bonus_used
-        settle_delta = stake_cents if side == "win" else -stake_cents
+        if side == "win":
+            settle_delta = stake_cents
+        elif side == "loss":
+            settle_delta = -stake_cents
+        else:
+            settle_delta = 0
         deposit_after = deposit_before - tea_cash + settle_delta
         bonus_after = bonus_before - bonus_used
         after_total = deposit_after + bonus_after
@@ -388,14 +417,18 @@ def preview_settle_session(
 
     winner_items = [build_item(p, "win") for p in winners]
     loser_items = [build_item(p, "loss") for p in losers]
-    all_items = [*winner_items, *loser_items]
+    tea_only_items = [build_item(p, "tea_only") for p in tea_only]
+    all_items = [*winner_items, *loser_items, *tea_only_items]
     negative = [item for item in all_items if item["negative"]]
-    dup_name = _recent_duplicate_settle(session, merchant_id, winner_ids, loser_ids)
+    dup_name = _recent_duplicate_settle(
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids
+    )
     return {
         "stake_cents": stake_cents,
         "tea_fee_cents": tea_fee_cents,
         "winners": winner_items,
         "losers": loser_items,
+        "tea_only": tea_only_items,
         "tea_total_cents": sum(int(i["tea_fee_cents"]) for i in all_items),
         "bonus_deduct_total_cents": sum(int(i["bonus_deduct_cents"]) for i in all_items),
         "negative_count": len(negative),
@@ -408,15 +441,18 @@ def preview_settle_session(
 def _settle_note(
     side: str, stake_cents: int, player_tea: int, is_exempt: bool, extra_note: str
 ) -> str:
-    sign_side = "胜+" if side == "win" else "负-"
-    net_cents = (stake_cents if side == "win" else -stake_cents) - player_tea
-    net_prefix = "+" if net_cents >= 0 else "-"
     tea_desc = "免茶水" if is_exempt else f"茶水-{_yuan_compact(player_tea)}"
-    prefix = "清包·胜" if side == "win" else "清包·负"
-    summary = (
-        f"{prefix}（{sign_side}{_yuan_compact(stake_cents)}，"
-        f"{tea_desc}，净{net_prefix}{_yuan_compact(abs(net_cents))}）"
-    )
+    if side in ("", "tea_only"):
+        summary = f"清包·发包（{tea_desc}，不清包）"
+    else:
+        sign_side = "胜+" if side == "win" else "负-"
+        net_cents = (stake_cents if side == "win" else -stake_cents) - player_tea
+        net_prefix = "+" if net_cents >= 0 else "-"
+        prefix = "清包·胜" if side == "win" else "清包·负"
+        summary = (
+            f"{prefix}（{sign_side}{_yuan_compact(stake_cents)}，"
+            f"{tea_desc}，净{net_prefix}{_yuan_compact(abs(net_cents))}）"
+        )
     if extra_note:
         return f"{summary} {extra_note}"[:200]
     return summary[:200]
@@ -428,15 +464,16 @@ def create_settle_session(
     *,
     winner_ids: list[int],
     loser_ids: list[int],
+    tea_only_ids: list[int] | None = None,
     name: str = "",
     played_at: str | None = None,
     note: str = "",
     ip: str = "",
 ) -> dict:
-    """记账清包模式 5V5 一次性结算：先按每人茶水扣费（免茶水 0 元仍保留局数+1），再对现金做 ±stake 零和划账。"""
+    """记账清包模式 1V1~5V5 一次性结算：先按每人茶水扣费（免茶水 0 元仍保留局数+1），再对胜负双方做 ±stake 零和划账；发包玩家仅扣茶水不划转本金。"""
     merchant_id = actor.merchant_id
-    stake_cents, tea_fee_cents, winners, losers = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids
+    stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids
     )
     try:
         moment = normalize_played_at(played_at)
@@ -445,14 +482,19 @@ def create_settle_session(
 
     tea_free = tea_free_name_keys(session, merchant_id)
     plan_rows: list[tuple[int, int, str, int, bool]] = []
-    for side, group in (("win", winners), ("loss", losers)):
+    for side, group in (("win", winners), ("loss", losers), ("", tea_only)):
         for player in group:
             is_exempt = base_name(player.game_id) in tea_free
             if is_exempt:
                 player_tea = 0
             else:
                 player_tea, _ = _effective_tea_cents(player, tea_fee_cents)
-            settle_delta = stake_cents if side == "win" else -stake_cents
+            if side == "win":
+                settle_delta = stake_cents
+            elif side == "loss":
+                settle_delta = -stake_cents
+            else:
+                settle_delta = 0
             plan_rows.append((int(player.id), player_tea, side, settle_delta, is_exempt))
 
     title = clean_text(name, "场次名称", 64) or default_name(session, moment, merchant_id)
@@ -506,26 +548,32 @@ def create_settle_session(
         )
         tea_entry_id = int(tea_entry.id)
 
-        s_cash_before, s_cash_after, s_bonus_before, s_bonus_after = apply_cash_delta(
-            session, player_id, settle_delta, merchant_id=merchant_id, games_delta=0
-        )
-        settle_reason = "settle_win" if settle_delta > 0 else "settle_loss"
-        settle_entry = _write_entry(
-            session,
-            actor=actor,
-            player_id=player_id,
-            reason=settle_reason,
-            amount_cents=abs(settle_delta),
-            deposit_before=s_cash_before,
-            deposit_after=s_cash_after,
-            bonus_before=s_bonus_before,
-            bonus_after=s_bonus_after,
-            bonus_amount_cents=0,
-            batch_id=None,
-            session_id=game_id,
-            note=entry_desc,
-        )
-        total_after = s_cash_after + s_bonus_after
+        settle_ledger_id: int | None = None
+        if settle_delta != 0:
+            s_cash_before, s_cash_after, s_bonus_before, s_bonus_after = apply_cash_delta(
+                session, player_id, settle_delta, merchant_id=merchant_id, games_delta=0
+            )
+            settle_reason = "settle_win" if settle_delta > 0 else "settle_loss"
+            settle_entry = _write_entry(
+                session,
+                actor=actor,
+                player_id=player_id,
+                reason=settle_reason,
+                amount_cents=abs(settle_delta),
+                deposit_before=s_cash_before,
+                deposit_after=s_cash_after,
+                bonus_before=s_bonus_before,
+                bonus_after=s_bonus_after,
+                bonus_amount_cents=0,
+                batch_id=None,
+                session_id=game_id,
+                note=entry_desc,
+            )
+            settle_ledger_id = int(settle_entry.id)
+            total_after = s_cash_after + s_bonus_after
+        else:
+            total_after = cash_after + bonus_after
+
         session.add(
             SessionPlayer(
                 session_id=game_id,
@@ -536,11 +584,14 @@ def create_settle_session(
                 ledger_id=tea_entry_id,
                 side=side,
                 settle_cents=settle_delta,
-                settle_ledger_id=int(settle_entry.id),
+                settle_ledger_id=settle_ledger_id,
             )
         )
 
     session.flush()
+    scale_desc = f"{len(winners)}V{len(losers)}"
+    if tea_only:
+        scale_desc += f" + {len(tea_only)}发包"
     write_audit(
         session,
         merchant_id=merchant_id,
@@ -549,7 +600,7 @@ def create_settle_session(
         target_type="session",
         target_id=game_id,
         detail=(
-            f"记账清包 {title}，5V5（单局 ¥{_yuan_compact(stake_cents)}），"
+            f"记账清包 {title}，{scale_desc}（单局 ¥{_yuan_compact(stake_cents)}），"
             f"茶水合计 {tea_total_cents} 分"
         ),
         ip=ip,

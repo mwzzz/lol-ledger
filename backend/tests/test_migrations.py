@@ -1754,6 +1754,49 @@ def test_upgrade_v28_to_v29_adds_session_match_image(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v29_to_v30_seeds_jiguang_website_url(tmp_path) -> None:
+    """v29 → v30：只给「极光电竞」回填默认官网地址，其余商家留空，重复执行幂等。"""
+    path = tmp_path / "v29.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(29)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (2, '其他门店', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 29")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            rows = conn.execute(
+                "SELECT merchant_id, value FROM merchant_settings WHERE key = 'website_url' ORDER BY merchant_id"
+            ).fetchall()
+            assert rows == [(1, "https://jg.mwdec25.cn/")]
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v30-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v30-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)

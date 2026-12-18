@@ -26,16 +26,18 @@
     </nav>
 
     <div class="rail-foot">
-      <el-tooltip content="更新日志" placement="right">
-        <button
-          type="button"
-          class="rail-tool"
-          aria-label="更新日志"
-          @click="app.changelogVisible = true"
-        >
+      <button
+        type="button"
+        class="rail-tool"
+        title="更新日志"
+        aria-label="更新日志"
+        @click="app.changelogVisible = true"
+      >
+        <span class="rail-icon-wrap">
           <el-icon><Memo /></el-icon>
-        </button>
-      </el-tooltip>
+        </span>
+        <span class="rail-label">更新日志</span>
+      </button>
 
       <ThemePicker placement="right-end">
         <template #default="{ current, hasUnread }">
@@ -45,13 +47,16 @@
             :title="hasUnread ? `发现新主题！点此体验（当前：${current.label}）` : `切换主题（当前：${current.label}）`"
             aria-label="切换主题"
           >
-            <span
-              class="rail-theme-dot"
-              :style="{
-                background: `linear-gradient(135deg, ${current.swatchBg} 50%, ${current.swatchAccent} 50%)`,
-              }"
-            ></span>
-            <span v-if="hasUnread" class="rail-unread-dot" aria-hidden="true"></span>
+            <span class="rail-icon-wrap">
+              <span
+                class="rail-theme-dot"
+                :style="{
+                  background: `linear-gradient(135deg, ${current.swatchBg} 50%, ${current.swatchAccent} 50%)`,
+                }"
+              ></span>
+              <span v-if="hasUnread" class="rail-unread-dot" aria-hidden="true"></span>
+            </span>
+            <span class="rail-label">切换主题</span>
           </button>
         </template>
       </ThemePicker>
@@ -276,25 +281,44 @@ async function onUserCommand(command: string) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--app-border);
   width: 100%;
 }
 
+.rail-foot :deep(.el-dropdown) {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
 .rail-tool {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: 100%;
+  padding: 6px 2px;
   border: none;
   border-radius: 9px;
   background: transparent;
   color: var(--app-text-muted);
-  display: grid;
-  place-items: center;
-  font-size: 17px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: inherit;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+.rail-tool .rail-icon-wrap {
+  font-size: 17px;
+}
+
+.rail-tool .rail-label {
+  font-size: 11px;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .rail-tool:hover {
@@ -304,8 +328,8 @@ async function onUserCommand(command: string) {
 
 .rail-unread-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: -2px;
+  right: -4px;
   width: 8px;
   height: 8px;
   border-radius: 50%;

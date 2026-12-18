@@ -41,6 +41,7 @@ def update_settings(
         player_portal_enabled=payload.player_portal_enabled,
         settle_mode_enabled=payload.settle_mode_enabled,
         settle_stake_cents=payload.settle_stake_cents,
+        website_url=payload.website_url,
         ip=client_ip(request),
     )
 

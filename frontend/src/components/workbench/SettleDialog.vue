@@ -18,7 +18,7 @@
         <div v-if="preview.recent_duplicate" class="sd-banner sd-banner-warn">
           <el-icon><WarningFilled /></el-icon>
           <div>
-            <b>疑似重复清包：</b>最近 2 分钟内已结算过相同 10 人且相同胜负的场次
+            <b>疑似重复清包：</b>最近 2 分钟内已结算过相同阵容与胜负的场次
             <span v-if="preview.duplicate_session_name">「{{ preview.duplicate_session_name }}」</span>
             ，请确认不是重复提交。
           </div>
@@ -34,6 +34,10 @@
         </div>
 
         <div class="sd-summary">
+          <div class="sd-stat">
+            <span class="muted">本局规模</span>
+            <b>{{ scaleLabel }}</b>
+          </div>
           <div class="sd-stat">
             <span class="muted">单局本金</span>
             <b>¥{{ formatCents(preview.stake_cents) }}</b>
@@ -134,6 +138,48 @@
           </div>
         </div>
 
+        <div v-if="preview.tea_only?.length" class="sd-side sd-side-tea">
+          <div class="sd-side-head">
+            <span class="side-badge tea">发包·只扣茶水（{{ preview.tea_only.length }} 人）</span>
+            <span class="muted small">仅扣本局茶水与加局数，不加减清包本金</span>
+          </div>
+          <div class="sd-rows sd-rows-tea">
+            <div
+              v-for="item in preview.tea_only"
+              :key="item.player_id"
+              class="sd-row"
+              :class="{ 'is-negative': item.negative }"
+            >
+              <div class="sd-row-top">
+                <div class="sd-name-wrap">
+                  <span class="sd-name">{{ item.game_id }}</span>
+                  <span v-if="item.account" class="sd-rank">{{ item.account }}</span>
+                  <el-tag v-if="item.tea_free" type="success" size="small" effect="plain">免茶水</el-tag>
+                  <el-tag v-else-if="item.custom_tea" type="warning" size="small" effect="plain">
+                    专属茶水 ¥{{ formatCents(item.tea_fee_cents) }}
+                  </el-tag>
+                  <el-tag v-if="item.negative" type="danger" size="small" effect="dark">欠费</el-tag>
+                </div>
+                <span class="sd-net tea">
+                  {{ item.net_cents === 0 ? '¥0.00' : formatChange(item.net_cents) }}
+                </span>
+              </div>
+              <div class="sd-row-sub">
+                <span>茶水 ¥{{ formatCents(item.tea_fee_cents) }}</span>
+                <span v-if="item.bonus_deduct_cents > 0">
+                  （赠金抵 ¥{{ formatCents(item.bonus_deduct_cents) }}）
+                </span>
+                <span>·</span>
+                <span>战前 ¥{{ formatCents(item.before_cents) }}</span>
+                <span>→</span>
+                <span :class="{ 'neg-val': item.negative }">
+                  战后 <b>¥{{ formatCents(item.after_cents) }}</b>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="sd-meta-inputs">
           <el-input
             v-model="sessionName"
@@ -151,9 +197,12 @@
           />
         </div>
 
-        <div v-if="syncablePlayerIds && syncablePlayerIds.length === 10" class="sd-sync-opt">
+        <div
+          v-if="syncablePlayerIds && syncablePlayerIds.length >= 2 && syncablePlayerIds.length <= 10"
+          class="sd-sync-opt"
+        >
           <el-checkbox v-model="syncToTable" :disabled="saving">
-            清包后将这 10 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
+            清包后将这 {{ syncablePlayerIds.length }} 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
           </el-checkbox>
         </div>
       </template>
@@ -176,7 +225,7 @@
 <script setup lang="ts">
 import { WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { sessionApi } from '@/api'
 import type { SessionRow, SettlePreviewPayload } from '@/api/types'
@@ -191,12 +240,14 @@ const props = withDefaults(
     modelValue: boolean
     winnerIds: number[]
     loserIds: number[]
+    teaOnlyIds?: number[]
     syncablePlayerIds?: number[]
     defaultSyncToTable?: boolean
     activeTableName?: string
     matchImageFile?: File | null
   }>(),
   {
+    teaOnlyIds: () => [],
     syncablePlayerIds: () => [],
     defaultSyncToTable: false,
     activeTableName: '',
@@ -217,9 +268,17 @@ const sessionName = ref('')
 const sessionNote = ref('')
 const syncToTable = ref(false)
 
+const scaleLabel = computed(() => {
+  const base = `${props.winnerIds.length}V${props.loserIds.length}`
+  return props.teaOnlyIds.length > 0 ? `${base} + ${props.teaOnlyIds.length}发包` : base
+})
+
 async function loadPreview() {
-  if (props.winnerIds.length !== 5 || props.loserIds.length !== 5) {
-    errorText.value = '记账清包必须恰好包含 5 名胜方和 5 名败方'
+  const wLen = props.winnerIds.length
+  const lLen = props.loserIds.length
+  const tLen = props.teaOnlyIds.length
+  if (wLen < 1 || lLen < 1 || wLen !== lLen || wLen > 5 || wLen + lLen + tLen > 10) {
+    errorText.value = '清包局必须满足胜负人数相等（1V1 ~ 5V5）且总人数不超过 10 人'
     preview.value = null
     return
   }
@@ -227,7 +286,11 @@ async function loadPreview() {
   errorText.value = ''
   preview.value = null
   try {
-    preview.value = await sessionApi.previewSettle(props.winnerIds, props.loserIds)
+    preview.value = await sessionApi.previewSettle(
+      props.winnerIds,
+      props.loserIds,
+      props.teaOnlyIds,
+    )
   } catch (err: any) {
     errorText.value = err?.response?.data?.detail || err?.message || '预览失败，请检查玩家状态'
   } finally {
@@ -253,11 +316,15 @@ async function submitSettle() {
     const warnings: string[] = []
     if (preview.value.recent_duplicate) {
       warnings.push(
-        `• 最近 2 分钟内已有相同 10 人相同胜负场次「${preview.value.duplicate_session_name || ''}」，请确认非重复清包。`,
+        `• 最近 2 分钟内已有相同阵容与胜负的场次「${preview.value.duplicate_session_name || ''}」，请确认非重复清包。`,
       )
     }
     if (preview.value.negative_count > 0) {
-      const negList = [...preview.value.winners, ...preview.value.losers]
+      const negList = [
+        ...preview.value.winners,
+        ...preview.value.losers,
+        ...(preview.value.tea_only || []),
+      ]
         .filter((item) => item.negative)
         .map((item) => `${item.game_id}（战后 ¥${formatCents(item.after_cents)}）`)
         .join('、')
@@ -279,6 +346,7 @@ async function submitSettle() {
     let savedSession = await sessionApi.createSettle({
       winner_ids: props.winnerIds,
       loser_ids: props.loserIds,
+      tea_only_ids: props.teaOnlyIds,
       name: sessionName.value.trim(),
       note: sessionNote.value.trim(),
     })
@@ -383,6 +451,16 @@ async function submitSettle() {
   border-top: 3px solid var(--el-color-danger);
 }
 
+.sd-side-tea {
+  border-top: 3px solid var(--el-color-warning);
+}
+
+.sd-rows-tea {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .sd-side-head {
   display: flex;
   align-items: center;
@@ -401,6 +479,10 @@ async function submitSettle() {
 
 .side-badge.loss {
   color: var(--el-color-danger);
+}
+
+.side-badge.tea {
+  color: var(--el-color-warning-dark-2, #b88230);
 }
 
 .sd-rows {
@@ -466,6 +548,10 @@ async function submitSettle() {
   color: var(--el-color-danger);
 }
 
+.sd-net.tea {
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+
 .sd-row-sub {
   margin-top: 3px;
   display: flex;
@@ -492,6 +578,7 @@ async function submitSettle() {
 
 @media (max-width: 768px) {
   .sd-sides,
+  .sd-rows-tea,
   .sd-meta-inputs {
     grid-template-columns: 1fr;
   }

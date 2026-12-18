@@ -43,7 +43,9 @@
           <el-icon><MagicStick /></el-icon>
           <div>
             <div><b>点击上传、拖拽或直接 Ctrl+V 粘贴</b> WeGame / 英雄联盟战绩结算截图</div>
-            <div class="muted small">自动区分「胜方 5 人」与「败方 5 人」（支持截断 ID 前缀匹配，败方在上也能准确识别）</div>
+            <div class="muted small">
+              自动区分「胜方」与「败方」；支持删除或一键标为「发包（只扣茶水）」，胜负需人数相等（1V1 ~ 5V5）
+            </div>
           </div>
         </div>
       </div>
@@ -64,8 +66,20 @@
       <template v-if="result">
         <div class="msd-toolbar">
           <div class="msd-counts">
-            <span class="cnt win">胜方：{{ resolvedWinnerIds.length }} / 5</span>
-            <span class="cnt loss">败方：{{ resolvedLoserIds.length }} / 5</span>
+            <span class="cnt win">胜方：{{ resolvedWinnerIds.length }}</span>
+            <span class="cnt loss">败方：{{ resolvedLoserIds.length }}</span>
+            <span v-if="teaOnly.length > 0" class="cnt tea">
+              发包（只扣茶水）：{{ resolvedTeaOnlyIds.length }}
+            </span>
+            <span
+              v-if="resolvedWinnerIds.length !== resolvedLoserIds.length"
+              class="cnt err"
+            >
+              胜负人数需相等（当前 {{ resolvedWinnerIds.length }} vs {{ resolvedLoserIds.length }}）
+            </span>
+            <span v-else-if="totalResolvedCount > 10" class="cnt err">
+              参与总人数不能超过 10 人（当前 {{ totalResolvedCount }}）
+            </span>
             <span v-if="duplicateIds.size > 0" class="cnt err">存在 {{ duplicateIds.size }} 个重复玩家</span>
             <span v-if="blacklistedNames.length > 0" class="cnt err">
               含黑名单：{{ blacklistedNames.join('、') }}
@@ -104,7 +118,16 @@
                     >
                       一键建档
                     </el-button>
-                    <el-button link size="small" @click="moveSlot('win', idx)">→ 败方</el-button>
+                    <el-button
+                      link
+                      type="warning"
+                      size="small"
+                      title="标为发包：只扣本局茶水、加局数，不加减清包本金"
+                      @click="moveToTeaOnly('win', idx)"
+                    >
+                      发包
+                    </el-button>
+                    <el-button link size="small" @click="moveSlot('win', 'loss', idx)">→ 败方</el-button>
                     <el-button link type="danger" size="small" @click="removeSlot('win', idx)">×</el-button>
                   </div>
                 </div>
@@ -137,7 +160,7 @@
                   </el-button>
                 </div>
               </div>
-              <div v-if="winners.length < 5" class="msd-add-row">
+              <div v-if="winners.length < 5 && totalSlotCount < 10" class="msd-add-row">
                 <PlayerSelect
                   :model-value="null"
                   :exclude-ids="allUsedIdsExcept(null)"
@@ -177,7 +200,16 @@
                     >
                       一键建档
                     </el-button>
-                    <el-button link size="small" @click="moveSlot('loss', idx)">← 胜方</el-button>
+                    <el-button
+                      link
+                      type="warning"
+                      size="small"
+                      title="标为发包：只扣本局茶水、加局数，不加减清包本金"
+                      @click="moveToTeaOnly('loss', idx)"
+                    >
+                      发包
+                    </el-button>
+                    <el-button link size="small" @click="moveSlot('loss', 'win', idx)">← 胜方</el-button>
                     <el-button link type="danger" size="small" @click="removeSlot('loss', idx)">×</el-button>
                   </div>
                 </div>
@@ -210,7 +242,7 @@
                   </el-button>
                 </div>
               </div>
-              <div v-if="losers.length < 5" class="msd-add-row">
+              <div v-if="losers.length < 5 && totalSlotCount < 10" class="msd-add-row">
                 <PlayerSelect
                   :model-value="null"
                   :exclude-ids="allUsedIdsExcept(null)"
@@ -219,6 +251,97 @@
                 />
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="msd-col msd-col-tea">
+          <div class="msd-col-head">
+            <div>
+              <b>发包·只扣茶水（{{ resolvedTeaOnlyIds.length }} 人 · 可选）</b>
+              <span class="muted small"> · 不加减清包本金，仅同步扣本局茶水并计入局数与签到</span>
+            </div>
+            <span class="muted small">{{ teaOnly.length }} 项</span>
+          </div>
+          <div v-if="teaOnly.length > 0" class="msd-tea-grid">
+            <div
+              v-for="(slot, idx) in teaOnly"
+              :key="slot.key"
+              class="msd-slot"
+              :class="{
+                'is-unmatched': !slot.playerId,
+                'is-dup': slot.playerId !== null && duplicateIds.has(slot.playerId),
+                'is-black': Boolean(slot.selectedPlayer?.is_blacklisted),
+              }"
+            >
+              <div class="msd-slot-top">
+                <span class="msd-raw" :title="slot.rawName">{{ slot.rawName || '手动添加' }}</span>
+                <div class="msd-slot-ops">
+                  <el-button
+                    v-if="!slot.playerId && slot.rawName"
+                    link
+                    type="primary"
+                    size="small"
+                    :loading="creatingKey === slot.key"
+                    @click="quickCreate(slot)"
+                  >
+                    一键建档
+                  </el-button>
+                  <el-button
+                    link
+                    size="small"
+                    :disabled="winners.length >= 5"
+                    @click="moveSlot('tea', 'win', idx)"
+                  >
+                    → 胜方
+                  </el-button>
+                  <el-button
+                    link
+                    size="small"
+                    :disabled="losers.length >= 5"
+                    @click="moveSlot('tea', 'loss', idx)"
+                  >
+                    → 败方
+                  </el-button>
+                  <el-button link type="danger" size="small" @click="removeSlot('tea', idx)">×</el-button>
+                </div>
+              </div>
+              <el-select
+                v-if="slot.candidates.length > 0 && !slot.useManualSearch"
+                v-model="slot.playerId"
+                size="small"
+                clearable
+                placeholder="请选择匹配玩家"
+                style="width: 100%"
+                @change="(id: number | undefined) => onPickCandidate(slot, id ?? null)"
+              >
+                <el-option
+                  v-for="c in slot.candidates"
+                  :key="c.player.id"
+                  :value="c.player.id"
+                  :label="candidateLabel(c)"
+                />
+              </el-select>
+              <PlayerSelect
+                v-else
+                :model-value="slot.playerId"
+                :exclude-ids="allUsedIdsExcept(slot.playerId)"
+                placeholder="搜索并选择玩家"
+                @change="(opt) => onPickManual(slot, opt)"
+              />
+              <div v-if="slot.candidates.length > 0" class="msd-switch-search">
+                <el-button link size="small" @click="slot.useManualSearch = !slot.useManualSearch">
+                  {{ slot.useManualSearch ? '切回候选列表' : '搜玩家库改选' }}
+                </el-button>
+              </div>
+            </div>
+          </div>
+          <div v-if="totalSlotCount < 10" class="msd-add-row">
+            <PlayerSelect
+              :model-value="null"
+              :exclude-ids="allUsedIdsExcept(null)"
+              placeholder="+ 添加发包玩家（只扣茶水，不参与清包）"
+              @change="(opt) => appendManualSlot('tea', opt)"
+            />
           </div>
         </div>
       </template>
@@ -231,7 +354,7 @@
         :disabled="!canProceedSettle"
         @click="settleConfirmOpen = true"
       >
-        预览并清包（5V5）
+        {{ settleButtonText }}
       </el-button>
     </template>
 
@@ -239,7 +362,8 @@
       v-model="settleConfirmOpen"
       :winner-ids="resolvedWinnerIds"
       :loser-ids="resolvedLoserIds"
-      :syncable-player-ids="[...resolvedWinnerIds, ...resolvedLoserIds]"
+      :tea-only-ids="resolvedTeaOnlyIds"
+      :syncable-player-ids="allResolvedIds"
       :default-sync-to-table="Boolean(activeTableName)"
       :active-table-name="activeTableName"
       :match-image-file="sourceFile"
@@ -306,6 +430,7 @@ const errorText = ref('')
 const result = ref<AiMatchRecognizePayload | null>(null)
 const winners = ref<MatchSlot[]>([])
 const losers = ref<MatchSlot[]>([])
+const teaOnly = ref<MatchSlot[]>([])
 const creatingKey = ref<string | null>(null)
 const settleConfirmOpen = ref(false)
 let seq = 0
@@ -319,28 +444,49 @@ const resolvedWinnerIds = computed(() =>
 const resolvedLoserIds = computed(() =>
   losers.value.map((s) => s.playerId).filter((id): id is number => id !== null),
 )
+const resolvedTeaOnlyIds = computed(() =>
+  teaOnly.value.map((s) => s.playerId).filter((id): id is number => id !== null),
+)
+const allResolvedIds = computed(() => [
+  ...resolvedWinnerIds.value,
+  ...resolvedLoserIds.value,
+  ...resolvedTeaOnlyIds.value,
+])
+const totalSlotCount = computed(
+  () => winners.value.length + losers.value.length + teaOnly.value.length,
+)
+const totalResolvedCount = computed(() => allResolvedIds.value.length)
 
 const duplicateIds = computed(() => {
   const counts = new Map<number, number>()
-  for (const id of [...resolvedWinnerIds.value, ...resolvedLoserIds.value]) {
+  for (const id of allResolvedIds.value) {
     counts.set(id, (counts.get(id) || 0) + 1)
   }
   return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([id]) => id))
 })
 
 const blacklistedNames = computed(() =>
-  [...winners.value, ...losers.value]
+  [...winners.value, ...losers.value, ...teaOnly.value]
     .filter((s) => s.selectedPlayer?.is_blacklisted)
     .map((s) => s.selectedPlayer?.game_id || s.rawName),
 )
 
 const canProceedSettle = computed(
   () =>
-    resolvedWinnerIds.value.length === 5 &&
-    resolvedLoserIds.value.length === 5 &&
+    resolvedWinnerIds.value.length >= 1 &&
+    resolvedWinnerIds.value.length <= 5 &&
+    resolvedWinnerIds.value.length === resolvedLoserIds.value.length &&
+    totalResolvedCount.value <= 10 &&
     duplicateIds.value.size === 0 &&
     blacklistedNames.value.length === 0,
 )
+
+const settleButtonText = computed(() => {
+  if (!canProceedSettle.value) return '预览并清包'
+  const n = resolvedWinnerIds.value.length
+  const t = resolvedTeaOnlyIds.value.length
+  return t > 0 ? `预览并清包（${n}V${n} + ${t}发包）` : `预览并清包（${n}V${n}）`
+})
 
 function buildSlot(item: AiPlayerItem): MatchSlot {
   const picked =
@@ -381,9 +527,13 @@ function onPickManual(slot: MatchSlot, opt: PlayerOption | null) {
   slot.selectedPlayer = opt
 }
 
-function appendManualSlot(side: 'win' | 'loss', opt: PlayerOption | null) {
+function appendManualSlot(side: 'win' | 'loss' | 'tea', opt: PlayerOption | null) {
   if (!opt) return
-  const target = side === 'win' ? winners.value : losers.value
+  if (totalSlotCount.value >= 10) {
+    ElMessage.warning('单局参与总人数最多 10 人')
+    return
+  }
+  const target = side === 'win' ? winners.value : side === 'loss' ? losers.value : teaOnly.value
   target.push({
     key: `slot-${++seq}`,
     rawName: opt.game_id,
@@ -395,24 +545,33 @@ function appendManualSlot(side: 'win' | 'loss', opt: PlayerOption | null) {
 }
 
 function allUsedIdsExcept(currentId: number | null): number[] {
-  return [...resolvedWinnerIds.value, ...resolvedLoserIds.value].filter(
-    (id) => id !== currentId,
-  )
+  return allResolvedIds.value.filter((id) => id !== currentId)
 }
 
-function moveSlot(from: 'win' | 'loss', index: number) {
-  if (from === 'win') {
-    const [removed] = winners.value.splice(index, 1)
-    if (removed) losers.value.push(removed)
-  } else {
-    const [removed] = losers.value.splice(index, 1)
-    if (removed) winners.value.push(removed)
+function slotGroup(side: 'win' | 'loss' | 'tea') {
+  if (side === 'win') return winners.value
+  if (side === 'loss') return losers.value
+  return teaOnly.value
+}
+
+function moveSlot(from: 'win' | 'loss' | 'tea', to: 'win' | 'loss' | 'tea', index: number) {
+  if (from === to) return
+  const src = slotGroup(from)
+  const dst = slotGroup(to)
+  if ((to === 'win' || to === 'loss') && dst.length >= 5) {
+    ElMessage.warning(`${to === 'win' ? '胜方' : '败方'}最多 5 人`)
+    return
   }
+  const [removed] = src.splice(index, 1)
+  if (removed) dst.push(removed)
 }
 
-function removeSlot(side: 'win' | 'loss', index: number) {
-  if (side === 'win') winners.value.splice(index, 1)
-  else losers.value.splice(index, 1)
+function moveToTeaOnly(from: 'win' | 'loss', index: number) {
+  moveSlot(from, 'tea', index)
+}
+
+function removeSlot(side: 'win' | 'loss' | 'tea', index: number) {
+  slotGroup(side).splice(index, 1)
 }
 
 function swapSides() {
@@ -462,6 +621,7 @@ function reset() {
   result.value = null
   winners.value = []
   losers.value = []
+  teaOnly.value = []
 }
 
 function pick() {
@@ -521,6 +681,7 @@ async function recognize(file: File) {
     result.value = res
     winners.value = res.winners.map(buildSlot)
     losers.value = res.losers.map(buildSlot)
+    teaOnly.value = []
   } catch (err: any) {
     if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
     errorText.value = err?.response?.data?.detail || err?.message || '战绩图识别失败'
@@ -530,7 +691,7 @@ async function recognize(file: File) {
 }
 
 function onSettleDone(session: SessionRow, syncToTable: boolean) {
-  const syncIds = syncToTable ? [...resolvedWinnerIds.value, ...resolvedLoserIds.value] : undefined
+  const syncIds = syncToTable ? [...allResolvedIds.value] : undefined
   emit('settled', session, syncIds)
   emit('update:modelValue', false)
 }
@@ -636,6 +797,10 @@ onUnmounted(() => {
   color: var(--el-color-danger);
 }
 
+.cnt.tea {
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+
 .cnt.err {
   color: var(--el-color-danger);
 }
@@ -662,6 +827,16 @@ onUnmounted(() => {
 
 .msd-col-loss {
   border-top: 3px solid var(--el-color-danger);
+}
+
+.msd-col-tea {
+  border-top: 3px solid var(--el-color-warning);
+}
+
+.msd-tea-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .msd-col-head {
@@ -729,7 +904,8 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .msd-columns {
+  .msd-columns,
+  .msd-tea-grid {
     grid-template-columns: 1fr;
   }
 }

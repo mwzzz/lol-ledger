@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,7 @@ DEFAULTS = {
     "player_portal_enabled": 0,
     "settle_mode_enabled": 0,
     "settle_stake_cents": 3000,
+    "website_url": "",
 }
 
 # 新商家的默认配置。与 migrations.DEFAULT_SETTINGS 保持一致。
@@ -37,6 +40,7 @@ MERCHANT_DEFAULTS: tuple[tuple[str, str], ...] = (
     ("player_portal_enabled", "0"),
     ("settle_mode_enabled", "0"),
     ("settle_stake_cents", "3000"),
+    ("website_url", ""),
 )
 
 # 分红方式：percent=按茶水比例，fixed=每局固定金额
@@ -118,6 +122,30 @@ def settle_stake_cents(session: Session, merchant_id: int) -> int:
     return value
 
 
+def _validate_website_url(raw: str) -> str:
+    url = (raw or "").strip()
+    if not url:
+        return ""
+    if any(ch in url for ch in "\r\n\t "):
+        raise AppError("官网地址不能包含空格或换行")
+    if len(url) > 200:
+        raise AppError("官网地址不能超过 200 个字符")
+    parsed = urlsplit(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise AppError("官网地址需以 http:// 或 https:// 开头")
+    return url
+
+
+def website_url(session: Session, merchant_id: int) -> str:
+    raw = get_text(session, merchant_id, "website_url").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    return raw
+
+
 def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = True) -> dict:
     merchant = get_merchant(session, merchant_id)
     low, high = thresholds(session, merchant_id)
@@ -129,6 +157,7 @@ def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = Tru
         "player_portal_enabled": player_portal_enabled(session, merchant_id),
         "settle_mode_enabled": settle_mode_enabled(session, merchant_id),
         "settle_stake_cents": settle_stake_cents(session, merchant_id),
+        "website_url": website_url(session, merchant_id),
     }
     if include_dividend:
         data["dividend_rate_percent"] = dividend_rate(session, merchant_id)
@@ -211,6 +240,7 @@ def update(
     player_portal_enabled: bool | None = None,
     settle_mode_enabled: bool | None = None,
     settle_stake_cents: int | None = None,
+    website_url: str | None = None,
     ip: str = "",
 ) -> dict:
     if not actor.is_admin:
@@ -254,6 +284,8 @@ def update(
         if settle_stake_cents < 100 or settle_stake_cents > MAX_SETTLE_STAKE_CENTS:
             raise AppError("单局输赢基数需在 1 ~ 10000 元之间")
         updates["settle_stake_cents"] = str(int(settle_stake_cents))
+    if website_url is not None:
+        updates["website_url"] = _validate_website_url(website_url)
 
     if "deposit_low_cents" in updates or "deposit_high_cents" in updates:
         current = snapshot(session, merchant_id)

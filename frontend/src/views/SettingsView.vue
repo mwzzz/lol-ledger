@@ -124,6 +124,20 @@
                   <el-button size="small" @click="copyPortalLoginUrl">复制地址</el-button>
                 </div>
               </el-form-item>
+              <el-form-item label="门店官网地址">
+                <div class="portal-toggle-row">
+                  <el-input
+                    v-model="form.website_url"
+                    placeholder="https://example.com/（留空则顶部栏不显示）"
+                    maxlength="200"
+                    clearable
+                    style="max-width: 340px"
+                  />
+                  <span class="muted">
+                    仅支持 http:// 或 https://；填好后顶部栏店名旁显示「官网 ↗」按钮，一键直达
+                  </span>
+                </div>
+              </el-form-item>
               <el-divider content-position="left">记账清包模式</el-divider>
               <el-form-item label="开启记账清包">
                 <div class="portal-toggle-row">
@@ -503,11 +517,13 @@ import { onMounted, reactive, ref, watch } from 'vue'
 
 import { accountApi, campaignApi, overviewApi, settingsApi } from '@/api'
 import type { AccountRow, DividendMode, RechargeCampaign, ReconcilePayload } from '@/api/types'
+import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatShort } from '@/utils/datetime'
 import { formatCents, parseYuan } from '@/utils/money'
 import { playerPortalLoginUrl as getPlayerPortalLoginUrl } from '@/utils/playerDomain'
 
+const app = useAppStore()
 const auth = useAuthStore()
 
 const tab = ref('basic')
@@ -522,6 +538,7 @@ const form = reactive({
   player_portal_enabled: false,
   settle_mode_enabled: false,
   settle_stake: '30.00',
+  website_url: '',
 })
 const playerPortalLoginUrl = getPlayerPortalLoginUrl()
 
@@ -591,6 +608,8 @@ async function loadSettings() {
   if (data.settle_stake_cents !== undefined) {
     form.settle_stake = formatCents(data.settle_stake_cents)
   }
+  form.website_url = (data.website_url || '').trim()
+  app.setWebsiteUrl(form.website_url)
 }
 
 async function saveSettings() {
@@ -624,9 +643,14 @@ async function saveSettings() {
     ElMessage.warning('每局固定输赢金额需在 ¥1.00 ~ ¥10000.00 之间')
     return
   }
+  const websiteUrl = form.website_url.trim()
+  if (websiteUrl && !/^https?:\/\/\S+$/i.test(websiteUrl)) {
+    ElMessage.warning('门店官网地址需以 http:// 或 https:// 开头，且不能含空格')
+    return
+  }
   saving.value = true
   try {
-    await settingsApi.update({
+    const saved = await settingsApi.update({
       shop_name: form.shop_name.trim(),
       last_tea_cents: tea,
       deposit_low_cents: low,
@@ -637,7 +661,9 @@ async function saveSettings() {
       player_portal_enabled: form.player_portal_enabled,
       settle_mode_enabled: form.settle_mode_enabled,
       settle_stake_cents: settleStake,
+      website_url: websiteUrl,
     })
+    app.setWebsiteUrl(saved.website_url || '')
     ElMessage.success('设置已保存')
     await loadSettings()
   } finally {

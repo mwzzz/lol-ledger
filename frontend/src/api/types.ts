@@ -244,7 +244,7 @@ export interface SessionPlayerRow {
   game_id: string
   account: string
   tea_fee_cents: number
-  side?: 'win' | 'loss' | null
+  side?: 'win' | 'loss' | '' | null
   settle_cents?: number
   balance_before_cents: number
   balance_after_cents: number
@@ -288,6 +288,7 @@ export interface SettingsPayload {
   player_portal_enabled?: boolean
   settle_mode_enabled?: boolean
   settle_stake_cents?: number
+  website_url?: string
 }
 
 export interface SummaryTotals {
@@ -445,6 +446,7 @@ export interface OverviewPayload {
   dividend_mode?: DividendMode
   dividend_rate_percent?: number
   dividend_fixed_cents?: number
+  website_url?: string
   today: OverviewTodayTotals
   today_operators: OperatorSummaryRow[]
   recent_records: LedgerEntryRow[]
@@ -896,7 +898,7 @@ export interface SettlePreviewItem {
   player_id: number
   game_id: string
   account: string
-  side: 'win' | 'loss'
+  side: 'win' | 'loss' | 'tea_only'
   tea_fee_cents: number
   custom_tea: boolean
   tea_free: boolean
@@ -918,6 +920,7 @@ export interface SettlePreviewPayload {
   tea_fee_cents: number
   winners: SettlePreviewItem[]
   losers: SettlePreviewItem[]
+  tea_only: SettlePreviewItem[]
   tea_total_cents: number
   bonus_deduct_total_cents: number
   negative_count: number

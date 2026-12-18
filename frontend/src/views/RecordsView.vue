@@ -262,6 +262,14 @@
                         .join('、')
                     }}
                   </span>
+                  <span v-if="row.players.some((p: any) => !p.side)" class="sp-tea">
+                    发包：{{
+                      row.players
+                        .filter((p: any) => !p.side)
+                        .map((p: any) => p.game_id)
+                        .join('、')
+                    }}
+                  </span>
                 </div>
                 <span v-else class="muted players">
                   {{ row.players.map((p: any) => p.game_id).join('、') }}
@@ -355,6 +363,14 @@
                   负：{{
                     row.players
                       .filter((p) => p.side === 'loss')
+                      .map((p) => p.game_id)
+                      .join('、')
+                  }}
+                </span>
+                <span v-if="row.players.some((p) => !p.side)" class="sp-tea">
+                  发包：{{
+                    row.players
+                      .filter((p) => !p.side)
                       .map((p) => p.game_id)
                       .join('、')
                   }}
@@ -831,6 +847,10 @@ onMounted(() => {
 
 .sp-loss {
   color: var(--el-color-danger);
+}
+
+.sp-tea {
+  color: var(--el-color-warning-dark-2, #b88230);
 }
 
 .match-image-wrap {

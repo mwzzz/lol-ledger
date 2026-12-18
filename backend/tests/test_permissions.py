@@ -135,3 +135,53 @@ def test_admin_reconcile_ok(client, admin_headers) -> None:
     body = client.get("/api/v1/reconcile", headers=admin_headers).json()
     assert body["ok"] is True
     assert body["problems"] == []
+
+
+def test_website_url_settings_and_overview(
+    client, admin_headers, staff_headers, admin_b_headers
+) -> None:
+    # 默认门店留空
+    assert client.get("/api/v1/settings", headers=staff_headers).json()["website_url"] == ""
+    assert client.get("/api/v1/overview", headers=staff_headers).json()["website_url"] == ""
+
+    # 店员不能修改
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"website_url": "https://jg.mwdec25.cn/"},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+
+    # 非 http/https 协议被拒绝
+    bad = client.patch(
+        "/api/v1/settings",
+        json={"website_url": "javascript:alert(1)"},
+        headers=admin_headers,
+    )
+    assert bad.status_code == 400
+
+    # 管理员设置后，店员的 /settings 与 /overview 均可同步读到，且与他店隔离
+    ok = client.patch(
+        "/api/v1/settings",
+        json={"website_url": " https://jg.mwdec25.cn/ "},
+        headers=admin_headers,
+    )
+    assert ok.status_code == 200
+    assert ok.json()["website_url"] == "https://jg.mwdec25.cn/"
+    assert (
+        client.get("/api/v1/overview", headers=staff_headers).json()["website_url"]
+        == "https://jg.mwdec25.cn/"
+    )
+    assert client.get("/api/v1/overview", headers=admin_b_headers).json()["website_url"] == ""
+
+    # 管理员清空后恢复隐藏
+    cleared = client.patch(
+        "/api/v1/settings",
+        json={"website_url": "   "},
+        headers=admin_headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["website_url"] == ""
+    assert client.get("/api/v1/overview", headers=staff_headers).json()["website_url"] == ""

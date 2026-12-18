@@ -11,6 +11,16 @@
 
       <span v-if="auth.isSuperadmin" class="shop-pill dev">开发者平台</span>
       <span v-else class="shop-pill">{{ auth.merchantName || '本店玩家库' }}</span>
+      <a
+        v-if="!auth.isSuperadmin && app.websiteUrl"
+        :href="app.websiteUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="site-link-pill desktop-only"
+        :title="`打开门店官网：${app.websiteUrl}`"
+      >
+        官网 ↗
+      </a>
 
       <template v-if="!auth.isSuperadmin">
         <span class="ph-divider desktop-only"></span>
@@ -130,6 +140,9 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
+            <el-dropdown-item v-if="!auth.isSuperadmin && app.websiteUrl" command="website">
+              访问官网 ↗
+            </el-dropdown-item>
             <el-dropdown-item v-if="!auth.isSuperadmin" command="settings">店铺设置</el-dropdown-item>
             <el-dropdown-item command="changelog">更新日志</el-dropdown-item>
             <el-dropdown-item
@@ -189,7 +202,9 @@ function triggerSearch() {
 }
 
 async function onMobileCommand(cmd: string) {
-  if (cmd === 'settings') router.push({ name: 'settings' })
+  if (cmd === 'website') {
+    if (app.websiteUrl) window.open(app.websiteUrl, '_blank', 'noopener,noreferrer')
+  } else if (cmd === 'settings') router.push({ name: 'settings' })
   else if (cmd.startsWith('theme:')) app.setTheme(cmd.slice(6) as ThemeId)
   else if (cmd === 'changelog') app.changelogVisible = true
   else if (cmd === 'password') app.passwordDialogVisible = true
@@ -256,6 +271,28 @@ async function onMobileCommand(cmd: string) {
 .shop-pill.dev {
   background: var(--app-warning-soft);
   color: var(--el-color-warning);
+}
+
+.site-link-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-bg-subtle);
+  color: var(--app-text-main);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.site-link-pill:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  background: var(--app-primary-soft);
 }
 
 .ph-divider {

@@ -67,7 +67,11 @@ def preview_settle(
     session: Session = Depends(get_read_db),
 ) -> dict:
     return session_service.preview_settle_session(
-        session, actor.merchant_id, payload.winner_ids, payload.loser_ids
+        session,
+        actor.merchant_id,
+        payload.winner_ids,
+        payload.loser_ids,
+        payload.tea_only_ids,
     )
 
 
@@ -83,6 +87,7 @@ def create_settle(
         actor,
         winner_ids=payload.winner_ids,
         loser_ids=payload.loser_ids,
+        tea_only_ids=payload.tea_only_ids,
         name=payload.name,
         played_at=payload.played_at,
         note=payload.note,

@@ -79,6 +79,7 @@ export const useAppStore = defineStore('app', {
     sessionDialogVisible: false,
     sessionTick: 0,
     playerTick: 0,
+    websiteUrl: '',
   }),
   getters: {
     hasUnreadTheme(state): boolean {
@@ -129,6 +130,9 @@ export const useAppStore = defineStore('app', {
     notifyPlayerCreated() {
       this.playerTick += 1
     },
+    setWebsiteUrl(url: string) {
+      this.websiteUrl = url.trim()
+    },
     getTodaySummaryRange(): [string, string] | null {
       const today = todayText()
       if (this.summaryRange && this.summaryRangeDay === today) {
@@ -158,6 +162,7 @@ export const useAppStore = defineStore('app', {
       try {
         const payload = await overviewApi.get()
         this.today = payload.today
+        this.websiteUrl = (payload.website_url || '').trim()
       } catch {
         this.today = null
         this.todayError = true

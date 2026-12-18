@@ -95,20 +95,37 @@
           :class="seatClasses(player.id)"
           @click="toggleWinner(player.id)"
         >
-          <button
-            type="button"
-            class="sw-seat-remove"
-            title="从本房移除（不影响玩家库）"
-            :disabled="savingTable"
-            @click.stop="removePlayer(player.id)"
-          >
-            ×
-          </button>
+          <div class="sw-seat-actions">
+            <button
+              type="button"
+              class="sw-seat-pkg"
+              :class="{ 'is-active': teaOnlySet.has(player.id) }"
+              :title="
+                teaOnlySet.has(player.id)
+                  ? '取消发包，恢复参与清包'
+                  : '标为发包（只扣茶水，不参与清包）'
+              "
+              :disabled="savingTable"
+              @click.stop="toggleTeaOnly(player.id)"
+            >
+              {{ teaOnlySet.has(player.id) ? '发包' : '包' }}
+            </button>
+            <button
+              type="button"
+              class="sw-seat-remove"
+              title="从本房移除（不影响玩家库）"
+              :disabled="savingTable"
+              @click.stop="removePlayer(player.id)"
+            >
+              ×
+            </button>
+          </div>
 
           <div class="sw-seat-top">
             <span class="sw-seat-name" :title="player.game_id">{{ player.game_id }}</span>
-            <span v-if="winnerSet.has(player.id)" class="sw-side-tag win">胜方</span>
-            <span v-else-if="isReady5v5" class="sw-side-tag loss">败方</span>
+            <span v-if="teaOnlySet.has(player.id)" class="sw-side-tag tea">发包</span>
+            <span v-else-if="winnerSet.has(player.id)" class="sw-side-tag win">胜方</span>
+            <span v-else-if="isReadySettle" class="sw-side-tag loss">败方</span>
           </div>
 
           <div class="sw-seat-tags">
@@ -134,9 +151,11 @@
               ¥{{ formatCents(player.balance_cents) }}
             </span>
             <span
-              v-if="winnerSet.has(player.id) || isReady5v5"
+              v-if="teaOnlySet.has(player.id) || winnerSet.has(player.id) || isReadySettle"
               class="sw-net-preview"
-              :class="winnerSet.has(player.id) ? 'win' : 'loss'"
+              :class="
+                teaOnlySet.has(player.id) ? 'tea' : winnerSet.has(player.id) ? 'win' : 'loss'
+              "
             >
               {{ previewNetText(player) }}
             </span>
@@ -154,34 +173,50 @@
           <span>
             当前 <b>{{ activePlayers.length }}</b>/10 人
           </span>
+          <template v-if="teaOnlyIds.length > 0">
+            <span class="muted small">
+              （记账 {{ settlePlayers.length }} + 发包 {{ teaOnlyIds.length }}）
+            </span>
+          </template>
           <span class="sep">·</span>
           <span>
-            已选胜方 <b :class="{ 'win-ok': winnerIds.length === 5 }">{{ winnerIds.length }}</b>/5
+            已选胜方
+            <b :class="{ 'win-ok': isReadySettle }">{{ winnerIds.length }}</b>/{{
+              isEvenSettle ? targetWinCount : '-'
+            }}
           </span>
-          <span v-if="activePlayers.length < 10" class="muted small">
-            （凑齐 10 人后点击卡片勾选 5 名胜方，其余 5 人自动记为败方）
+          <span v-if="activePlayers.length < 2" class="muted small">
+            （凑齐 2/4/6/8/10 名偶数玩家即可点一半胜方，其余自动记为败方）
           </span>
-          <span v-else-if="winnerIds.length < 5" class="muted small">
-            （请点选 <b>5 名胜方</b>，已自动支持其余 5 人为败方）
+          <span v-else-if="settlePlayers.length < 2" class="muted small">
+            （参与记账的玩家不足 2 人，请取消部分发包或再加人）
           </span>
-          <span v-else class="win-ok small">已就绪：可一键清包结算（清包后继续保留这 10 位玩家在房内）</span>
+          <span v-else-if="!isEvenSettle" class="muted small">
+            （当前记账人数为奇数，请增减 1 人或点卡片右上角「包」将发包玩家标为只扣茶水）
+          </span>
+          <span v-else-if="winnerIds.length < targetWinCount" class="muted small">
+            （请点选 <b>{{ targetWinCount }} 名胜方</b>，其余 {{ targetWinCount }} 人自动记为败方）
+          </span>
+          <span v-else class="win-ok small">
+            已就绪（{{ scaleLabel }}）：可一键清包结算，清包后继续保留房内玩家
+          </span>
         </div>
 
         <div class="sw-footer-btns">
           <el-button
             size="small"
-            :disabled="winnerIds.length === 0"
-            @click="winnerIds = []"
+            :disabled="winnerIds.length === 0 && teaOnlyIds.length === 0"
+            @click="clearMarks"
           >
-            清空胜负
+            清空标记
           </el-button>
           <el-button
             type="primary"
             size="small"
-            :disabled="!isReady5v5 || savingTable"
+            :disabled="!isReadySettle || savingTable"
             @click="settleOpen = true"
           >
-            一键清包（5V5）
+            {{ settleButtonLabel }}
           </el-button>
         </div>
       </div>
@@ -202,11 +237,12 @@
       />
     </el-dialog>
 
-    <!-- 房内手动勾选 5V5 清包弹窗 -->
+    <!-- 房内手动勾选清包弹窗 -->
     <SettleDialog
       v-model="settleOpen"
       :winner-ids="winnerIds"
       :loser-ids="loserIds"
+      :tea-only-ids="teaOnlyIds"
       @settled="onTableSettled"
     />
 
@@ -248,6 +284,7 @@ const savingTable = ref(false)
 const tables = ref<WorkbenchTable[]>([])
 const activeTableId = ref<number | null>(null)
 const winnerIds = ref<number[]>([])
+const teaOnlyIds = ref<number[]>([])
 const searchPickId = ref<number | null>(null)
 const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
 
@@ -261,12 +298,31 @@ const activeTable = computed<WorkbenchTable | null>(() => {
 })
 
 const activePlayers = computed<WorkbenchPlayer[]>(() => activeTable.value?.players || [])
+const teaOnlySet = computed(() => new Set(teaOnlyIds.value))
+const settlePlayers = computed(() =>
+  activePlayers.value.filter((p) => !teaOnlySet.value.has(p.id)),
+)
+const isEvenSettle = computed(
+  () => settlePlayers.value.length >= 2 && settlePlayers.value.length % 2 === 0,
+)
+const targetWinCount = computed(() =>
+  isEvenSettle.value ? settlePlayers.value.length / 2 : 0,
+)
 const winnerSet = computed(() => new Set(winnerIds.value))
-const isReady5v5 = computed(
-  () => activePlayers.value.length === 10 && winnerIds.value.length === 5,
+const isReadySettle = computed(
+  () => isEvenSettle.value && winnerIds.value.length === targetWinCount.value,
 )
 const loserIds = computed(() =>
-  activePlayers.value.filter((p) => !winnerSet.value.has(p.id)).map((p) => p.id),
+  settlePlayers.value.filter((p) => !winnerSet.value.has(p.id)).map((p) => p.id),
+)
+const scaleLabel = computed(() => {
+  if (!isEvenSettle.value) return ''
+  const n = targetWinCount.value
+  const t = teaOnlyIds.value.length
+  return t > 0 ? `${n}V${n} + ${t}发包` : `${n}V${n}`
+})
+const settleButtonLabel = computed(() =>
+  scaleLabel.value ? `一键清包（${scaleLabel.value}）` : '一键清包',
 )
 
 function toggleCollapsed() {
@@ -281,12 +337,23 @@ function toggleCollapsed() {
 function selectTable(tableId: number) {
   if (activeTableId.value === tableId) return
   activeTableId.value = tableId
+  clearMarks()
+}
+
+function clearMarks() {
   winnerIds.value = []
+  teaOnlyIds.value = []
 }
 
 function reconcileWinners() {
   const valid = new Set(activePlayers.value.map((p) => p.id))
-  winnerIds.value = winnerIds.value.filter((id) => valid.has(id)).slice(0, 5)
+  teaOnlyIds.value = teaOnlyIds.value.filter((id) => valid.has(id))
+  const tSet = new Set(teaOnlyIds.value)
+  const settleCount = activePlayers.value.filter((p) => !tSet.has(p.id)).length
+  const maxWinners = Math.floor(settleCount / 2)
+  winnerIds.value = winnerIds.value
+    .filter((id) => valid.has(id) && !tSet.has(id))
+    .slice(0, maxWinners)
 }
 
 async function loadTables() {
@@ -296,7 +363,7 @@ async function loadTables() {
     tables.value = list
     if (!activeTableId.value || !list.some((t) => t.id === activeTableId.value)) {
       activeTableId.value = list[0]?.id ?? null
-      winnerIds.value = []
+      clearMarks()
     } else {
       reconcileWinners()
     }
@@ -319,7 +386,7 @@ async function createNewTable() {
     const created = await workbenchApi.createTable()
     tables.value.push(created)
     activeTableId.value = created.id
-    winnerIds.value = []
+    clearMarks()
     ElMessage.success(`已新增「${created.name}」`)
   } finally {
     savingTable.value = false
@@ -415,7 +482,7 @@ async function onTableCommand(cmd: string) {
         '清空房间',
         { confirmButtonText: '确认清空', cancelButtonText: '取消', type: 'warning' },
       )
-      winnerIds.value = []
+      clearMarks()
       await updateActivePlayers([])
     } catch {
       // cancel
@@ -433,7 +500,7 @@ async function onTableCommand(cmd: string) {
         await workbenchApi.deleteTable(tbl.id)
         tables.value = tables.value.filter((t) => t.id !== tbl.id)
         activeTableId.value = tables.value[0]?.id ?? null
-        winnerIds.value = []
+        clearMarks()
         ElMessage.success(`已删除「${tbl.name}」`)
       } finally {
         savingTable.value = false
@@ -497,25 +564,53 @@ async function onApplyLobbyAi(
   }
 }
 
+function toggleTeaOnly(playerId: number) {
+  if (teaOnlySet.value.has(playerId)) {
+    teaOnlyIds.value = teaOnlyIds.value.filter((id) => id !== playerId)
+  } else {
+    teaOnlyIds.value = [...teaOnlyIds.value, playerId]
+    winnerIds.value = winnerIds.value.filter((id) => id !== playerId)
+  }
+  reconcileWinners()
+}
+
 function toggleWinner(playerId: number) {
+  if (teaOnlySet.value.has(playerId)) {
+    ElMessage.info('该玩家已标为「发包（只扣茶水）」，点右上角「发包」可切回记账')
+    return
+  }
   if (winnerSet.value.has(playerId)) {
     winnerIds.value = winnerIds.value.filter((id) => id !== playerId)
     return
   }
-  if (winnerIds.value.length >= 5) {
-    ElMessage.info('胜方最多选 5 人，可先点已选的胜方取消后再改选')
+  if (!isEvenSettle.value) {
+    ElMessage.info(
+      settlePlayers.value.length < 2
+        ? '参与记账的玩家至少需要 2 人（1V1）'
+        : '当前参与记账人数为奇数，请调整房内人数或标为发包使其为偶数后再选胜方',
+    )
+    return
+  }
+  if (winnerIds.value.length >= targetWinCount.value) {
+    ElMessage.info(`本局胜方最多选 ${targetWinCount.value} 人，可先点已选的胜方取消后再改选`)
     return
   }
   winnerIds.value = [...winnerIds.value, playerId]
 }
 
 function seatClasses(playerId: number) {
+  if (teaOnlySet.value.has(playerId)) return 'is-tea-only'
   if (winnerSet.value.has(playerId)) return 'is-win'
-  if (isReady5v5.value) return 'is-loss'
+  if (isReadySettle.value) return 'is-loss'
   return ''
 }
 
 function previewNetText(player: WorkbenchPlayer): string {
+  if (teaOnlySet.value.has(player.id)) {
+    return player.effective_tea_cents === 0
+      ? '免茶 ¥0'
+      : formatChange(-player.effective_tea_cents)
+  }
   const isWin = winnerSet.value.has(player.id)
   const net = (isWin ? props.stakeCents : -props.stakeCents) - player.effective_tea_cents
   return formatChange(net)
@@ -526,14 +621,14 @@ function openGlobalMatchSettle() {
 }
 
 async function onTableSettled() {
-  winnerIds.value = []
+  clearMarks()
   await loadTables()
   emit('settled')
 }
 
 async function onGlobalMatchSettled(_session: SessionRow, syncPlayerIds?: number[]) {
-  if (syncPlayerIds && syncPlayerIds.length === 10 && activeTable.value) {
-    winnerIds.value = []
+  if (syncPlayerIds && syncPlayerIds.length >= 2 && syncPlayerIds.length <= 10 && activeTable.value) {
+    clearMarks()
     await updateActivePlayers(syncPlayerIds)
   } else {
     await loadTables()
@@ -712,10 +807,46 @@ onMounted(() => {
   background: rgba(245, 108, 108, 0.08);
 }
 
-.sw-seat-remove {
+.sw-seat.is-tea-only {
+  border-style: dashed;
+  border-color: rgba(230, 162, 60, 0.78);
+  background: rgba(230, 162, 60, 0.09);
+}
+
+.sw-seat-actions {
   position: absolute;
   top: 4px;
   right: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sw-seat-pkg {
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  background: var(--app-bg-panel);
+  color: var(--app-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.sw-seat-pkg:hover {
+  border-color: var(--el-color-warning);
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+
+.sw-seat-pkg.is-active {
+  border-color: var(--el-color-warning);
+  background: var(--el-color-warning);
+  color: #fff;
+}
+
+.sw-seat-remove {
   width: 18px;
   height: 18px;
   border: none;
@@ -738,7 +869,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-right: 18px;
+  padding-right: 52px;
   min-width: 0;
 }
 
@@ -765,6 +896,11 @@ onMounted(() => {
 
 .sw-side-tag.loss {
   background: var(--el-color-danger);
+  color: #fff;
+}
+
+.sw-side-tag.tea {
+  background: var(--el-color-warning);
   color: #fff;
 }
 
@@ -822,6 +958,10 @@ onMounted(() => {
 
 .sw-net-preview.loss {
   color: var(--el-color-danger);
+}
+
+.sw-net-preview.tea {
+  color: var(--el-color-warning-dark-2, #b88230);
 }
 
 .sw-empty {

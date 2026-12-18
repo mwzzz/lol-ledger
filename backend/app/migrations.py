@@ -36,6 +36,7 @@ v26 频道签到改为玩家报名打标制：players 新增 checkin_enrolled（
 v27 引入记账清包模式：sessions/session_players/ledger 扩展清包字段与原因，新增 workbench_tables 多桌工作台。仅加列/加表/加宽约束，非破坏。
 v28 引入玩家段位位置维护追踪：players 新增可空列 account_updated_by 与 account_updated_at，历史已填段位位置回填最后编辑/创建人，用于看板按人统计维护数量。仅加列、非破坏。
 v29 引入场次战绩图留存：sessions 新增可空列 match_image_path / match_image_mime（文件存 data/session_images/，仅保留 30 天由定时清理脚本删除）。仅加列、非破坏。
+v30 引入门店官网地址配置（merchant_settings.website_url）：管理员可在设置中配置并在顶部栏快捷打开，迁移时为「极光电竞」默认回填 https://jg.mwdec25.cn/。仅新增配置行、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -71,7 +72,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -101,6 +102,7 @@ SETTING_KEYS: tuple[str, ...] = (
     "player_portal_enabled",
     "settle_mode_enabled",
     "settle_stake_cents",
+    "website_url",
 )
 
 DEFAULT_SETTINGS: tuple[tuple[str, str], ...] = (
@@ -2364,6 +2366,37 @@ def _upgrade_v28_to_v29(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v29_to_v30(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v29 → v30：为「极光电竞」预置默认官网地址 https://jg.mwdec25.cn/，其余商家默认留空。"""
+    backup = _backup(conn, db_path, "pre-v30")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT id FROM merchants WHERE name = ? AND is_system = 0 LIMIT 1",
+            (JIGUANG_MERCHANT_NAME,),
+        ).fetchone()
+        if row is not None:
+            stamp = now_text()
+            conn.execute(
+                "INSERT OR IGNORE INTO merchant_settings (merchant_id, key, value, updated_at, updated_by)"
+                " VALUES (?, 'website_url', 'https://jg.mwdec25.cn/', ?, NULL)",
+                (int(row[0]), stamp),
+            )
+
+        conn.execute("PRAGMA user_version = 30")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v29 → v30 迁移完成：已就绪门店官网配置项")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2432,6 +2465,8 @@ def ensure_schema() -> None:
             _upgrade_v27_to_v28(conn, path)
         if version < 29:
             _upgrade_v28_to_v29(conn, path)
+        if version < 30:
+            _upgrade_v29_to_v30(conn, path)
     finally:
         conn.close()
 
