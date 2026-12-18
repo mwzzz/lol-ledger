@@ -21,7 +21,9 @@ from app.models import (
 )
 from app.serializers import user_brief
 from app.services import channel_finance, deposits
+from app.services.ai_matching import base_name
 from app.services.audit import write_audit
+from app.services.tool_lists import tea_free_name_keys
 from app.timeutil import now_cn, now_text
 
 DEFAULT_MILESTONES: tuple[dict[str, int], ...] = (
@@ -379,6 +381,11 @@ def compute_current_status(
     }
 
 
+def _is_checkin_ineligible(player: Player, tea_free_keys: set[str]) -> bool:
+    """专属茶水玩家与免茶水名单玩家均不得参与频道签到活动。"""
+    return player.custom_tea_cents is not None or base_name(player.game_id) in tea_free_keys
+
+
 def _player_valid_days(
     session: Session,
     merchant_id: int,
@@ -437,6 +444,7 @@ def process_session_checkins(
         return []
 
     reward_actor = _resolve_reward_actor(session, merchant_id, config, actor)
+    tea_free_keys = tea_free_name_keys(session, merchant_id)
     granted: list[dict] = []
 
     for raw_pid in dict.fromkeys(int(pid) for pid in charged_player_ids):
@@ -446,6 +454,7 @@ def process_session_checkins(
             or player.deleted_at is not None
             or player.is_blacklisted
             or not player.checkin_enrolled
+            or _is_checkin_ineligible(player, tea_free_keys)
         ):
             continue
         enrolled_on = (player.checkin_enrolled_on or "").strip()
@@ -547,8 +556,11 @@ def get_player_status(session: Session, merchant_id: int, player_id: int) -> dic
 
     milestones = _load_milestones(config.milestones)
     player = session.get(Player, int(player_id))
-    enrolled_on = (player.checkin_enrolled_on or "").strip() if player else ""
-    if player is None or not player.checkin_enrolled or len(enrolled_on) != 10:
+    tea_free_keys = tea_free_name_keys(session, merchant_id)
+    if player is None or _is_checkin_ineligible(player, tea_free_keys):
+        return {"enabled": False}
+    enrolled_on = (player.checkin_enrolled_on or "").strip()
+    if not player.checkin_enrolled or len(enrolled_on) != 10:
         return {
             "enabled": True,
             "enrolled": False,
@@ -610,7 +622,7 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
         )
     )
 
-    # 只统计与展示已打「参与签到」标记的在库非黑名单玩家
+    # 只统计与展示已打「参与签到」标记且非专属茶水/非免茶水的在库非黑名单玩家
     enrolled_players = list(
         session.scalars(
             select(Player).where(
@@ -618,9 +630,15 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
                 Player.deleted_at.is_(None),
                 Player.is_blacklisted.is_(False),
                 Player.checkin_enrolled.is_(True),
+                Player.custom_tea_cents.is_(None),
             )
         )
     )
+    tea_free_keys = tea_free_name_keys(session, merchant_id)
+    if tea_free_keys:
+        enrolled_players = [
+            p for p in enrolled_players if base_name(p.game_id) not in tea_free_keys
+        ]
 
     days_by_player: dict[int, list[str]] = {}
     if enrolled_players:

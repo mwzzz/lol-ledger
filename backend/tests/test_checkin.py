@@ -89,7 +89,7 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         == 200
     )
 
-    # 店员和管理员均可为玩家打上「参与签到」标记；p_unenrolled 不打标记
+    # 专属茶水（含 0 元专属茶水）不允许打上「参与签到」标记；p_unenrolled 不打标记
     enroll_res = client.patch(
         f"/api/v1/players/{p_main['id']}",
         json={"checkin_enrolled": True},
@@ -104,7 +104,7 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
             json={"checkin_enrolled": True},
             headers=admin_headers,
         ).status_code
-        == 200
+        == 400
     )
 
     # 玩家库支持筛选仅看已报名签到
@@ -113,17 +113,16 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         params={"checkin_enrolled": "true"},
         headers=staff_headers,
     ).json()
-    assert {item["id"] for item in enrolled_list["items"]} == {p_main["id"], p_free["id"]}
+    assert {item["id"] for item in enrolled_list["items"]} == {p_main["id"]}
 
     # 为测试连续 30 天跨天打卡，把已报名玩家的 checkin_enrolled_on 设为 2026-12-01
     from app import db as dbmod
     from app.models import Player
 
     with dbmod.write_session() as s:
-        for pid in (p_main["id"], p_free["id"]):
-            pl = s.get(Player, pid)
-            assert pl is not None
-            pl.checkin_enrolled_on = start_day.isoformat()
+        pl = s.get(Player, p_main["id"])
+        assert pl is not None
+        pl.checkin_enrolled_on = start_day.isoformat()
         s.commit()
 
     # 先给 p_main 充 10000 分现金押金（由 staff 操作，会触发满20送10赠金 1000）
@@ -248,10 +247,10 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
     assert day10_rewards["items"][0]["milestone_days"] == 10
 
     overview = client.get("/api/v1/checkin/overview", headers=staff_headers).json()
-    assert overview["stats"]["enrolled_count"] == 2
+    assert overview["stats"]["enrolled_count"] == 1
     assert overview["stats"]["total_reward_count"] == 3
     assert overview["stats"]["total_reward_cents"] == 9400
-    assert {r["player_id"] for r in overview["leaderboard"]} == {p_main["id"], p_free["id"]}
+    assert {r["player_id"] for r in overview["leaderboard"]} == {p_main["id"]}
 
     # 玩家端：已报名玩家可查进度与 3 条领奖记录；未报名玩家返回 enrolled=False 引流态
     assert (
@@ -306,3 +305,143 @@ def test_checkin_auto_rewards_channel_expense_and_dashboard_exclusion(
         ).status_code
         == 200
     )
+
+
+def test_checkin_excludes_custom_tea_and_tea_free_players(client, admin_headers) -> None:
+    """专属茶水玩家与免茶水名单玩家不得参与频道签到（报名拦截、设专属自动退签、进度榜/开局/玩家端全面排除）。"""
+    gz = create_user_direct("gz_exclude", role="admin", can_pay_salary=True)
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"player_portal_enabled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={
+                "enabled": True,
+                "reward_operator_id": gz["id"],
+                "milestones": [{"days": 1, "reward_cents": 1000}],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    def _make_deposited(game_id: str) -> dict:
+        p = new_player(client, admin_headers, game_id)
+        assert (
+            client.post(
+                f"/api/v1/players/{p['id']}/deposits",
+                json={"amount_cents": 5000, "note": "押金"},
+                headers=admin_headers,
+            ).status_code
+            == 201
+        )
+        return p
+
+    p_custom = _make_deposited("专属拒签#1001")
+    p_exempt = _make_deposited("免茶拒签#1002")
+    p_later_custom = _make_deposited("后设专属#1003")
+    p_later_exempt = _make_deposited("后加免茶#1004")
+
+    # 1. 已设专属茶水的玩家不能打上签到标记
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_custom['id']}",
+            json={"custom_tea_cents": 100},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    r_custom_enroll = client.patch(
+        f"/api/v1/players/{p_custom['id']}",
+        json={"checkin_enrolled": True},
+        headers=admin_headers,
+    )
+    assert r_custom_enroll.status_code == 400
+    assert "专属茶水" in r_custom_enroll.json()["detail"]
+
+    # 2. 已在免茶水名单的玩家不能打上签到标记
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": p_exempt["game_id"]},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    r_exempt_enroll = client.patch(
+        f"/api/v1/players/{p_exempt['id']}",
+        json={"checkin_enrolled": True},
+        headers=admin_headers,
+    )
+    assert r_exempt_enroll.status_code == 400
+    assert "免茶水" in r_exempt_enroll.json()["detail"]
+
+    # 3. 已报名普通玩家被设为专属茶水：自动取消签到资格、不发奖、移出榜单、玩家端隐藏签到入口
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_later_custom['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_later_exempt['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    upd_custom = client.patch(
+        f"/api/v1/players/{p_later_custom['id']}",
+        json={"custom_tea_cents": 100},
+        headers=admin_headers,
+    )
+    assert upd_custom.status_code == 200
+    assert upd_custom.json()["checkin_enrolled"] is False
+    assert upd_custom.json()["checkin_enrolled_on"] is None
+
+    # 4. 已报名普通玩家后续被加入免茶水名单：进度榜/开局/玩家端均自动屏蔽
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": p_later_exempt["game_id"]},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    sess_res = create_session(
+        client,
+        admin_headers,
+        [p_custom["id"], p_later_custom["id"], p_later_exempt["id"]],
+        tea=200,
+    )
+    assert sess_res["checkin_rewards"] == []
+
+    overview = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
+    assert overview["stats"]["enrolled_count"] == 0
+    assert overview["leaderboard"] == []
+
+    for pid in (p_custom["id"], p_exempt["id"], p_later_custom["id"], p_later_exempt["id"]):
+        cred = client.post(
+            f"/api/v1/players/{pid}/portal-credential", headers=admin_headers
+        ).json()
+        ptok = client.post(
+            "/api/v1/player-portal/login/token", json={"token": cred["portal_token"]}
+        ).json()["access_token"]
+        st = client.get(
+            "/api/v1/player-portal/me/checkin",
+            headers={"Authorization": f"Bearer {ptok}"},
+        ).json()
+        assert st == {"enabled": False}

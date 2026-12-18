@@ -336,7 +336,7 @@ def test_settle_checkin_enrolled_and_exempt_behavior(client, admin_headers) -> N
     ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
     board = {row["player_id"]: row for row in ov["leaderboard"]}
     assert board[players[0]["id"]]["checked_in_today"] is True
-    assert board[players[1]["id"]]["checked_in_today"] is False
+    assert players[1]["id"] not in board
 
 
 def test_settle_guards_5v5_duplicates_blacklist(client, admin_headers) -> None:
@@ -800,6 +800,16 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
         == 400
     )
 
+    # 给普通茶水发包玩家 players[6] 打上签到标记
+    assert (
+        client.patch(
+            f"/api/v1/players/{players[6]['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
     pv_3v3 = client.post(
         "/api/v1/sessions/settle/preview",
         json={
@@ -845,7 +855,7 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     staff_row = next(r for r in sm["rows"] if r["user"]["username"] == "xiaomei")
     assert staff_row["cash_diff_cents"] == 0
 
-    # 2. 混打 4V4 + 2 发包（p8 专属茶水 ¥1 + ¥2 赠金 + 报名签到；新建 p_exempt 免茶水名单 + 报名签到）
+    # 2. 混打 4V4 + 2 发包（p8 专属茶水 ¥1 + ¥2 赠金；新建 p_exempt 免茶水名单；两者均不能参与签到）
     p8 = players[8]
     p_exempt = new_player(client, admin_headers, "免茶发包#1099")
     assert (
@@ -863,6 +873,14 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
             json={"custom_tea_cents": 100, "checkin_enrolled": True},
             headers=admin_headers,
         ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p8['id']}",
+            json={"custom_tea_cents": 100},
+            headers=admin_headers,
+        ).status_code
         == 200
     )
     assert (
@@ -873,14 +891,6 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
         ).status_code
         == 201
     )
-    assert (
-        client.patch(
-            f"/api/v1/players/{p_exempt['id']}",
-            json={"checkin_enrolled": True},
-            headers=admin_headers,
-        ).status_code
-        == 200
-    )
     lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
     exempt_list = next(item for item in lists if item["name"] == "免茶水")
     assert (
@@ -890,6 +900,14 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
             headers=admin_headers,
         ).status_code
         == 201
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_exempt['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 400
     )
 
     w4 = [p["id"] for p in players[:4]]
@@ -941,11 +959,12 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     assert p9_after["deposit_cents"] == 10000
     assert p9_after["games_played"] == 1
 
-    # 发包扣茶水者触发签到打卡，免茶水不触发
+    # 普通茶水发包玩家触发签到打卡，专属茶水与免茶水均不参与签到
     ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
     board = {row["player_id"]: row for row in ov["leaderboard"]}
-    assert board[p8["id"]]["checked_in_today"] is True
-    assert board[p_exempt["id"]]["checked_in_today"] is False
+    assert board[players[6]["id"]]["checked_in_today"] is True
+    assert p8["id"] not in board
+    assert p_exempt["id"] not in board
 
     # 120s 重复预警：相同 4V4+2发包 触发；不同发包组合（3V3+4发包）不触发
     dup_same = client.post(

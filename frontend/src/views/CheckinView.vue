@@ -4,7 +4,7 @@
       <el-button link @click="router.push({ name: 'tools' })">← 返回小工具</el-button>
       <span class="page-title">频道签到活动</span>
       <span class="page-sub">
-        玩家库打上「签到」标记即参与，从报名当天起算，达标自动加现金押金并记频道支出
+        玩家库打上「签到」标记即参与（专属茶水与免茶水玩家不可参与），从报名当天起算，达标自动加现金押金并记频道支出
       </span>
       <div class="spacer"></div>
       <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>

@@ -11,7 +11,9 @@ from app.models import LedgerEntry, Player, User
 from app.serializers import player_option, player_row
 from app.scope import scoped_get
 from app.services import options
+from app.services.ai_matching import base_name
 from app.services.audit import write_audit
+from app.services.tool_lists import tea_free_name_keys
 from app.timeutil import now_cn, now_text
 
 SORT_OPTIONS = {
@@ -176,12 +178,21 @@ def update_player(
         player.custom_tea_cents = _validate_custom_tea(custom_tea_cents)
     if checkin_enrolled is not None:
         next_enrolled = bool(checkin_enrolled)
+        if next_enrolled:
+            if player.custom_tea_cents is not None:
+                raise AppError("该玩家已设置专属茶水，不能参与频道签到活动")
+            if base_name(player.game_id) in tea_free_name_keys(session, merchant_id):
+                raise AppError("该玩家在免茶水名单中，不能参与频道签到活动")
         if next_enrolled and not player.checkin_enrolled:
             player.checkin_enrolled = True
             player.checkin_enrolled_on = now_cn().date().isoformat()
         elif not next_enrolled and player.checkin_enrolled:
             player.checkin_enrolled = False
             player.checkin_enrolled_on = None
+    elif update_custom_tea and player.custom_tea_cents is not None and player.checkin_enrolled:
+        # 设为专属茶水时自动取消原有签到资格
+        player.checkin_enrolled = False
+        player.checkin_enrolled_on = None
 
     player.updated_at = stamp
     write_audit(

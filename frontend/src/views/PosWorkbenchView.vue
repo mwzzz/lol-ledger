@@ -240,8 +240,17 @@
                   <el-dropdown-menu>
                     <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
                     <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
-                    <el-dropdown-item command="checkin">
-                      {{ row.checkin_enrolled ? '取消签到资格' : '加入签到活动' }}
+                    <el-dropdown-item
+                      command="checkin"
+                      :disabled="!row.checkin_enrolled && row.custom_tea_cents !== null"
+                    >
+                      {{
+                        row.checkin_enrolled
+                          ? '取消签到资格'
+                          : row.custom_tea_cents !== null
+                            ? '专属茶水不可参与签到'
+                            : '加入签到活动'
+                      }}
                     </el-dropdown-item>
                     <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                     <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
@@ -339,8 +348,17 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="ledger">查看流水</el-dropdown-item>
                   <el-dropdown-item command="portal-code">玩家查询码</el-dropdown-item>
-                  <el-dropdown-item command="checkin">
-                    {{ row.checkin_enrolled ? '取消签到资格' : '加入签到活动' }}
+                  <el-dropdown-item
+                    command="checkin"
+                    :disabled="!row.checkin_enrolled && row.custom_tea_cents !== null"
+                  >
+                    {{
+                      row.checkin_enrolled
+                        ? '取消签到资格'
+                        : row.custom_tea_cents !== null
+                          ? '专属茶水不可参与签到'
+                          : '加入签到活动'
+                    }}
                   </el-dropdown-item>
                   <el-dropdown-item command="edit">编辑资料</el-dropdown-item>
                   <el-dropdown-item command="bonus">加赠金</el-dropdown-item>
