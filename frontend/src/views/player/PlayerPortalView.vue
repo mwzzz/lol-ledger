@@ -4,7 +4,7 @@
     <header class="portal-header">
       <div class="header-inner">
         <div class="brand">
-          <span class="brand-dot">L</span>
+          <img :src="brandIcon" alt="LOL" class="brand-dot-img" />
           <div class="brand-text">
             <div class="shop-name">{{ profile?.merchant_name || '玩家端' }}</div>
             <div class="player-id">{{ profile?.game_id || '-' }}</div>
@@ -431,6 +431,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import brandIcon from '@/assets/brand-icon.png'
 import { playerErrorMessage, playerPortalApi } from '@/api/playerPortal'
 import type {
   PlayerCheckinStatus,
@@ -780,16 +781,12 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.brand-dot {
+.brand-dot-img {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #0f766e, #115e59);
-  color: #fff;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
+  object-fit: contain;
   flex: none;
+  display: block;
 }
 
 .brand-text {

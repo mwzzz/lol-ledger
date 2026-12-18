@@ -6,7 +6,7 @@
 
     <div class="login-card">
       <div class="brand">
-        <span class="brand-mark">L</span>
+        <img :src="brandIcon" alt="LOL" class="brand-mark-img" />
         <div>
           <div class="brand-title">LOL 记录管理</div>
           <div class="brand-sub">快速收退押金 · 玩家库开局扣费 · 经营对账</div>
@@ -56,6 +56,7 @@ import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import brandIcon from '@/assets/brand-icon.png'
 import ThemePicker from '@/components/common/ThemePicker.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -122,17 +123,12 @@ async function submit() {
   margin-bottom: 28px;
 }
 
-.brand-mark {
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
-  background: var(--app-brand-gradient);
-  color: var(--app-on-primary);
-  font-size: 20px;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 4px 14px var(--app-primary-ring);
+.brand-mark-img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  flex: none;
+  display: block;
 }
 
 .brand-title {

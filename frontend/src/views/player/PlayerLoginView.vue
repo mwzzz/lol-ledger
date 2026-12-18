@@ -2,7 +2,7 @@
   <div class="portal-login-page">
     <div class="login-card">
       <div class="brand-row">
-        <div class="brand-badge">L</div>
+        <img :src="brandIcon" alt="LOL" class="brand-badge-img" />
         <div>
           <h1 class="brand-title">玩家自助查询</h1>
           <p class="brand-sub">查看个人押金余额、流水与本店玩家墙</p>
@@ -74,6 +74,7 @@ import { ElMessage } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import brandIcon from '@/assets/brand-icon.png'
 import { playerErrorMessage } from '@/api/playerPortal'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
 import { isPlayerPortalHost, PLAYER_HOST_PATH } from '@/utils/playerDomain'
@@ -152,17 +153,12 @@ onMounted(async () => {
   margin-bottom: 20px;
 }
 
-.brand-badge {
+.brand-badge-img {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #0f766e, #115e59);
-  color: #ffffff;
-  font-size: 20px;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
+  object-fit: contain;
   flex: none;
+  display: block;
 }
 
 .brand-title {

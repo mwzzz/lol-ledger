@@ -6,7 +6,7 @@
         class="mobile-brand mobile-only"
         @click="router.push(auth.isSuperadmin ? '/platform' : '/')"
       >
-        L
+        <img :src="brandIcon" alt="LOL" class="mobile-brand-icon" />
       </button>
 
       <span v-if="auth.isSuperadmin" class="shop-pill dev">开发者平台</span>
@@ -177,6 +177,7 @@ import { AlarmClock, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
+import brandIcon from '@/assets/brand-icon.png'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatClock } from '@/utils/datetime'
@@ -241,15 +242,22 @@ async function onMobileCommand(cmd: string) {
 }
 
 .mobile-brand {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: none;
   border-radius: 7px;
-  background: var(--app-brand-gradient);
-  color: var(--app-on-primary);
-  font-weight: 800;
-  font-size: 13px;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
   cursor: pointer;
+}
+
+.mobile-brand-icon {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  display: block;
 }
 
 .shop-pill {

@@ -6,7 +6,7 @@
       :title="auth.isSuperadmin ? 'LOL 平台管理' : 'LOL 玩家库'"
       @click="router.push(auth.isSuperadmin ? '/platform' : '/')"
     >
-      <span class="rail-mark">L</span>
+      <img :src="brandIcon" alt="LOL" class="rail-brand-icon" />
     </button>
 
     <nav class="rail-nav" aria-label="主导航">
@@ -93,6 +93,7 @@ import {
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import brandIcon from '@/assets/brand-icon.png'
 import ThemePicker from '@/components/common/ThemePicker.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -169,12 +170,10 @@ async function onUserCommand(command: string) {
   margin-bottom: 14px;
   border: none;
   border-radius: 11px;
-  background: var(--app-brand-gradient);
-  color: var(--app-on-primary);
+  background: transparent;
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 4px 14px var(--app-primary-ring);
   transition: transform 0.15s ease;
 }
 
@@ -182,10 +181,11 @@ async function onUserCommand(command: string) {
   transform: translateY(-1px);
 }
 
-.rail-mark {
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+.rail-brand-icon {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  display: block;
 }
 
 .rail-nav {
