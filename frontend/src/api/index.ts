@@ -1,6 +1,8 @@
 import { http } from './http'
 import type {
+  AccountMaintenanceSummary,
   AccountRow,
+  AiMatchRecognizePayload,
   AiRecognizePayload,
   AiStatus,
   AuthUser,
@@ -43,9 +45,11 @@ import type {
   SalaryRecordsPayload,
   SessionRow,
   SettingsPayload,
+  SettlePreviewPayload,
   ToolItemRow,
   ToolListRow,
   ToolListsPayload,
+  WorkbenchTable,
   ZjAdminList,
   ZjAdminUser,
   ZjLogs,
@@ -179,6 +183,10 @@ export const summaryApi = {
         params: { date_from, date_to, ...(actual ? { actual: true } : {}) },
       })
       .then((res) => res.data as OperatorSummary),
+  accountMaintenance: (date_from?: string, date_to?: string) =>
+    http
+      .get('/summary/account-maintenance', { params: { date_from, date_to } })
+      .then((res) => res.data as AccountMaintenanceSummary),
 }
 
 export const salaryApi = {
@@ -211,6 +219,17 @@ export const sessionApi = {
       .then((res) => res.data as PreviewPayload),
   create: (payload: Record<string, unknown>) =>
     http.post('/sessions', payload).then((res) => res.data as SessionRow),
+  previewSettle: (winner_ids: number[], loser_ids: number[]) =>
+    http
+      .post('/sessions/settle/preview', { winner_ids, loser_ids })
+      .then((res) => res.data as SettlePreviewPayload),
+  createSettle: (payload: {
+    winner_ids: number[]
+    loser_ids: number[]
+    name?: string
+    played_at?: string
+    note?: string
+  }) => http.post('/sessions/settle', payload).then((res) => res.data as SessionRow),
   get: (id: number) => http.get(`/sessions/${id}`).then((res) => res.data as SessionRow),
   void: (id: number, note = '') =>
     http
@@ -220,6 +239,15 @@ export const sessionApi = {
     http
       .post(`/sessions/${id}/restore`, { note })
       .then((res) => res.data as { restored: boolean; session_id: number; charged_player_count: number }),
+  uploadMatchImage: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http
+      .post(`/sessions/${id}/match-image`, form)
+      .then((res) => res.data as { session_id: number; has_match_image: boolean; match_image_expired: boolean })
+  },
+  fetchMatchImageBlob: (id: number) =>
+    http.get(`/sessions/${id}/match-image`, { responseType: 'blob' }).then((res) => res.data as Blob),
 }
 
 export const recordApi = {
@@ -406,6 +434,23 @@ export const aiApi = {
       .post('/ai/recognize-players', form, { signal })
       .then((res) => res.data as AiRecognizePayload)
   },
+  recognizeMatch: (file: File, signal?: AbortSignal) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http
+      .post('/ai/recognize-match', form, { signal })
+      .then((res) => res.data as AiMatchRecognizePayload)
+  },
+}
+
+export const workbenchApi = {
+  tables: () => http.get('/workbench/tables').then((res) => res.data as WorkbenchTable[]),
+  createTable: (payload: { name?: string; player_ids?: number[] } = {}) =>
+    http.post('/workbench/tables', payload).then((res) => res.data as WorkbenchTable),
+  updateTable: (id: number, payload: { name?: string; player_ids?: number[] }) =>
+    http.patch(`/workbench/tables/${id}`, payload).then((res) => res.data as WorkbenchTable),
+  deleteTable: (id: number) =>
+    http.delete(`/workbench/tables/${id}`).then((res) => res.data as { ok: boolean }),
 }
 
 export const channelFinanceApi = {

@@ -19,10 +19,11 @@ from app.models import (
     Player,
     PlayerComment,
     PlayerCommentLike,
+    SessionPlayer,
     User,
 )
 from app.security import create_player_token
-from app.services import options
+from app.services import options, session_images
 from app.services.audit import write_audit
 from app.services.players import clean_text, get_player
 from app.timeutil import now_cn, now_text
@@ -246,7 +247,7 @@ def get_my_ledger(
 
     sessions_map = (
         {
-            int(s.id): s.name or f"场次 #{s.id}"
+            int(s.id): s
             for s in session.scalars(
                 select(GameSession).where(GameSession.id.in_(session_ids))
             )
@@ -271,29 +272,62 @@ def get_my_ledger(
         else {}
     )
 
-    items = [
-        {
-            "id": int(r.id),
-            "reason": r.reason,
-            "amount_cents": int(r.amount_cents),
-            "bonus_amount_cents": int(r.bonus_amount_cents),
-            "balance_before_cents": int(r.balance_before_cents),
-            "balance_after_cents": int(r.balance_after_cents),
-            "deposit_after_cents": int(r.deposit_after_cents),
-            "bonus_after_cents": int(r.bonus_after_cents),
-            "session_name": sessions_map.get(int(r.session_id), "")
-            if r.session_id is not None
-            else "",
-            "counterparty_game_id": cp_map.get(int(r.counterparty_player_id), "")
-            if r.counterparty_player_id is not None
-            else "",
-            "operator_name": users_map.get(int(r.operator_id), ""),
-            "note": r.note or "",
-            "created_at": r.created_at,
-        }
-        for r in rows
-    ]
+    items = []
+    for r in rows:
+        sess_obj = (
+            sessions_map.get(int(r.session_id)) if r.session_id is not None else None
+        )
+        has_img = bool(sess_obj and sess_obj.match_image_path)
+        img_expired = bool(
+            sess_obj
+            and sess_obj.match_image_path
+            and not session_images.image_file_exists(sess_obj.match_image_path)
+        )
+        items.append(
+            {
+                "id": int(r.id),
+                "reason": r.reason,
+                "amount_cents": int(r.amount_cents),
+                "bonus_amount_cents": int(r.bonus_amount_cents),
+                "balance_before_cents": int(r.balance_before_cents),
+                "balance_after_cents": int(r.balance_after_cents),
+                "deposit_after_cents": int(r.deposit_after_cents),
+                "bonus_after_cents": int(r.bonus_after_cents),
+                "session_id": int(r.session_id) if r.session_id is not None else None,
+                "session_name": (sess_obj.name or f"场次 #{sess_obj.id}")
+                if sess_obj is not None
+                else "",
+                "has_match_image": has_img,
+                "match_image_expired": img_expired,
+                "counterparty_game_id": cp_map.get(int(r.counterparty_player_id), "")
+                if r.counterparty_player_id is not None
+                else "",
+                "operator_name": users_map.get(int(r.operator_id), ""),
+                "note": r.note or "",
+                "created_at": r.created_at,
+            }
+        )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def get_my_session_match_image(
+    session: Session,
+    player_actor: PlayerActor,
+    session_id: int,
+) -> tuple[bytes, str]:
+    """玩家端查看自己参与场次的战绩图（严禁跨玩家/跨商家偷窥）。"""
+    game = session.get(GameSession, int(session_id))
+    if game is None or int(game.merchant_id) != int(player_actor.merchant_id):
+        raise NotFoundError("找不到这个场次")
+    participated = session.scalar(
+        select(SessionPlayer.id).where(
+            SessionPlayer.session_id == int(game.id),
+            SessionPlayer.player_id == int(player_actor.id),
+        )
+    )
+    if participated is None:
+        raise NotFoundError("只能查看本人参与场次的战绩图")
+    return session_images.read_match_image(game)
 
 
 def list_wall(

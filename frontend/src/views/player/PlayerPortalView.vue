@@ -163,6 +163,20 @@
                 <div class="lr-title">
                   <span class="lr-reason">{{ reasonLabel(item.reason) }}</span>
                   <span v-if="item.session_name" class="lr-chip">{{ item.session_name }}</span>
+                  <button
+                    v-if="item.session_id && item.has_match_image && !item.match_image_expired"
+                    type="button"
+                    class="lr-img-btn"
+                    @click="openMatchImage(item)"
+                  >
+                    战绩图
+                  </button>
+                  <span
+                    v-else-if="item.session_id && item.has_match_image && item.match_image_expired"
+                    class="lr-img-expired"
+                  >
+                    战绩图已过期
+                  </span>
                   <span v-if="item.counterparty_game_id" class="lr-chip">
                     {{ item.reason === 'transfer_out' ? '→' : '←' }} {{ item.counterparty_game_id }}
                   </span>
@@ -397,12 +411,24 @@
         </div>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="imageDialogOpen"
+      :title="`战绩图 · ${imageSessionTitle}`"
+      width="min(92vw, 760px)"
+      @closed="releaseImagePreview"
+    >
+      <div v-loading="imageLoading" class="match-image-wrap">
+        <img v-if="imagePreviewUrl" :src="imagePreviewUrl" alt="场次战绩图" class="match-image-full" />
+        <el-alert v-else-if="imageError" :title="imageError" type="info" show-icon :closable="false" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { playerErrorMessage, playerPortalApi } from '@/api/playerPortal'
@@ -435,6 +461,35 @@ const ledgerTotal = ref(0)
 const ledgerPage = ref(1)
 const ledgerPageSize = 30
 const checkin = ref<PlayerCheckinStatus | null>(null)
+const imageDialogOpen = ref(false)
+const imageSessionTitle = ref('')
+const imageLoading = ref(false)
+const imagePreviewUrl = ref('')
+const imageError = ref('')
+
+function releaseImagePreview() {
+  if (imagePreviewUrl.value) {
+    URL.revokeObjectURL(imagePreviewUrl.value)
+    imagePreviewUrl.value = ''
+  }
+  imageError.value = ''
+}
+
+async function openMatchImage(item: PlayerPortalLedgerItem) {
+  if (!item.session_id) return
+  releaseImagePreview()
+  imageSessionTitle.value = item.session_name || `场次 #${item.session_id}`
+  imageDialogOpen.value = true
+  imageLoading.value = true
+  try {
+    const blob = await playerPortalApi.fetchSessionMatchImageBlob(item.session_id)
+    imagePreviewUrl.value = URL.createObjectURL(blob)
+  } catch (err) {
+    imageError.value = playerErrorMessage(err)
+  } finally {
+    imageLoading.value = false
+  }
+}
 
 const checkinPercent = computed(() => {
   if (!checkin.value?.enabled) return 0
@@ -686,6 +741,10 @@ onMounted(async () => {
     return
   }
   await loadAccountAndLedger()
+})
+
+onUnmounted(() => {
+  releaseImagePreview()
 })
 </script>
 
@@ -1269,6 +1328,44 @@ onMounted(async () => {
 
 .mono {
   font-variant-numeric: tabular-nums;
+}
+
+.lr-img-btn {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid #0f766e;
+  background: #ffffff;
+  color: #0f766e;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lr-img-btn:hover {
+  background: #e6f4f1;
+}
+
+.lr-img-expired {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f2f4f3;
+  color: #8b9a97;
+}
+
+.match-image-wrap {
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.match-image-full {
+  max-width: 100%;
+  max-height: 75vh;
+  border-radius: 8px;
+  object-fit: contain;
 }
 
 @media (max-width: 600px) {

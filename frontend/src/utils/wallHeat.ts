@@ -20,6 +20,10 @@ export const LEDGER_REASON_LABELS: Record<string, string> = {
   add_bonus: '赠送赠金',
   bonus_void: '撤销赠金',
   session_void: '撤回场次退费',
+  settle_win: '记账清包赢钱',
+  settle_loss: '记账清包输钱',
+  settle_void_in: '撤回清包退回',
+  settle_void_out: '撤回清包扣回',
 }
 
 export function isLedgerCredit(reason: string): boolean {
@@ -27,6 +31,8 @@ export function isLedgerCredit(reason: string): boolean {
     reason === 'add_deposit' ||
     reason === 'transfer_in' ||
     reason === 'add_bonus' ||
-    reason === 'session_void'
+    reason === 'session_void' ||
+    reason === 'settle_win' ||
+    reason === 'settle_void_in'
   )
 }

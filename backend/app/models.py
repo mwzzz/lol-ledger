@@ -73,6 +73,10 @@ class Player(Base):
     checkin_enrolled_on: Mapped[str | None] = mapped_column(String(16), nullable=True)
     games_played: Mapped[int] = mapped_column(Integer, default=0)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    account_updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    account_updated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
     deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -120,6 +124,10 @@ class GameSession(Base):
     name: Mapped[str] = mapped_column(String(64), default="")
     played_at: Mapped[str] = mapped_column(String(40))
     tea_fee_cents: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(String(16), default="normal")
+    settle_stake_cents: Mapped[int] = mapped_column(Integer, default=0)
+    match_image_path: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    match_image_mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
     note: Mapped[str] = mapped_column(String(200), default="")
     operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     player_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -146,6 +154,11 @@ class SessionPlayer(Base):
     balance_before_cents: Mapped[int] = mapped_column(Integer, default=0)
     balance_after_cents: Mapped[int] = mapped_column(Integer, default=0)
     ledger_id: Mapped[int | None] = mapped_column(ForeignKey("ledger.id"), nullable=True)
+    side: Mapped[str] = mapped_column(String(8), default="")
+    settle_cents: Mapped[int] = mapped_column(Integer, default=0)
+    settle_ledger_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ledger.id"), nullable=True
+    )
 
     player: Mapped[Player | None] = relationship(Player, lazy="joined")
 
@@ -657,3 +670,20 @@ class CheckinReward(Base):
     )
     operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class WorkbenchTable(Base):
+    """记账清包工作台桌卡（每桌最多 10 人，全店实时共享）。"""
+
+    __tablename__ = "workbench_tables"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    name: Mapped[str] = mapped_column(String(40))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    player_ids: Mapped[str] = mapped_column(Text, default="[]")
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40))

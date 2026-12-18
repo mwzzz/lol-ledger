@@ -76,6 +76,10 @@ export const playerPortalApi = {
     playerHttp
       .get('/me/ledger', { params: { page, page_size } })
       .then((res) => res.data as Paged<PlayerPortalLedgerItem>),
+  fetchSessionMatchImageBlob: (sessionId: number) =>
+    playerHttp
+      .get(`/me/sessions/${sessionId}/match-image`, { responseType: 'blob' })
+      .then((res) => res.data as Blob),
   myCheckin: () =>
     playerHttp.get('/me/checkin').then((res) => res.data as PlayerCheckinStatus),
   wall: (q = '') =>

@@ -10,6 +10,7 @@ from app.models import (
     SessionPlayer,
     User,
 )
+from app.services import session_images
 from app.services.money import deposit_level, reason_label, signed_cents
 
 
@@ -128,6 +129,8 @@ def session_player_row(item: SessionPlayer) -> dict:
         "tea_fee_cents": int(item.tea_fee_cents),
         "balance_before_cents": int(item.balance_before_cents),
         "balance_after_cents": int(item.balance_after_cents),
+        "side": item.side or "",
+        "settle_cents": int(item.settle_cents or 0),
     }
 
 
@@ -149,6 +152,13 @@ def session_row(
         "tea_fee_cents": base_tea,
         "tea_total_cents": tea_total_cents,
         "has_custom_tea": has_custom_tea,
+        "mode": session.mode or "normal",
+        "settle_stake_cents": int(session.settle_stake_cents or 0),
+        "has_match_image": bool(session.match_image_path),
+        "match_image_expired": bool(
+            session.match_image_path
+            and not session_images.image_file_exists(session.match_image_path)
+        ),
         "note": session.note,
         "player_count": int(session.player_count),
         "operator": user_brief(session.operator),

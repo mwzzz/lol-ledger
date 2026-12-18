@@ -30,3 +30,21 @@ def operator_summary(
         only_user_id=None if actor.is_admin else actor.id,
         include_rate_meta=actor.is_admin,
     )
+
+
+@router.get("/account-maintenance")
+def account_maintenance(
+    date_from: str | None = Query(
+        default=None, max_length=25, description="YYYY-MM-DD 或 YYYY-MM-DDTHH:MM"
+    ),
+    date_to: str | None = Query(default=None, max_length=25),
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return summary_service.account_maintenance_summary(
+        session,
+        actor.merchant_id,
+        date_from,
+        date_to,
+        only_user_id=None if actor.is_admin else actor.id,
+    )

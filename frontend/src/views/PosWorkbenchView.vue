@@ -2,6 +2,15 @@
   <div class="pos-workbench">
     <!-- 玩家库主工作区 -->
     <div class="pos-main-pane">
+      <!-- 记账清包多房工作台（仅开启记账模式时显示） -->
+      <SettleWorkbench
+        v-if="settleModeEnabled"
+        ref="settleWorkbenchRef"
+        :stake-cents="settleStakeCents"
+        :tea-cents="lastTeaCents"
+        @settled="onSettled"
+      />
+
       <!-- 顶部标题与批量操作 -->
       <div class="wb-head">
         <div class="wb-title-group">
@@ -80,6 +89,15 @@
           {{ onlyCheckin ? '✓ 已报名签到' : '已报名签到' }}
         </el-button>
 
+        <el-button
+          size="small"
+          :type="onlyMissingAccount ? 'warning' : 'default'"
+          :plain="!onlyMissingAccount"
+          @click="toggleOnlyMissingAccount"
+        >
+          {{ onlyMissingAccount ? '✓ 缺段位位置' : '缺段位位置' }}
+        </el-button>
+
         <el-select v-model="sort" size="small" style="width: 132px" @change="reload">
           <el-option label="最近活跃 ↓" value="last_active_desc" />
           <el-option label="总局数 ↓" value="games_played_desc" />
@@ -104,7 +122,11 @@
       </div>
 
       <!-- 桌面端：高密度定制玩家列表 -->
-      <div v-loading="loading" class="pos-list-panel panel desktop-only">
+      <div
+        v-loading="loading"
+        class="pos-list-panel panel desktop-only"
+        :class="{ 'has-settle': settleModeEnabled }"
+      >
         <div class="pl-header">
           <span class="col-player">玩家 / 备注</span>
           <span class="col-balance">账户余额</span>
@@ -202,6 +224,14 @@
               >
                 划押
               </button>
+              <button
+                v-if="settleModeEnabled && !row.is_blacklisted"
+                type="button"
+                class="cash-btn settle-join"
+                @click="joinSettleTable(row)"
+              >
+                + 入房
+              </button>
               <el-dropdown trigger="click" @command="(cmd: string) => onMoreCommand(cmd, row)">
                 <button type="button" class="cash-btn more" aria-label="更多操作">
                   <el-icon><MoreFilled /></el-icon>
@@ -235,7 +265,11 @@
         </div>
 
         <div v-else-if="!loading" class="empty-hint">
-          {{ keyword || level || blacklisted ? '没有匹配筛选条件的玩家' : '还没有玩家，点右上角「新增玩家」开始' }}
+          {{
+            keyword || level || blacklisted || onlyCheckin || onlyMissingAccount
+              ? '没有匹配筛选条件的玩家'
+              : '还没有玩家，点右上角「新增玩家」开始'
+          }}
         </div>
 
         <div class="pl-footer">
@@ -289,6 +323,14 @@
             <button type="button" class="cash-btn add" @click="openDeposit(row, 'add')">+ 加押</button>
             <button type="button" class="cash-btn refund" @click="openDeposit(row, 'refund')">退押</button>
             <button type="button" class="cash-btn" @click="openTransfer(row)">划押</button>
+            <button
+              v-if="settleModeEnabled && !row.is_blacklisted"
+              type="button"
+              class="cash-btn settle-join"
+              @click="joinSettleTable(row)"
+            >
+              + 入房
+            </button>
             <el-dropdown trigger="click" @command="(cmd: string) => onMoreCommand(cmd, row)">
               <button type="button" class="cash-btn more">
                 <el-icon><MoreFilled /></el-icon>
@@ -375,6 +417,7 @@ import PlayerImportDialog from '@/components/players/PlayerImportDialog.vue'
 import PlayerLedgerDrawer from '@/components/players/PlayerLedgerDrawer.vue'
 import PlayerPortalCodeDialog from '@/components/PlayerPortalCodeDialog.vue'
 import TransferDialog from '@/components/players/TransferDialog.vue'
+import SettleWorkbench from '@/components/workbench/SettleWorkbench.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatFull, relative } from '@/utils/datetime'
@@ -413,6 +456,7 @@ const level = ref<LevelFilter>(parseLevel(route.query.level))
 const sort = ref('last_active_desc')
 const blacklisted = ref<'' | 'only' | 'normal'>('')
 const onlyCheckin = ref(false)
+const onlyMissingAccount = ref(route.query.missing_account === '1')
 const loading = ref(false)
 
 const totalDeposit = ref(0)
@@ -420,6 +464,12 @@ const totalBonus = ref(0)
 const lowCents = ref(3000)
 const highCents = ref(6000)
 const lastTeaCents = ref(200)
+const settleModeEnabled = ref(false)
+const settleStakeCents = ref(3000)
+const settleWorkbenchRef = ref<{
+  addPlayerToActiveTable: (row: PlayerRow) => Promise<void>
+  refreshTables: () => Promise<void>
+} | null>(null)
 
 const formVisible = ref(false)
 const importVisible = ref(false)
@@ -445,6 +495,11 @@ function toggleOnlyCheckin() {
   reload()
 }
 
+function toggleOnlyMissingAccount() {
+  onlyMissingAccount.value = !onlyMissingAccount.value
+  reload()
+}
+
 function clearKeyword() {
   if (!keyword.value) return
   keyword.value = ''
@@ -467,6 +522,7 @@ async function load() {
             ? false
             : undefined,
       checkin_enrolled: onlyCheckin.value ? true : undefined,
+      missing_account: onlyMissingAccount.value ? true : undefined,
       page: page.value,
       page_size: pageSize.value,
     })
@@ -495,6 +551,10 @@ async function loadTeaCents() {
     const settings = await settingsApi.get()
     if (Number.isFinite(settings.last_tea_cents)) {
       lastTeaCents.value = settings.last_tea_cents
+    }
+    settleModeEnabled.value = Boolean(settings.settle_mode_enabled)
+    if (Number.isFinite(settings.settle_stake_cents)) {
+      settleStakeCents.value = Number(settings.settle_stake_cents)
     }
   } catch {
     /* ignore */
@@ -576,19 +636,33 @@ function syncAllStats() {
 function onSaved() {
   reload()
   syncAllStats()
+  void settleWorkbenchRef.value?.refreshTables()
 }
 
 function onTransferSaved() {
   reload()
   syncAllStats()
+  void settleWorkbenchRef.value?.refreshTables()
+}
+
+function onSettled() {
+  void load()
+  syncAllStats()
+}
+
+function joinSettleTable(row: PlayerRow) {
+  void settleWorkbenchRef.value?.addPlayerToActiveTable(row)
 }
 
 function onPlayerChanged(player: PlayerRow) {
   const index = rows.value.findIndex((item) => item.id === player.id)
   if (index >= 0) rows.value[index] = player
   if (active.value?.id === player.id) active.value = player
-  if (level.value === 'negative') void load()
+  if (level.value === 'negative' || (onlyMissingAccount.value && Boolean(player.account?.trim()))) {
+    void load()
+  }
   syncAllStats()
+  void settleWorkbenchRef.value?.refreshTables()
 }
 
 async function toggleCheckinEnrolled(row: PlayerRow) {
@@ -697,6 +771,17 @@ watch(
 )
 
 watch(
+  () => route.query.missing_account,
+  (value) => {
+    const next = value === '1'
+    if (next !== onlyMissingAccount.value) {
+      onlyMissingAccount.value = next
+      reload()
+    }
+  },
+)
+
+watch(
   () => app.posFocusSearchTick,
   async () => {
     await nextTick()
@@ -722,6 +807,7 @@ watch(
   () => {
     void load()
     void loadSummary()
+    void settleWorkbenchRef.value?.refreshTables()
   },
 )
 
@@ -936,6 +1022,20 @@ onMounted(async () => {
   align-items: center;
   gap: 12px;
   padding: 0 16px;
+}
+
+.pos-list-panel.has-settle .pl-header,
+.pos-list-panel.has-settle .pl-row {
+  grid-template-columns: minmax(220px, 1fr) 186px 76px 104px 288px;
+}
+
+.cash-btn.settle-join {
+  border-color: rgba(103, 194, 58, 0.45);
+  color: var(--el-color-success);
+}
+
+.cash-btn.settle-join:hover {
+  background: rgba(103, 194, 58, 0.12);
 }
 
 .pl-header {

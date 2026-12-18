@@ -40,3 +40,9 @@ if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -print -quit
   find "$OUT" -name 'vouchers-*.tar.gz' -type f -mtime +"$KEEP_DAYS" -delete
   echo "凭证备份完成：$VOUCHER_TARGET"
 fi
+
+# 场次战绩图仅做 30 天过期自动清理，不打进每日备份包，避免备份体积倍增
+SESSION_IMG_DIR="$APP_DIR/data/session_images"
+if [ -d "$SESSION_IMG_DIR" ]; then
+  find "$SESSION_IMG_DIR" -type f -mtime +"$KEEP_DAYS" -delete
+fi

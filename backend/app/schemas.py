@@ -120,6 +120,14 @@ class AiRecognizeOut(BaseModel):
     elapsed_ms: int
 
 
+class AiMatchRecognizeOut(BaseModel):
+    model: str = ""
+    winners: list[AiPlayerItemOut]
+    losers: list[AiPlayerItemOut]
+    warnings: list[str] = Field(default_factory=list)
+    elapsed_ms: int
+
+
 class AiStatusOut(BaseModel):
     enabled: bool
     model: str
@@ -214,6 +222,28 @@ class SessionCreateIn(BaseModel):
     player_ids: list[int] = []
 
 
+class SettlePreviewIn(BaseModel):
+    winner_ids: list[int] = []
+    loser_ids: list[int] = []
+
+
+class SettleCreateIn(BaseModel):
+    winner_ids: list[int] = []
+    loser_ids: list[int] = []
+    name: str = Field(default="", max_length=64)
+    played_at: str | None = None
+    note: str = Field(default="", max_length=200)
+
+
+class WorkbenchTableCreateIn(BaseModel):
+    name: str = Field(default="", max_length=40)
+
+
+class WorkbenchTableUpdateIn(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+    player_ids: list[int] | None = None
+
+
 class SettingsUpdateIn(BaseModel):
     last_tea_cents: int | None = None
     deposit_low_cents: int | None = None
@@ -223,6 +253,8 @@ class SettingsUpdateIn(BaseModel):
     dividend_fixed_cents: int | None = Field(default=None, ge=0, le=1_000_000)
     shop_name: str | None = Field(default=None, max_length=64)
     player_portal_enabled: bool | None = None
+    settle_mode_enabled: bool | None = None
+    settle_stake_cents: int | None = None
 
 
 # ---------------- 查战绩（多用户版） ----------------

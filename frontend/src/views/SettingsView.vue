@@ -124,6 +124,29 @@
                   <el-button size="small" @click="copyPortalLoginUrl">复制地址</el-button>
                 </div>
               </el-form-item>
+              <el-divider content-position="left">记账清包模式</el-divider>
+              <el-form-item label="开启记账清包">
+                <div class="portal-toggle-row">
+                  <el-switch v-model="form.settle_mode_enabled" />
+                  <span class="muted">
+                    开启后在玩家库上方显示多房工作台，支持 5V5 战绩图或手动勾选一键清包（与普通开局并存）
+                  </span>
+                </div>
+              </el-form-item>
+              <el-form-item label="每局固定输赢金额">
+                <div class="portal-toggle-row">
+                  <el-input
+                    v-model="form.settle_stake"
+                    :disabled="!form.settle_mode_enabled"
+                    style="max-width: 180px"
+                  >
+                    <template #prefix>¥</template>
+                  </el-input>
+                  <span class="muted">
+                    仅管理员可改；赢方 +本金−茶水，输方 −本金−茶水（免茶水免扣，专属茶水按专属价）
+                  </span>
+                </div>
+              </el-form-item>
             </template>
             <el-form-item>
               <el-button v-if="auth.isAdmin" type="primary" :loading="saving" @click="saveSettings">
@@ -497,6 +520,8 @@ const form = reactive({
   dividend_rate: '50',
   dividend_fixed: '0.00',
   player_portal_enabled: false,
+  settle_mode_enabled: false,
+  settle_stake: '30.00',
 })
 const playerPortalLoginUrl = getPlayerPortalLoginUrl()
 
@@ -562,6 +587,10 @@ async function loadSettings() {
     form.dividend_fixed = formatCents(data.dividend_fixed_cents)
   }
   form.player_portal_enabled = Boolean(data.player_portal_enabled)
+  form.settle_mode_enabled = Boolean(data.settle_mode_enabled)
+  if (data.settle_stake_cents !== undefined) {
+    form.settle_stake = formatCents(data.settle_stake_cents)
+  }
 }
 
 async function saveSettings() {
@@ -590,6 +619,11 @@ async function saveSettings() {
     ElMessage.warning('按局分红时，每局金额要大于 0')
     return
   }
+  const settleStake = parseYuan(form.settle_stake)
+  if (settleStake === null || settleStake < 100 || settleStake > 1000000) {
+    ElMessage.warning('每局固定输赢金额需在 ¥1.00 ~ ¥10000.00 之间')
+    return
+  }
   saving.value = true
   try {
     await settingsApi.update({
@@ -601,6 +635,8 @@ async function saveSettings() {
       dividend_mode: form.dividend_mode,
       dividend_fixed_cents: fixed,
       player_portal_enabled: form.player_portal_enabled,
+      settle_mode_enabled: form.settle_mode_enabled,
+      settle_stake_cents: settleStake,
     })
     ElMessage.success('设置已保存')
     await loadSettings()

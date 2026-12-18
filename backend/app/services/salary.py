@@ -105,6 +105,10 @@ _HANDOVER_REASON_LABELS: dict[str, str] = {
     "bonus_void": "撤赠金",
     "session_void": "撤回场次",
     "manual_deduct": "手动扣押",
+    "settle_win": "清包胜方",
+    "settle_loss": "清包败方",
+    "settle_void_in": "撤回清包",
+    "settle_void_out": "撤回清包",
 }
 
 

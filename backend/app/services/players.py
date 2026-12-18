@@ -87,11 +87,14 @@ def create_player(
         raise AppError("游戏 id 已存在")
 
     stamp = now_text()
+    account_text = clean_text(account, "段位")
     player = Player(
         merchant_id=merchant_id,
         game_id=name,
         nickname=clean_text(nickname, "昵称"),
-        account=clean_text(account, "段位"),
+        account=account_text,
+        account_updated_by=actor.id if account_text else None,
+        account_updated_at=stamp if account_text else None,
         remark=clean_text(remark, "备注", 200),
         is_blacklisted=bool(is_blacklisted),
         custom_tea_cents=custom_tea,
@@ -151,10 +154,20 @@ def update_player(
             if clash is not None:
                 raise AppError("游戏 id 已存在")
             player.game_id = name
+    stamp = now_text()
     if nickname is not None:
         player.nickname = clean_text(nickname, "昵称")
     if account is not None:
-        player.account = clean_text(account, "段位")
+        old_account = (player.account or "").strip()
+        new_account = clean_text(account, "段位")
+        player.account = new_account
+        if new_account != old_account:
+            if new_account:
+                player.account_updated_by = actor.id
+                player.account_updated_at = stamp
+            else:
+                player.account_updated_by = None
+                player.account_updated_at = None
     if remark is not None:
         player.remark = clean_text(remark, "备注", 200)
     if is_blacklisted is not None:
@@ -170,7 +183,7 @@ def update_player(
             player.checkin_enrolled = False
             player.checkin_enrolled_on = None
 
-    player.updated_at = now_text()
+    player.updated_at = stamp
     write_audit(
         session,
         merchant_id=merchant_id,
@@ -218,6 +231,7 @@ def _filters(
     high: int,
     blacklisted: bool | None = None,
     checkin_enrolled: bool | None = None,
+    missing_account: bool | None = None,
 ):
     conditions = [
         Player.merchant_id == merchant_id,
@@ -227,6 +241,10 @@ def _filters(
         conditions.append(Player.is_blacklisted.is_(bool(blacklisted)))
     if checkin_enrolled is not None:
         conditions.append(Player.checkin_enrolled.is_(bool(checkin_enrolled)))
+    if missing_account is True:
+        conditions.append(func.trim(func.coalesce(Player.account, "")) == "")
+    elif missing_account is False:
+        conditions.append(func.trim(func.coalesce(Player.account, "")) != "")
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"
@@ -259,6 +277,7 @@ def list_players(
     sort: str = "deposit_asc",
     blacklisted: bool | None = None,
     checkin_enrolled: bool | None = None,
+    missing_account: bool | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> dict:
@@ -269,7 +288,7 @@ def list_players(
     page_size = min(200, max(1, int(page_size)))
 
     conditions = _filters(
-        keyword, level, merchant_id, low, high, blacklisted, checkin_enrolled
+        keyword, level, merchant_id, low, high, blacklisted, checkin_enrolled, missing_account
     )
     agg = session.execute(
         select(
@@ -371,18 +390,39 @@ def player_detail(session: Session, merchant_id: int, player_id: int) -> dict:
             .order_by(LedgerEntry.id.desc())
         )
     )
-    total_in = sum(
-        int(entry.amount_cents)
-        for entry in entries
-        if entry.reason in ("add_deposit", "transfer_in")
+    total_in = (
+        sum(
+            int(entry.amount_cents)
+            for entry in entries
+            if entry.reason in ("add_deposit", "transfer_in", "settle_win")
+        )
+        - sum(
+            int(entry.amount_cents)
+            for entry in entries
+            if entry.reason == "settle_void_out"
+        )
     )
-    total_out = sum(
-        int(entry.amount_cents)
-        for entry in entries
-        if entry.reason
-        not in ("add_deposit", "transfer_in", "add_bonus", "bonus_void", "session_void")
-    ) - sum(
-        int(entry.amount_cents) for entry in entries if entry.reason == "session_void"
+    total_out = (
+        sum(
+            int(entry.amount_cents)
+            for entry in entries
+            if entry.reason
+            not in (
+                "add_deposit",
+                "transfer_in",
+                "add_bonus",
+                "bonus_void",
+                "session_void",
+                "settle_win",
+                "settle_void_in",
+                "settle_void_out",
+            )
+        )
+        - sum(
+            int(entry.amount_cents)
+            for entry in entries
+            if entry.reason in ("session_void", "settle_void_in")
+        )
     )
     bonus_granted = sum(
         int(entry.amount_cents) for entry in entries if entry.reason == "add_bonus"

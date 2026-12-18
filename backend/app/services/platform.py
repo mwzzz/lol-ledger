@@ -36,6 +36,7 @@ from app.models import (
     PlayerCommentLike,
     SessionPlayer,
     User,
+    WorkbenchTable,
 )
 from app.security import hash_password, validate_password_strength
 from app.services import custody, options
@@ -620,11 +621,17 @@ def purge_merchant_data(
     session.execute(
         delete(PlayerComment).where(PlayerComment.merchant_id == merchant_id)
     )
+    session.execute(
+        delete(WorkbenchTable).where(WorkbenchTable.merchant_id == merchant_id)
+    )
     session.execute(delete(Player).where(Player.merchant_id == merchant_id))
 
     voucher_dir = dbmod.current_path().resolve().parent / "channel_vouchers" / str(merchant_id)
     if voucher_dir.exists():
         shutil.rmtree(voucher_dir, ignore_errors=True)
+    session_img_dir = dbmod.current_path().resolve().parent / "session_images" / f"m{merchant_id}"
+    if session_img_dir.exists():
+        shutil.rmtree(session_img_dir, ignore_errors=True)
 
     write_audit(
         session,

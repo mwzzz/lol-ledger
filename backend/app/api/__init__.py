@@ -24,6 +24,7 @@ from app.api import (
     summary,
     tool_lists,
     users,
+    workbench,
     zj,
     zj_admin,
 )
@@ -47,6 +48,7 @@ api_router.include_router(queue.router)
 api_router.include_router(tool_lists.router)
 api_router.include_router(roster.router)
 api_router.include_router(roster.public_router)
+api_router.include_router(workbench.router)
 api_router.include_router(settings_api.router)
 api_router.include_router(ai.router)
 api_router.include_router(zj.router)

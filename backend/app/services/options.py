@@ -22,6 +22,8 @@ DEFAULTS = {
     "dividend_mode": "percent",
     "dividend_fixed_cents": 0,
     "player_portal_enabled": 0,
+    "settle_mode_enabled": 0,
+    "settle_stake_cents": 3000,
 }
 
 # 新商家的默认配置。与 migrations.DEFAULT_SETTINGS 保持一致。
@@ -33,12 +35,15 @@ MERCHANT_DEFAULTS: tuple[tuple[str, str], ...] = (
     ("dividend_mode", "percent"),
     ("dividend_fixed_cents", "0"),
     ("player_portal_enabled", "0"),
+    ("settle_mode_enabled", "0"),
+    ("settle_stake_cents", "3000"),
 )
 
 # 分红方式：percent=按茶水比例，fixed=每局固定金额
 DIVIDEND_MODES = ("percent", "fixed")
 # 每局固定分红上限 1 万元，防止误把「元」当「分」填
 MAX_DIVIDEND_FIXED_CENTS = 1_000_000
+MAX_SETTLE_STAKE_CENTS = 1_000_000
 
 
 def _read_all(session: Session, merchant_id: int) -> dict[str, str]:
@@ -102,6 +107,17 @@ def player_portal_enabled(session: Session, merchant_id: int) -> bool:
     return get_int(session, merchant_id, "player_portal_enabled") == 1
 
 
+def settle_mode_enabled(session: Session, merchant_id: int) -> bool:
+    return get_int(session, merchant_id, "settle_mode_enabled") == 1
+
+
+def settle_stake_cents(session: Session, merchant_id: int) -> int:
+    value = get_int(session, merchant_id, "settle_stake_cents")
+    if value < 100 or value > MAX_SETTLE_STAKE_CENTS:
+        return int(DEFAULTS["settle_stake_cents"])
+    return value
+
+
 def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = True) -> dict:
     merchant = get_merchant(session, merchant_id)
     low, high = thresholds(session, merchant_id)
@@ -111,6 +127,8 @@ def snapshot(session: Session, merchant_id: int, *, include_dividend: bool = Tru
         "deposit_high_cents": high,
         "shop_name": merchant.name,
         "player_portal_enabled": player_portal_enabled(session, merchant_id),
+        "settle_mode_enabled": settle_mode_enabled(session, merchant_id),
+        "settle_stake_cents": settle_stake_cents(session, merchant_id),
     }
     if include_dividend:
         data["dividend_rate_percent"] = dividend_rate(session, merchant_id)
@@ -191,6 +209,8 @@ def update(
     dividend_fixed_cents: int | None = None,
     shop_name: str | None = None,
     player_portal_enabled: bool | None = None,
+    settle_mode_enabled: bool | None = None,
+    settle_stake_cents: int | None = None,
     ip: str = "",
 ) -> dict:
     if not actor.is_admin:
@@ -228,6 +248,12 @@ def update(
         updates["dividend_fixed_cents"] = str(int(dividend_fixed_cents))
     if player_portal_enabled is not None:
         updates["player_portal_enabled"] = "1" if player_portal_enabled else "0"
+    if settle_mode_enabled is not None:
+        updates["settle_mode_enabled"] = "1" if settle_mode_enabled else "0"
+    if settle_stake_cents is not None:
+        if settle_stake_cents < 100 or settle_stake_cents > MAX_SETTLE_STAKE_CENTS:
+            raise AppError("单局输赢基数需在 1 ~ 10000 元之间")
+        updates["settle_stake_cents"] = str(int(settle_stake_cents))
 
     if "deposit_low_cents" in updates or "deposit_high_cents" in updates:
         current = snapshot(session, merchant_id)

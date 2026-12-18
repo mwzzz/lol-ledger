@@ -209,6 +209,9 @@
               <template #default="{ row }">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
+                  <el-tag v-if="row.mode === 'settle'" type="success" size="small" effect="plain">
+                    清包 ¥{{ formatCents(row.settle_stake_cents) }}
+                  </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
                 </div>
                 <div v-if="row.voided" class="cell-sub">
@@ -242,11 +245,46 @@
             </el-table-column>
             <el-table-column label="玩家" min-width="260">
               <template #default="{ row }">
-                <span class="muted players">{{ row.players.map((p: any) => p.game_id).join('、') }}</span>
+                <div v-if="row.mode === 'settle'" class="settle-players-line">
+                  <span class="sp-win">
+                    胜：{{
+                      row.players
+                        .filter((p: any) => p.side === 'win')
+                        .map((p: any) => p.game_id)
+                        .join('、')
+                    }}
+                  </span>
+                  <span class="sp-loss">
+                    负：{{
+                      row.players
+                        .filter((p: any) => p.side === 'loss')
+                        .map((p: any) => p.game_id)
+                        .join('、')
+                    }}
+                  </span>
+                </div>
+                <span v-else class="muted players">
+                  {{ row.players.map((p: any) => p.game_id).join('、') }}
+                </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="96" align="right">
+            <el-table-column label="操作" width="142" align="right">
               <template #default="{ row }">
+                <el-button
+                  v-if="row.has_match_image && !row.match_image_expired"
+                  link
+                  type="primary"
+                  @click="openMatchImage(row)"
+                >
+                  战绩图
+                </el-button>
+                <span
+                  v-else-if="row.has_match_image && row.match_image_expired"
+                  class="muted small"
+                  title="战绩图已超过 30 天保留期并自动清理"
+                >
+                  图已过期
+                </span>
                 <el-button
                   v-if="row.voidable"
                   link
@@ -290,6 +328,9 @@
               <div class="record-card-head">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
+                  <el-tag v-if="row.mode === 'settle'" type="success" size="small" effect="plain">
+                    清包 ¥{{ formatCents(row.settle_stake_cents) }}
+                  </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
                 </div>
                 <span class="mono">{{ row.player_count }} 人</span>
@@ -301,13 +342,49 @@
                 <span>{{ formatShort(row.played_at) }}</span>
                 <span>操作人 {{ row.operator?.display_name || '-' }}</span>
               </div>
-              <div class="record-card-players">{{ row.players.map((p) => p.game_id).join('、') }}</div>
+              <div v-if="row.mode === 'settle'" class="record-card-players settle-players-line">
+                <span class="sp-win">
+                  胜：{{
+                    row.players
+                      .filter((p) => p.side === 'win')
+                      .map((p) => p.game_id)
+                      .join('、')
+                  }}
+                </span>
+                <span class="sp-loss">
+                  负：{{
+                    row.players
+                      .filter((p) => p.side === 'loss')
+                      .map((p) => p.game_id)
+                      .join('、')
+                  }}
+                </span>
+              </div>
+              <div v-else class="record-card-players">{{ row.players.map((p) => p.game_id).join('、') }}</div>
               <div v-if="row.voided" class="cell-sub">
                 {{ row.voided_by?.display_name || '-' }} 撤回于 {{ formatShort(row.voided_at) }}
                 <template v-if="row.void_note"> · {{ row.void_note }}</template>
               </div>
-              <div v-if="row.restorable" class="record-card-actions">
+              <div
+                v-if="row.has_match_image || row.restorable || (!row.voided && row.voidable) || (!row.voided && row.void_block_reason === 'salary_paid')"
+                class="record-card-actions"
+              >
                 <el-button
+                  v-if="row.has_match_image && !row.match_image_expired"
+                  link
+                  type="primary"
+                  @click="openMatchImage(row)"
+                >
+                  战绩图
+                </el-button>
+                <span
+                  v-else-if="row.has_match_image && row.match_image_expired"
+                  class="muted small"
+                >
+                  战绩图已过期
+                </span>
+                <el-button
+                  v-if="row.restorable"
                   link
                   type="primary"
                   :loading="restoringId === row.id"
@@ -316,9 +393,8 @@
                 >
                   恢复这一局
                 </el-button>
-              </div>
-              <div v-else-if="!row.voided && row.voidable" class="record-card-actions">
                 <el-button
+                  v-else-if="!row.voided && row.voidable"
                   link
                   type="warning"
                   :disabled="submittingVoid || restoringId !== null"
@@ -326,9 +402,9 @@
                 >
                   撤回这一局
                 </el-button>
-              </div>
-              <div v-else-if="!row.voided && row.void_block_reason === 'salary_paid'" class="record-card-actions">
-                <span class="muted small">已发薪（不可撤回）</span>
+                <span v-else-if="!row.voided && row.void_block_reason === 'salary_paid'" class="muted small">
+                  已发薪（不可撤回）
+                </span>
               </div>
             </div>
             <div v-if="!loading && !sessions.length" class="empty-hint">没有记录</div>
@@ -359,7 +435,7 @@
       <div v-if="voidTarget" class="void-dialog-body" @keydown.enter.prevent>
         <p class="void-dialog-desc">
           确定撤回<b>「{{ voidTarget.name }}」</b>（原操作人：{{ voidTarget.operator?.display_name || '-' }}）？
-          系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（<template v-if="voidTarget.has_custom_tea">茶水合计 ¥{{ formatCents(voidTarget.tea_total_cents) }}，含专属茶水按原扣退回</template><template v-else>每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}</template>）并局数 −1；不影响操作人差额。
+          系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（<template v-if="voidTarget.has_custom_tea">茶水合计 ¥{{ formatCents(voidTarget.tea_total_cents) }}，含专属茶水按原扣退回</template><template v-else>每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}</template>）并局数 −1<template v-if="voidTarget.mode === 'settle'">，并<b>同步红冲清包输赢金额</b>（胜方扣回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}、败方退回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}）</template>；不影响操作人差额。
         </p>
         <el-input
           v-model="voidNote"
@@ -383,13 +459,26 @@
       :entry="opTarget"
       @saved="load"
     />
+
+    <el-dialog
+      v-model="imageDialogOpen"
+      :title="`战绩图 · ${imageSessionTitle}`"
+      width="860px"
+      class="match-image-dialog"
+      @closed="releaseImagePreview"
+    >
+      <div v-loading="imageLoading" class="match-image-wrap">
+        <img v-if="imagePreviewUrl" :src="imagePreviewUrl" alt="场次战绩图" class="match-image-full" />
+        <el-alert v-else-if="imageError" :title="imageError" type="info" show-icon :closable="false" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { recordApi, sessionApi } from '@/api'
@@ -424,6 +513,11 @@ const loading = ref(false)
 const voidDialogOpen = ref(false)
 const voidTarget = ref<SessionRow | null>(null)
 const voidNote = ref('')
+const imageDialogOpen = ref(false)
+const imageSessionTitle = ref('')
+const imageLoading = ref(false)
+const imagePreviewUrl = ref('')
+const imageError = ref('')
 const submittingVoid = ref(false)
 const opDialogVisible = ref(false)
 const opTarget = ref<LedgerEntryRow | null>(null)
@@ -501,6 +595,33 @@ function reload() {
 function sessionRowClass({ row }: { row: SessionRow }): string {
   return row.voided ? 'is-voided-row' : ''
 }
+
+function releaseImagePreview() {
+  if (imagePreviewUrl.value) {
+    URL.revokeObjectURL(imagePreviewUrl.value)
+    imagePreviewUrl.value = ''
+  }
+  imageError.value = ''
+}
+
+async function openMatchImage(row: SessionRow) {
+  releaseImagePreview()
+  imageSessionTitle.value = row.name || `场次 #${row.id}`
+  imageDialogOpen.value = true
+  imageLoading.value = true
+  try {
+    const blob = await sessionApi.fetchMatchImageBlob(row.id)
+    imagePreviewUrl.value = URL.createObjectURL(blob)
+  } catch (err: any) {
+    imageError.value = err?.response?.data?.detail || '战绩图暂时无法加载'
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+onUnmounted(() => {
+  releaseImagePreview()
+})
 
 function openVoidDialog(row: SessionRow) {
   if (submittingVoid.value || restoringId.value !== null) return
@@ -694,6 +815,36 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.settle-players-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.sp-win {
+  color: var(--el-color-success);
+}
+
+.sp-loss {
+  color: var(--el-color-danger);
+}
+
+.match-image-wrap {
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.match-image-full {
+  max-width: 100%;
+  max-height: 75vh;
+  border-radius: 8px;
+  object-fit: contain;
 }
 
 .pager {

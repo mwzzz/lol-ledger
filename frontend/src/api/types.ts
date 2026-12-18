@@ -244,6 +244,8 @@ export interface SessionPlayerRow {
   game_id: string
   account: string
   tea_fee_cents: number
+  side?: 'win' | 'loss' | null
+  settle_cents?: number
   balance_before_cents: number
   balance_after_cents: number
 }
@@ -252,6 +254,10 @@ export interface SessionRow {
   id: number
   name: string
   played_at: string
+  mode?: 'normal' | 'settle'
+  settle_stake_cents?: number
+  has_match_image?: boolean
+  match_image_expired?: boolean
   tea_fee_cents: number
   tea_total_cents: number
   has_custom_tea?: boolean
@@ -280,6 +286,8 @@ export interface SettingsPayload {
   dividend_fixed_cents?: number
   shop_name: string
   player_portal_enabled?: boolean
+  settle_mode_enabled?: boolean
+  settle_stake_cents?: number
 }
 
 export interface SummaryTotals {
@@ -714,7 +722,10 @@ export interface PlayerPortalLedgerItem {
   balance_after_cents: number
   deposit_after_cents: number
   bonus_after_cents: number
+  session_id?: number | null
   session_name: string
+  has_match_image?: boolean
+  match_image_expired?: boolean
   counterparty_game_id: string
   operator_name: string
   note: string
@@ -856,4 +867,88 @@ export interface PlayerCheckinStatus {
   total_checkin_days?: number
   next_milestone?: CheckinNextMilestone | null
   rewards?: PlayerCheckinReward[]
+}
+
+// ---------------- 记账清包模式与工作台（v27） ----------------
+
+export interface WorkbenchPlayer {
+  id: number
+  game_id: string
+  account: string
+  deposit_cents: number
+  bonus_cents: number
+  balance_cents: number
+  custom_tea_cents: number | null
+  tea_free: boolean
+  effective_tea_cents: number
+}
+
+export interface WorkbenchTable {
+  id: number
+  name: string
+  sort_order: number
+  player_ids: number[]
+  players: WorkbenchPlayer[]
+  updated_at: string
+}
+
+export interface SettlePreviewItem {
+  player_id: number
+  game_id: string
+  account: string
+  side: 'win' | 'loss'
+  tea_fee_cents: number
+  custom_tea: boolean
+  tea_free: boolean
+  settle_cents: number
+  net_cents: number
+  bonus_deduct_cents: number
+  before_cents: number
+  after_cents: number
+  deposit_before_cents: number
+  deposit_after_cents: number
+  bonus_before_cents: number
+  bonus_after_cents: number
+  level: 'low' | 'warn' | 'safe'
+  negative: boolean
+}
+
+export interface SettlePreviewPayload {
+  stake_cents: number
+  tea_fee_cents: number
+  winners: SettlePreviewItem[]
+  losers: SettlePreviewItem[]
+  tea_total_cents: number
+  bonus_deduct_total_cents: number
+  negative_count: number
+  negative_players: string[]
+  recent_duplicate: boolean
+  duplicate_session_name: string | null
+}
+
+export interface AiMatchRecognizePayload {
+  model: string
+  winners: AiPlayerItem[]
+  losers: AiPlayerItem[]
+  warnings: string[]
+  elapsed_ms: number
+}
+
+// ---------------- 段位位置维护统计（v28） ----------------
+
+export interface AccountMaintenanceRow {
+  user: UserBrief & { role?: 'admin' | 'staff' }
+  total_count: number
+  period_count: number
+  last_updated_at: string | null
+}
+
+export interface AccountMaintenanceSummary {
+  date_from: string
+  date_to: string
+  total_players: number
+  filled_count: number
+  missing_count: number
+  period_filled_count: number
+  rows: AccountMaintenanceRow[]
 }

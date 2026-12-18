@@ -18,9 +18,20 @@ REASON_LABELS = {
     "session_void": "撤回局退茶水",
     "transfer_out": "划押转出",
     "transfer_in": "划押转入",
+    "settle_win": "清包胜方",
+    "settle_loss": "清包败方",
+    "settle_void_in": "撤回清包退回",
+    "settle_void_out": "撤回清包扣回",
 }
 
-INCOMING_REASONS = {"add_deposit", "transfer_in", "add_bonus", "session_void"}
+INCOMING_REASONS = {
+    "add_deposit",
+    "transfer_in",
+    "add_bonus",
+    "session_void",
+    "settle_win",
+    "settle_void_in",
+}
 
 
 def parse_yuan(text: str) -> int:

@@ -33,6 +33,9 @@ v24 引入玩家端（自助查账单 + 全员 ID 评论墙）：players 增加�
 新增 player_comments 与 player_comment_likes 两张表。仅加列/加表、非破坏。
 v25 引入频道签到活动：新增 checkin_configs 与 checkin_rewards 两张表，支持按自然日连续打卡自动发押金并同步记频道支出。仅加表、非破坏。
 v26 频道签到改为玩家报名打标制：players 新增 checkin_enrolled（0/1，默认 0）与 checkin_enrolled_on（报名日期），仅已报名玩家从报名当天起算连续打卡。仅加列、非破坏。
+v27 引入记账清包模式：sessions/session_players/ledger 扩展清包字段与原因，新增 workbench_tables 多桌工作台。仅加列/加表/加宽约束，非破坏。
+v28 引入玩家段位位置维护追踪：players 新增可空列 account_updated_by 与 account_updated_at，历史已填段位位置回填最后编辑/创建人，用于看板按人统计维护数量。仅加列、非破坏。
+v29 引入场次战绩图留存：sessions 新增可空列 match_image_path / match_image_mime（文件存 data/session_images/，仅保留 30 天由定时清理脚本删除）。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -68,7 +71,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 29
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -96,6 +99,8 @@ SETTING_KEYS: tuple[str, ...] = (
     "dividend_mode",
     "dividend_fixed_cents",
     "player_portal_enabled",
+    "settle_mode_enabled",
+    "settle_stake_cents",
 )
 
 DEFAULT_SETTINGS: tuple[tuple[str, str], ...] = (
@@ -425,7 +430,8 @@ CREATE TABLE IF NOT EXISTS ledger (
     reason                 TEXT    NOT NULL CHECK (reason IN (
                                'normal_deduct', 'manual_deduct', 'refund',
                                'add_deposit', 'transfer_out', 'transfer_in',
-                               'add_bonus', 'bonus_void', 'session_void')),
+                               'add_bonus', 'bonus_void', 'session_void',
+                               'settle_win', 'settle_loss', 'settle_void_in', 'settle_void_out')),
     amount_cents           INTEGER NOT NULL,
     balance_before_cents   INTEGER NOT NULL,
     balance_after_cents    INTEGER NOT NULL,
@@ -441,7 +447,7 @@ CREATE TABLE IF NOT EXISTS ledger (
     created_at             TEXT    NOT NULL,
 
     CHECK (balance_after_cents = balance_before_cents
-           + CASE WHEN reason IN ('add_deposit', 'transfer_in', 'add_bonus', 'session_void')
+           + CASE WHEN reason IN ('add_deposit', 'transfer_in', 'add_bonus', 'session_void', 'settle_win', 'settle_void_in')
                   THEN amount_cents ELSE -amount_cents END),
     CHECK (balance_after_cents = deposit_after_cents + bonus_after_cents),
     CHECK (bonus_after_cents >= 0),
@@ -633,6 +639,26 @@ CHECKIN_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 记账清包模式（v27）：全店共享的开黑桌卡工作台
+WORKBENCH_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS workbench_tables (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+        name        TEXT    NOT NULL,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        player_ids  TEXT    NOT NULL DEFAULT '[]',
+        updated_by  INTEGER REFERENCES users(id),
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_workbench_tables_merchant
+        ON workbench_tables(merchant_id, sort_order, id)
+    """,
+)
+
 TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS merchants (
@@ -674,6 +700,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         game_id       TEXT    NOT NULL,
         nickname      TEXT    NOT NULL DEFAULT '',
         account       TEXT    NOT NULL DEFAULT '',
+        account_updated_by INTEGER REFERENCES users(id),
+        account_updated_at TEXT,
         remark        TEXT    NOT NULL DEFAULT '',
         is_blacklisted INTEGER NOT NULL DEFAULT 0 CHECK (is_blacklisted IN (0, 1)),
         deposit_cents INTEGER NOT NULL DEFAULT 0,
@@ -721,18 +749,22 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     """,
     """
     CREATE TABLE IF NOT EXISTS sessions (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        merchant_id   INTEGER NOT NULL REFERENCES merchants(id),
-        name          TEXT    NOT NULL DEFAULT '',
-        played_at     TEXT    NOT NULL,
-        tea_fee_cents INTEGER NOT NULL CHECK (tea_fee_cents >= 0),
-        note          TEXT    NOT NULL DEFAULT '',
-        operator_id   INTEGER NOT NULL REFERENCES users(id),
-        player_count  INTEGER NOT NULL DEFAULT 0,
-        created_at    TEXT    NOT NULL,
-        voided_at     TEXT,
-        voided_by     INTEGER REFERENCES users(id),
-        void_note     TEXT    NOT NULL DEFAULT ''
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id        INTEGER NOT NULL REFERENCES merchants(id),
+        name               TEXT    NOT NULL DEFAULT '',
+        played_at          TEXT    NOT NULL,
+        tea_fee_cents      INTEGER NOT NULL CHECK (tea_fee_cents >= 0),
+        mode               TEXT    NOT NULL DEFAULT 'normal' CHECK (mode IN ('normal', 'settle')),
+        settle_stake_cents INTEGER NOT NULL DEFAULT 0 CHECK (settle_stake_cents >= 0),
+        match_image_path   TEXT,
+        match_image_mime   TEXT,
+        note               TEXT    NOT NULL DEFAULT '',
+        operator_id        INTEGER NOT NULL REFERENCES users(id),
+        player_count       INTEGER NOT NULL DEFAULT 0,
+        created_at         TEXT    NOT NULL,
+        voided_at          TEXT,
+        voided_by          INTEGER REFERENCES users(id),
+        void_note          TEXT    NOT NULL DEFAULT ''
     )
     """,
     LEDGER_TABLE_STATEMENT,
@@ -745,6 +777,9 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         balance_before_cents INTEGER NOT NULL,
         balance_after_cents  INTEGER NOT NULL,
         ledger_id            INTEGER REFERENCES ledger(id),
+        side                 TEXT    NOT NULL DEFAULT '' CHECK (side IN ('', 'win', 'loss')),
+        settle_cents         INTEGER NOT NULL DEFAULT 0,
+        settle_ledger_id     INTEGER REFERENCES ledger(id),
         UNIQUE (session_id, player_id)
     )
     """,
@@ -783,6 +818,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *CHANNEL_FINANCE_STATEMENTS,
     *PLAYER_PORTAL_STATEMENTS,
     *CHECKIN_STATEMENTS,
+    *WORKBENCH_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -2153,6 +2189,181 @@ def _upgrade_v25_to_v26(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v26_to_v27(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v26 → v27：引入记账清包模式（sessions/session_players 扩展、ledger 扩展、workbench_tables）。仅增量加表/加列/放宽约束，非破坏。"""
+    backup = _backup(conn, db_path, "pre-v27")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        session_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "mode" not in session_cols:
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal' "
+                "CHECK (mode IN ('normal', 'settle'))"
+            )
+        if "settle_stake_cents" not in session_cols:
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN settle_stake_cents INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (settle_stake_cents >= 0)"
+            )
+
+        sp_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(session_players)").fetchall()
+        }
+        if "side" not in sp_cols:
+            conn.execute(
+                "ALTER TABLE session_players ADD COLUMN side TEXT NOT NULL DEFAULT '' "
+                "CHECK (side IN ('', 'win', 'loss'))"
+            )
+        if "settle_cents" not in sp_cols:
+            conn.execute(
+                "ALTER TABLE session_players ADD COLUMN settle_cents INTEGER NOT NULL DEFAULT 0"
+            )
+        if "settle_ledger_id" not in sp_cols:
+            conn.execute(
+                "ALTER TABLE session_players ADD COLUMN settle_ledger_id INTEGER REFERENCES ledger(id)"
+            )
+
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='ledger'"
+        ).fetchone()
+        ledger_sql = row[0] if row and row[0] else ""
+        if "settle_win" not in ledger_sql:
+            new_table = LEDGER_TABLE_STATEMENT.replace(
+                "CREATE TABLE IF NOT EXISTS ledger",
+                "CREATE TABLE ledger__v27",
+                1,
+            )
+            conn.execute(new_table)
+            conn.execute(
+                """
+                INSERT INTO ledger__v27 (
+                    id, merchant_id, player_id, batch_id, session_id, reason,
+                    amount_cents, balance_before_cents, balance_after_cents,
+                    bonus_amount_cents, deposit_after_cents, bonus_after_cents,
+                    reverses_ledger_id, counterparty_player_id, transfer_group_id,
+                    operator_id, summary_operator_id, note, created_at
+                )
+                SELECT id, merchant_id, player_id, batch_id, session_id, reason,
+                       amount_cents, balance_before_cents, balance_after_cents,
+                       bonus_amount_cents, deposit_after_cents, bonus_after_cents,
+                       reverses_ledger_id, counterparty_player_id, transfer_group_id,
+                       operator_id, summary_operator_id, note, created_at
+                FROM ledger
+                """
+            )
+            conn.execute("DROP TABLE ledger")
+            conn.execute("ALTER TABLE ledger__v27 RENAME TO ledger")
+            for statement in INDEX_STATEMENTS:
+                if " ON ledger" in statement:
+                    conn.execute(statement)
+
+        for statement in WORKBENCH_STATEMENTS:
+            conn.execute(statement)
+
+        conn.execute("PRAGMA user_version = 27")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v26 → v27 迁移完成：记账清包模式与工作台桌卡表就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _upgrade_v27_to_v28(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v27 → v28：记录玩家段位位置（account）的最后维护人与维护时间，并按审计/创建人回填存量数据。"""
+    backup = _backup(conn, db_path, "pre-v28")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        player_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()
+        }
+        if "account_updated_by" not in player_cols:
+            conn.execute(
+                "ALTER TABLE players ADD COLUMN account_updated_by INTEGER REFERENCES users(id)"
+            )
+        if "account_updated_at" not in player_cols:
+            conn.execute(
+                "ALTER TABLE players ADD COLUMN account_updated_at TEXT"
+            )
+
+        # 对历史已填段位位置的玩家回填最近一次创建/修改该玩家的店员或管理员；无审计记录则回退为创建人
+        rows = conn.execute(
+            """
+            SELECT p.id, p.merchant_id, p.creator_id, p.created_at
+            FROM players p
+            WHERE p.deleted_at IS NULL
+              AND TRIM(COALESCE(p.account, '')) != ''
+              AND p.account_updated_by IS NULL
+            """
+        ).fetchall()
+        for pid, mid, creator_id, created_at in rows:
+            audit_row = conn.execute(
+                """
+                SELECT a.user_id, a.created_at
+                FROM audit_logs a
+                JOIN users u ON u.id = a.user_id
+                WHERE a.merchant_id = ?
+                  AND a.target_type = 'player'
+                  AND CAST(a.target_id AS INTEGER) = ?
+                  AND a.action IN ('update_player', 'create_player')
+                ORDER BY a.id DESC
+                LIMIT 1
+                """,
+                (mid, pid),
+            ).fetchone()
+            maintainer_id = audit_row[0] if audit_row else creator_id
+            maintained_at = audit_row[1] if audit_row else created_at
+            conn.execute(
+                "UPDATE players SET account_updated_by = ?, account_updated_at = ? WHERE id = ?",
+                (maintainer_id, maintained_at, pid),
+            )
+
+        conn.execute("PRAGMA user_version = 28")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v27 → v28 迁移完成：players.account_updated_by / account_updated_at 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _upgrade_v28_to_v29(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v28 → v29：sessions 增加战绩图留存路径与 MIME 列，仅加列、非破坏。"""
+    backup = _backup(conn, db_path, "pre-v29")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "match_image_path" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN match_image_path TEXT")
+        if "match_image_mime" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN match_image_mime TEXT")
+
+        conn.execute("PRAGMA user_version = 29")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v28 → v29 迁移完成：sessions.match_image_path / match_image_mime 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2215,6 +2426,12 @@ def ensure_schema() -> None:
             _upgrade_v24_to_v25(conn, path)
         if version < 26:
             _upgrade_v25_to_v26(conn, path)
+        if version < 27:
+            _upgrade_v26_to_v27(conn, path)
+        if version < 28:
+            _upgrade_v27_to_v28(conn, path)
+        if version < 29:
+            _upgrade_v28_to_v29(conn, path)
     finally:
         conn.close()
 

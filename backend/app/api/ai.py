@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
 from app.deps import Actor, get_current_user, get_read_db
-from app.schemas import AiRecognizeOut, AiStatusOut
+from app.schemas import AiMatchRecognizeOut, AiRecognizeOut, AiStatusOut
 from app.services import ai_recognition
 
 router = APIRouter(prefix="/ai", tags=["AI"])
@@ -25,6 +25,20 @@ def recognize_players(
 ) -> dict:
     content = file.file.read(ai_recognition.MAX_IMAGE_BYTES + 1)
     return ai_recognition.recognize_players(
+        session,
+        actor,
+        content=content,
+    )
+
+
+@router.post("/recognize-match", response_model=AiMatchRecognizeOut)
+def recognize_match(
+    file: UploadFile = File(...),
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    content = file.file.read(ai_recognition.MAX_IMAGE_BYTES + 1)
+    return ai_recognition.recognize_match_result(
         session,
         actor,
         content=content,

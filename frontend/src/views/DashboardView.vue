@@ -295,6 +295,79 @@
         </div>
       </section>
 
+      <!-- 段位位置维护统计 -->
+      <section v-if="accountMaint" class="panel maint-section">
+        <div class="maint-head">
+          <div class="sh-left">
+            <span class="section-title">玩家段位位置维护统计</span>
+            <el-tooltip
+              v-if="auth.isAdmin"
+              content="仅管理员可见全员维护排行"
+              placement="top"
+            >
+              <el-icon class="admin-lock-icon"><Lock /></el-icon>
+            </el-tooltip>
+            <span class="rule-pill">
+              已维护 {{ accountMaint.filled_count }} / {{ accountMaint.total_players }} 人（{{
+                maintPercent
+              }}%）· 待补 {{ accountMaint.missing_count }} 人
+            </span>
+          </div>
+          <div class="maint-actions">
+            <span v-if="accountMaint.period_filled_count > 0" class="muted small">
+              当前时段新维护 <b>+{{ accountMaint.period_filled_count }}</b>
+            </span>
+            <el-button
+              v-if="accountMaint.missing_count > 0"
+              size="small"
+              type="warning"
+              plain
+              @click="goMissingAccountPlayers"
+            >
+              去补齐未填玩家 →
+            </el-button>
+          </div>
+        </div>
+
+        <el-progress
+          :percentage="maintPercent"
+          :stroke-width="6"
+          :show-text="false"
+          class="maint-progress"
+        />
+
+        <div v-if="accountMaint.rows.length" class="maint-grid">
+          <div v-for="item in accountMaint.rows" :key="item.user.id" class="maint-card">
+            <div class="mc-row-top">
+              <div class="mc-user">
+                <b>{{ item.user.display_name }}</b>
+                <el-tag
+                  size="small"
+                  :type="item.user.role === 'admin' ? 'primary' : 'info'"
+                  effect="plain"
+                >
+                  {{ item.user.role === 'admin' ? '管理员' : '店员' }}
+                </el-tag>
+              </div>
+              <span v-if="item.period_count > 0" class="mc-period">
+                本时段 +{{ item.period_count }}
+              </span>
+            </div>
+            <div class="mc-row-bottom">
+              <span class="mc-total">
+                累计维护 <b>{{ item.total_count }}</b> 人
+              </span>
+              <span class="muted small">
+                {{ item.last_updated_at ? formatShort(item.last_updated_at) : '-' }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div v-else class="empty-hint">
+          {{ auth.isAdmin ? '还没有人填写玩家段位位置' : '你暂未维护过玩家段位位置' }}
+        </div>
+      </section>
+
       <!-- 第三部分：底部双栏（最近场次 + 最新押金流水） -->
       <div class="feed-grid">
         <section class="panel feed-panel">
@@ -378,6 +451,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { overviewApi, salaryApi, sessionApi, summaryApi } from '@/api'
 import type {
+  AccountMaintenanceSummary,
   OperatorSummary,
   OperatorSummaryRow,
   OverviewPayload,
@@ -464,6 +538,7 @@ const data = ref<OperatorSummary>({
 })
 
 const sessions = ref<SessionRow[]>([])
+const accountMaint = ref<AccountMaintenanceSummary | null>(null)
 const payVisible = ref(false)
 const handover = ref<SalaryHandoverInfo | null>(null)
 const handoverEventsVisible = ref(false)
@@ -501,6 +576,16 @@ function goLowDepositPlayers() {
   router.push({ name: 'pos', query: { level: 'low' } })
 }
 
+function goMissingAccountPlayers() {
+  router.push({ name: 'pos', query: { missing_account: '1' } })
+}
+
+const maintPercent = computed(() => {
+  const m = accountMaint.value
+  if (!m || !m.total_players) return 0
+  return Math.min(100, Math.round((m.filled_count / m.total_players) * 100))
+})
+
 async function loadOverview() {
   try {
     const payload = await overviewApi.get()
@@ -524,13 +609,15 @@ async function loadSummary() {
   loading.value = true
   error.value = false
   try {
-    const [summary, page] = await Promise.all([
+    const [summary, page, maint] = await Promise.all([
       summaryApi.operators(from, to),
       sessionApi.list({ date_from: from, date_to: to, page: 1, page_size: 8 }),
+      summaryApi.accountMaintenance(from, to),
     ])
     if (seq !== loadSeq) return
     data.value = summary
     sessions.value = page.items
+    accountMaint.value = maint
     loaded.value = true
   } catch {
     if (seq !== loadSeq) return
@@ -1006,6 +1093,81 @@ watch(
   color: var(--el-color-warning);
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.maint-section {
+  padding: 14px 18px;
+  margin-bottom: 16px;
+}
+
+.maint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.maint-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.maint-progress {
+  margin-bottom: 12px;
+}
+
+.maint-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.maint-card {
+  padding: 10px 12px;
+  border-radius: var(--app-radius-sm, 8px);
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mc-row-top,
+.mc-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mc-user {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.mc-period {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--el-color-success);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-total {
+  font-size: 12.5px;
+  color: var(--app-text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-total b {
+  font-size: 14.5px;
+  color: var(--app-primary);
 }
 
 .income-preview-row {

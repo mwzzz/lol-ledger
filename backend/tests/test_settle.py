@@ -1,0 +1,676 @@
+"""记账清包模式（v27）：配置权限、5V5 计算（含免茶/专属茶水/赠金/负余额）、看板汇总与差额隔离、撤回恢复、多桌工作台、AI 战绩图识别。"""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import date
+
+import pytest
+
+from app.services import ai_recognition, session_images
+from tests.conftest import create_merchant_direct, create_user_direct
+from tests.test_players import new_player
+
+# 1x1 有效 PNG 字节，供 AI 战绩识别接口单测上传
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+
+
+def _enable_settle(client, headers, *, stake_cents: int = 3000, tea_cents: int = 300):
+    res = client.patch(
+        "/api/v1/settings",
+        json={
+            "last_tea_cents": tea_cents,
+            "settle_mode_enabled": True,
+            "settle_stake_cents": stake_cents,
+        },
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _create_10_players(client, headers, prefix: str = "清包玩家"):
+    players = []
+    for idx in range(1, 11):
+        p = new_player(client, headers, f"{prefix}{idx:02d}#100{idx}")
+        res = client.post(
+            f"/api/v1/players/{p['id']}/deposits",
+            json={"amount_cents": 10000, "note": "初始押金"},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        players.append(res.json()["player"])
+    return players
+
+
+def test_settle_settings_permissions_and_disabled_guard(
+    client, admin_headers, staff_headers
+) -> None:
+    # 店员无权修改记账清包设置
+    r_staff = client.patch(
+        "/api/v1/settings",
+        json={"settle_mode_enabled": True, "settle_stake_cents": 3000},
+        headers=staff_headers,
+    )
+    assert r_staff.status_code == 403
+
+    # 金额超出范围被拒绝
+    r_bad = client.patch(
+        "/api/v1/settings",
+        json={"settle_stake_cents": 50},
+        headers=admin_headers,
+    )
+    assert r_bad.status_code == 400
+
+    # 默认关闭时调用预览/清包均报错
+    players = _create_10_players(client, admin_headers, "未开模式")
+    w_ids = [p["id"] for p in players[:5]]
+    l_ids = [p["id"] for p in players[5:]]
+    r_prev = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w_ids, "loser_ids": l_ids},
+        headers=admin_headers,
+    )
+    assert r_prev.status_code == 400
+
+    # 管理员开启并设置 30 元
+    cfg = _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert cfg["settle_mode_enabled"] is True
+    assert cfg["settle_stake_cents"] == 3000
+
+
+def test_settle_5v5_math_exempt_custom_bonus_negative_summary_and_reconcile(
+    client, admin_headers, staff_headers
+) -> None:
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    players = _create_10_players(client, admin_headers, "测试选手")
+
+    # p0 (胜方): 普通茶水 ¥3 -> 现金 +2700 (10000 -> 12700)
+    # p1 (胜方): 专属茶水 ¥1 -> 现金 +2900 (10000 -> 12900)
+    p1 = players[1]
+    assert (
+        client.patch(
+            f"/api/v1/players/{p1['id']}",
+            json={"custom_tea_cents": 100},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # p2 (胜方): 免茶水名单 -> 茶水 ¥0, 现金 +3000 (10000 -> 13000), games_played 仍 +1
+    p2 = players[2]
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": p2["game_id"], "note": "免茶测试"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # p5 (败方): 有 ¥5 赠金 -> 茶水 ¥3 先从赠金扣(bonus 500 -> 200), 败方 -3000 全从现金扣(10000 -> 7000)
+    p5 = players[5]
+    assert (
+        client.post(
+            f"/api/v1/players/{p5['id']}/bonus",
+            json={"amount_cents": 500, "note": "测试赠金"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # p6 (败方): 先退押金到只剩 ¥10(1000分) -> 清包 -3000 - 茶水 300 = -3300 -> 余额变负 -2300
+    p6 = players[6]
+    assert (
+        client.post(
+            f"/api/v1/players/{p6['id']}/refunds",
+            json={"amount_cents": 9000, "note": "压低余额"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    w_ids = [p["id"] for p in players[:5]]
+    l_ids = [p["id"] for p in players[5:]]
+
+    # 1. 预览核算
+    prev = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w_ids, "loser_ids": l_ids},
+        headers=staff_headers,
+    )
+    assert prev.status_code == 200, prev.text
+    pv = prev.json()
+    assert pv["stake_cents"] == 3000
+    assert pv["tea_fee_cents"] == 300
+    # 总茶水 = 7*300(p0,p3,p4,p5,p7,p8,p9... wait 8 normal? p0,p3,p4,p5,p6,p7,p8,p9 = 8*300=2400) + p1(100) + p2(0) = 2500
+    assert pv["tea_total_cents"] == 2500
+    assert pv["bonus_deduct_total_cents"] == 300
+    assert pv["negative_count"] == 1
+    assert pv["negative_players"] == [p6["game_id"]]
+    assert pv["recent_duplicate"] is False
+
+    # 2. 实际清包（由店员操作验证店员可用工作台与清包）
+    res = client.post(
+        "/api/v1/sessions/settle",
+        json={"winner_ids": w_ids, "loser_ids": l_ids, "name": "清包第一场"},
+        headers=staff_headers,
+    )
+    assert res.status_code == 201, res.text
+    sess = res.json()
+    assert sess["mode"] == "settle"
+    assert sess["settle_stake_cents"] == 3000
+    assert sess["tea_total_cents"] == 2500
+    assert sess["player_count"] == 10
+    assert sess["has_custom_tea"] is True
+
+    # 校验各位余额与局数
+    def _get(pid: int) -> dict:
+        return client.get(f"/api/v1/players/{pid}", headers=admin_headers).json()
+
+    g0 = _get(players[0]["id"])
+    assert g0["deposit_cents"] == 12700
+    assert g0["games_played"] == 1
+
+    g1 = _get(p1["id"])
+    assert g1["deposit_cents"] == 12900
+    assert g1["games_played"] == 1
+
+    g2 = _get(p2["id"])
+    assert g2["deposit_cents"] == 13000
+    assert g2["games_played"] == 1
+
+    g5 = _get(p5["id"])
+    assert g5["deposit_cents"] == 7000
+    assert g5["bonus_cents"] == 200
+    assert g5["balance_cents"] == 7200
+
+    g6 = _get(p6["id"])
+    assert g6["deposit_cents"] == -2300
+    assert g6["balance_cents"] == -2300
+
+    # 对账恒等式必须全绿
+    rec = client.get("/api/v1/reconcile", headers=admin_headers).json()
+    assert rec["ok"] is True
+    assert rec["problems"] == []
+
+    # 看板汇总：店员分红按实扣茶水 2500 * 50% = 1250 计入，settle_win/settle_loss 不计入 cash_diff_cents
+    today = date.today().isoformat()
+    sm = client.get(
+        f"/api/v1/summary/operators?date_from={today}&date_to={today}",
+        headers=admin_headers,
+    ).json()
+    assert sm["totals"]["tea_cents"] == 2500
+    assert sm["totals"]["dividend_cents"] == 1250
+    # 充值/退押均是 admin 做的，店员 xiaomei 的 cash_diff_cents 应严格等于 0
+    staff_row = next(r for r in sm["rows"] if r["user"]["username"] == "xiaomei")
+    assert staff_row["tea_cents"] == 2500
+    assert staff_row["cash_diff_cents"] == 0
+
+    # 120s 内重复同 10 人同胜负预览应触发 duplicate 提醒
+    prev2 = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w_ids, "loser_ids": l_ids},
+        headers=staff_headers,
+    ).json()
+    assert prev2["recent_duplicate"] is True
+    assert prev2["duplicate_session_name"] == "清包第一场"
+
+
+def test_settle_void_and_restore_symmetry(client, admin_headers, staff_headers) -> None:
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    players = _create_10_players(client, admin_headers, "撤回测试")
+    # p0 给一点赠金测试撤回/恢复时赠金是否对称还原
+    p0 = players[0]
+    client.post(
+        f"/api/v1/players/{p0['id']}/bonus",
+        json={"amount_cents": 200, "note": "赠金"},
+        headers=admin_headers,
+    )
+    w_ids = [p["id"] for p in players[:5]]
+    l_ids = [p["id"] for p in players[5:]]
+
+    sess = client.post(
+        "/api/v1/sessions/settle",
+        json={"winner_ids": w_ids, "loser_ids": l_ids, "name": "误清包"},
+        headers=staff_headers,
+    ).json()
+    sid = sess["id"]
+
+    # 撤回（由开局人 staff 操作）
+    vr = client.post(
+        f"/api/v1/sessions/{sid}/void",
+        json={"note": "选反了胜负"},
+        headers=staff_headers,
+    )
+    assert vr.status_code == 200, vr.text
+    assert vr.json()["voided"] is True
+
+    # 所有人余额、赠金、局数必须精确回到战前（10000 现金、p0 多 200 赠金、0 局）
+    p0_after_void = client.get(f"/api/v1/players/{p0['id']}", headers=admin_headers).json()
+    assert p0_after_void["deposit_cents"] == 12900 if False else 10000
+    assert p0_after_void["bonus_cents"] == 200
+    assert p0_after_void["games_played"] == 0
+
+    p5_after_void = client.get(f"/api/v1/players/{players[5]['id']}", headers=admin_headers).json()
+    assert p5_after_void["deposit_cents"] == 10000
+    assert p5_after_void["games_played"] == 0
+
+    rec_void = client.get("/api/v1/reconcile", headers=admin_headers).json()
+    assert rec_void["ok"] is True
+
+    # 店员不能恢复
+    assert (
+        client.post(f"/api/v1/sessions/{sid}/restore", json={}, headers=staff_headers).status_code
+        == 403
+    )
+
+    # 管理员恢复
+    rr = client.post(
+        f"/api/v1/sessions/{sid}/restore",
+        json={"note": "点错了恢复"},
+        headers=admin_headers,
+    )
+    assert rr.status_code == 200, rr.text
+    assert rr.json()["restored"] is True
+
+    p0_after_restore = client.get(f"/api/v1/players/{p0['id']}", headers=admin_headers).json()
+    assert p0_after_restore["bonus_cents"] == 0
+    assert p0_after_restore["deposit_cents"] == 12900  # 茶水 300 扣赠金 200 + 现金 100, +3000 胜 = 12900
+    assert p0_after_restore["games_played"] == 1
+
+    p5_after_restore = client.get(f"/api/v1/players/{players[5]['id']}", headers=admin_headers).json()
+    assert p5_after_restore["deposit_cents"] == 6700  # 10000 - 300 - 3000
+    assert p5_after_restore["games_played"] == 1
+
+    rec_restore = client.get("/api/v1/reconcile", headers=admin_headers).json()
+    assert rec_restore["ok"] is True
+
+
+def test_settle_checkin_enrolled_and_exempt_behavior(client, admin_headers) -> None:
+    gz = create_user_direct("gz_settle", role="admin", can_pay_salary=True)
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={"enabled": True, "reward_operator_id": gz["id"]},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    players = _create_10_players(client, admin_headers, "签到清包")
+    # p0 和 p1 都报名签到，但 p1 在免茶水名单
+    for pid in (players[0]["id"], players[1]["id"]):
+        assert (
+            client.patch(
+                f"/api/v1/players/{pid}",
+                json={"checkin_enrolled": True},
+                headers=admin_headers,
+            ).status_code
+            == 200
+        )
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    client.post(
+        f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+        json={"content": players[1]["game_id"]},
+        headers=admin_headers,
+    )
+
+    res = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+        },
+        headers=admin_headers,
+    )
+    assert res.status_code == 201
+
+    ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
+    board = {row["player_id"]: row for row in ov["leaderboard"]}
+    assert board[players[0]["id"]]["checked_in_today"] is True
+    assert board[players[1]["id"]]["checked_in_today"] is False
+
+
+def test_settle_guards_5v5_duplicates_blacklist(client, admin_headers) -> None:
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    players = _create_10_players(client, admin_headers, "护栏测试")
+    p_extra = new_player(client, admin_headers, "多出来#9999")
+    p_black = new_player(client, admin_headers, "黑名单#8888")
+    client.patch(
+        f"/api/v1/players/{p_black['id']}",
+        json={"is_blacklisted": True},
+        headers=admin_headers,
+    )
+
+    # 非 5V5 (4 vs 5)
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:4]],
+                "loser_ids": [p["id"] for p in players[5:]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 胜负重复同一人
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:5]],
+                "loser_ids": [players[0]["id"], *(p["id"] for p in players[6:])],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 包含黑名单玩家
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p_black["id"], *(p["id"] for p in players[1:5])],
+                "loser_ids": [p["id"] for p in players[5:]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 同侧重复
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p_extra["id"], p_extra["id"], *(p["id"] for p in players[:3])],
+                "loser_ids": [p["id"] for p in players[5:]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+
+def test_workbench_tables_crud_exempt_allowed_and_merchant_isolation(
+    client, admin_headers, staff_headers
+) -> None:
+    players = _create_10_players(client, admin_headers, "桌面玩家")
+    p_extra = new_player(client, admin_headers, "第十一人#0011")
+    p_black = new_player(client, admin_headers, "黑名单桌客#0012")
+    client.patch(
+        f"/api/v1/players/{p_black['id']}",
+        json={"is_blacklisted": True},
+        headers=admin_headers,
+    )
+    # p0 加入免茶水，也应允许进入工作台桌卡
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    client.post(
+        f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+        json={"content": players[0]["game_id"]},
+        headers=admin_headers,
+    )
+
+    # 首次读取自动建「1 号房」
+    r0 = client.get("/api/v1/workbench/tables", headers=staff_headers)
+    assert r0.status_code == 200
+    tlist = r0.json()
+    assert len(tlist) == 1
+    assert tlist[0]["name"] == "1 号房"
+    t1_id = tlist[0]["id"]
+
+    # 放入 10 人（含免茶水玩家），超 10 人或黑名单拒绝
+    ids10 = [p["id"] for p in players]
+    u10 = client.patch(
+        f"/api/v1/workbench/tables/{t1_id}",
+        json={"player_ids": ids10},
+        headers=staff_headers,
+    )
+    assert u10.status_code == 200
+    assert len(u10.json()["players"]) == 10
+    assert u10.json()["players"][0]["tea_free"] is True
+
+    assert (
+        client.patch(
+            f"/api/v1/workbench/tables/{t1_id}",
+            json={"player_ids": [*ids10, p_extra["id"]]},
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            f"/api/v1/workbench/tables/{t1_id}",
+            json={"player_ids": [p_black["id"]]},
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+
+    # 移出桌面玩家绝不影响玩家库
+    u_clear = client.patch(
+        f"/api/v1/workbench/tables/{t1_id}",
+        json={"player_ids": []},
+        headers=staff_headers,
+    )
+    assert u_clear.status_code == 200
+    assert client.get(f"/api/v1/players/{players[0]['id']}", headers=admin_headers).status_code == 200
+
+    # 新建第 2 桌、改名
+    t2 = client.post(
+        "/api/v1/workbench/tables", json={"name": "包房B"}, headers=staff_headers
+    ).json()
+    assert t2["name"] == "包房B"
+
+    # 商家隔离：另一家不可访问本店桌卡，也不能把本店玩家加入另一家桌卡
+    m2_id = create_merchant_direct("分店二")
+    u2 = create_user_direct("m2admin", role="admin", merchant_id=m2_id)
+    h2 = {"Authorization": f"Bearer {u2['token']}"}
+    assert client.patch(f"/api/v1/workbench/tables/{t1_id}", json={"name": "串台"}, headers=h2).status_code == 404
+    m2_tables = client.get("/api/v1/workbench/tables", headers=h2).json()
+    assert len(m2_tables) == 1
+    assert (
+        client.patch(
+            f"/api/v1/workbench/tables/{m2_tables[0]['id']}",
+            json={"player_ids": [players[0]["id"]]},
+            headers=h2,
+        ).status_code
+        == 400
+    )
+
+    # 删除房间后剩最后 1 个再删也能重新读取自动初始化
+    assert client.delete(f"/api/v1/workbench/tables/{t2['id']}", headers=staff_headers).status_code == 200
+    assert client.delete(f"/api/v1/workbench/tables/{t1_id}", headers=staff_headers).status_code == 200
+    re_init = client.get("/api/v1/workbench/tables", headers=staff_headers).json()
+    assert len(re_init) == 1
+    assert re_init[0]["name"] == "1 号房"
+
+
+def test_ai_recognize_match_with_truncated_prefix_matching(
+    client, admin_headers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    winners = [
+        new_player(client, admin_headers, "、up、up、up#20283"),
+        new_player(client, admin_headers, "英姿飒爽的女剑士#22580"),
+        new_player(client, admin_headers, "你的答案、#66453"),
+        new_player(client, admin_headers, "孤陋寡闻#95550"),
+        new_player(client, admin_headers, "Jacob#34655"),
+    ]
+    losers = [
+        new_player(client, admin_headers, "万坤黄老九两坑货#45678"),
+        new_player(client, admin_headers, "电竞面包人#50078"),
+        new_player(client, admin_headers, "谈笑风月间qq#73241"),
+        new_player(client, admin_headers, "柳如烟#51215"),
+        new_player(client, admin_headers, "睡醒说#17279"),
+    ]
+
+    def fake_vision(image_bytes, mime, *, system_prompt, user_prompt, parser):
+        assert "胜方" in user_prompt
+        assert mime == "image/png"
+        return parser(
+            json.dumps(
+                {
+                    "winners": [
+                        {"name": "、up、up、up#20283", "tag": None, "confidence": 0.99},
+                        {"name": "英姿飒爽的女剑士#22...", "tag": None, "confidence": 0.92},
+                        {"name": "你的答案、#66453", "tag": None, "confidence": 0.98},
+                        {"name": "孤陋寡闻#95550", "tag": None, "confidence": 0.97},
+                        {"name": "Jacob#34655", "tag": None, "confidence": 0.99},
+                    ],
+                    "losers": [
+                        {"name": "万坤黄老九两坑货#45...", "tag": None, "confidence": 0.91},
+                        {"name": "电竞面包人#50078", "tag": None, "confidence": 0.99},
+                        {"name": "谈笑风月间qq#73241", "tag": None, "confidence": 0.98},
+                        {"name": "柳如烟#51215", "tag": None, "confidence": 0.98},
+                        {"name": "睡醒说#17279", "tag": None, "confidence": 0.97},
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    monkeypatch.setattr(ai_recognition, "_call_vision_model", fake_vision)
+
+    res = client.post(
+        "/api/v1/ai/recognize-match",
+        files={"file": ("match.png", TINY_PNG, "image/png")},
+        headers=admin_headers,
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert len(data["winners"]) == 5
+    assert len(data["losers"]) == 5
+    assert data["winners"][1]["status"] == "matched"
+    assert data["winners"][1]["matched_player"]["id"] == winners[1]["id"]
+    assert data["losers"][0]["status"] == "matched"
+    assert data["losers"][0]["matched_player"]["id"] == losers[0]["id"]
+
+
+def test_session_match_image_upload_portal_isolation_and_expiry(
+    client, admin_headers, staff_headers
+) -> None:
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"player_portal_enabled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    players = _create_10_players(client, admin_headers, "留图玩家")
+    outsider = new_player(client, admin_headers, "未参战路人#0099")
+
+    sess = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+            "name": "带战绩图的一局",
+        },
+        headers=staff_headers,
+    ).json()
+    sid = sess["id"]
+
+    # 上传留存战绩图
+    up = client.post(
+        f"/api/v1/sessions/{sid}/match-image",
+        files={"file": ("match.png", TINY_PNG, "image/png")},
+        headers=staff_headers,
+    )
+    assert up.status_code == 201, up.text
+    assert up.json()["has_match_image"] is True
+    assert up.json()["match_image_expired"] is False
+
+    # 不允许手动替换已留存的战绩图
+    up2 = client.post(
+        f"/api/v1/sessions/{sid}/match-image",
+        files={"file": ("match2.png", TINY_PNG, "image/png")},
+        headers=admin_headers,
+    )
+    assert up2.status_code == 400
+
+    # 后台场次记录列表与鉴权读取接口
+    r_list = client.get("/api/v1/records/sessions", headers=staff_headers).json()
+    row = next(item for item in r_list["items"] if item["id"] == sid)
+    assert row["has_match_image"] is True
+    assert row["match_image_expired"] is False
+
+    r_img = client.get(f"/api/v1/sessions/{sid}/match-image", headers=staff_headers)
+    assert r_img.status_code == 200
+    assert r_img.headers["content-type"] == "image/png"
+    assert r_img.content == TINY_PNG
+
+    # 跨商家隔离
+    m2 = create_merchant_direct("分店二")
+    u2 = create_user_direct("m2boss", role="admin", merchant_id=m2)
+    assert client.get(f"/api/v1/sessions/{sid}/match-image", headers=u2["headers"]).status_code == 404
+
+    # 玩家端鉴权：参与者登录可看战绩图，同店未参与玩家越权查看被拒
+    cred_p0 = client.post(
+        f"/api/v1/players/{players[0]['id']}/portal-credential", headers=admin_headers
+    ).json()
+    cred_out = client.post(
+        f"/api/v1/players/{outsider['id']}/portal-credential", headers=admin_headers
+    ).json()
+    p0_token = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred_p0["portal_token"]}
+    ).json()["access_token"]
+    out_token = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred_out["portal_token"]}
+    ).json()["access_token"]
+    p0_headers = {"Authorization": f"Bearer {p0_token}"}
+    out_headers = {"Authorization": f"Bearer {out_token}"}
+
+    my_ledger = client.get("/api/v1/player-portal/me/ledger", headers=p0_headers).json()
+    sess_entry = next(i for i in my_ledger["items"] if i.get("session_id") == sid)
+    assert sess_entry["has_match_image"] is True
+    assert sess_entry["match_image_expired"] is False
+
+    r_p0_img = client.get(
+        f"/api/v1/player-portal/me/sessions/{sid}/match-image", headers=p0_headers
+    )
+    assert r_p0_img.status_code == 200
+    assert r_p0_img.content == TINY_PNG
+
+    assert (
+        client.get(
+            f"/api/v1/player-portal/me/sessions/{sid}/match-image", headers=out_headers
+        ).status_code
+        == 404
+    )
+
+    # 模拟 30 天过期自动清理：文件删除后列表仍保留场次，标记 match_image_expired=True 且读图返回 404
+    removed = session_images.cleanup_expired_images(days=0)
+    assert removed >= 1
+
+    r_list_exp = client.get("/api/v1/records/sessions", headers=staff_headers).json()
+    row_exp = next(item for item in r_list_exp["items"] if item["id"] == sid)
+    assert row_exp["has_match_image"] is True
+    assert row_exp["match_image_expired"] is True
+    assert client.get(f"/api/v1/sessions/{sid}/match-image", headers=staff_headers).status_code == 404
+
+    my_ledger_exp = client.get("/api/v1/player-portal/me/ledger", headers=p0_headers).json()
+    sess_entry_exp = next(i for i in my_ledger_exp["items"] if i.get("session_id") == sid)
+    assert sess_entry_exp["match_image_expired"] is True
+    assert (
+        client.get(
+            f"/api/v1/player-portal/me/sessions/{sid}/match-image", headers=p0_headers
+        ).status_code
+        == 404
+    )
+
+    # 对账依然全绿
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True

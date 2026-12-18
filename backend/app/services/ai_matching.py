@@ -28,6 +28,14 @@ STOPWORDS = {
     "队伍二",
     "玩家",
     "房间",
+    "胜方",
+    "败方",
+    "mvp",
+    "svp",
+    "kda",
+    "金钱",
+    "英雄伤害",
+    "评价",
 }
 
 
@@ -97,11 +105,19 @@ def fuzzy_score(recognized: dict, player: Player) -> float:
     base = base_name(recognized["name"])
     player_full = normalize_name(player.game_id)
     player_base = base_name(player.game_id)
-    return max(
+    best = max(
         SequenceMatcher(None, full, player_full).ratio(),
         SequenceMatcher(None, base, player_base).ratio(),
         SequenceMatcher(None, full, player_base).ratio(),
     )
+    if full.endswith(("...", "…")):
+        prefix = full.rstrip(".…").strip()
+        if len(prefix) >= 3 and (
+            player_full.startswith(prefix) or player_base.startswith(prefix)
+        ):
+            ratio = len(prefix) / max(len(player_base), len(prefix))
+            best = max(best, min(0.96, 0.84 + 0.12 * ratio))
+    return best
 
 
 def match_players(session: Session, actor: Actor, recognized: list[dict]) -> list[dict]:

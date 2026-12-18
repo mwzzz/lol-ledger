@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.deps import (
@@ -73,6 +73,22 @@ def player_my_ledger(
 ) -> dict:
     return portal_service.get_my_ledger(
         session, player_actor, page=page, page_size=page_size
+    )
+
+
+@router.get("/player-portal/me/sessions/{session_id}/match-image")
+def player_my_session_match_image(
+    session_id: int,
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> Response:
+    content, mime = portal_service.get_my_session_match_image(
+        session, player_actor, session_id
+    )
+    return Response(
+        content=content,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=86400"},
     )
 
 

@@ -17,6 +17,7 @@ from app.models import (
     CheckinReward,
     GameSession,
     LedgerEntry,
+    Player,
     SalaryPayment,
     SessionPlayer,
     User,
@@ -259,4 +260,99 @@ def operator_summary(
         "dividend_fixed_cents": fixed,
         "rows": rows,
         "totals": totals,
+    }
+
+
+def account_maintenance_summary(
+    session: Session,
+    merchant_id: int,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    *,
+    only_user_id: int | None = None,
+) -> dict:
+    """统计玩家段位位置（account）的覆盖率与各管理员/店员维护人数。"""
+    start_text, end_text = parse_bounds(date_from, date_to)
+    has_account = func.trim(func.coalesce(Player.account, "")) != ""
+    in_period = and_(
+        Player.account_updated_at.is_not(None),
+        Player.account_updated_at >= start_text,
+        Player.account_updated_at <= end_text,
+    )
+
+    agg = session.execute(
+        select(
+            func.count(),
+            func.coalesce(func.sum(case((has_account, 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(case((and_(has_account, in_period), 1), else_=0)), 0
+            ),
+        )
+        .select_from(Player)
+        .where(
+            Player.merchant_id == merchant_id,
+            Player.deleted_at.is_(None),
+        )
+    ).one()
+    total_players = int(agg[0] or 0)
+    filled_count = int(agg[1] or 0)
+    missing_count = max(0, total_players - filled_count)
+    period_filled_count = int(agg[2] or 0)
+
+    maintainer_col = func.coalesce(Player.account_updated_by, Player.creator_id)
+    grouped = session.execute(
+        select(
+            maintainer_col.label("uid"),
+            func.count(),
+            func.coalesce(func.sum(case((in_period, 1), else_=0)), 0),
+            func.max(func.coalesce(Player.account_updated_at, Player.updated_at)),
+        )
+        .where(
+            Player.merchant_id == merchant_id,
+            Player.deleted_at.is_(None),
+            has_account,
+        )
+        .group_by(maintainer_col)
+    ).all()
+
+    users = {
+        int(u.id): u
+        for u in session.scalars(select(User).where(User.merchant_id == merchant_id))
+    }
+
+    rows: list[dict] = []
+    for uid, total_cnt, period_cnt, last_at in grouped:
+        if uid is None:
+            continue
+        user = users.get(int(uid))
+        if user is None:
+            continue
+        if only_user_id is not None and int(user.id) != int(only_user_id):
+            continue
+        rows.append(
+            {
+                "user": {**(user_brief(user) or {}), "role": user.role},
+                "total_count": int(total_cnt or 0),
+                "period_count": int(period_cnt or 0),
+                "last_updated_at": last_at or None,
+            }
+        )
+
+    rows.sort(
+        key=lambda row: (
+            -row["total_count"],
+            -row["period_count"],
+            row["user"]["id"],
+        )
+    )
+
+    today_text = now_cn().date().isoformat()
+    return {
+        "date_from": date_from or today_text,
+        "date_to": date_to or today_text,
+        "total_players": total_players,
+        "filled_count": filled_count,
+        "missing_count": missing_count,
+        "period_filled_count": period_filled_count,
+        "rows": rows,
     }

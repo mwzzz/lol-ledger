@@ -37,6 +37,7 @@ def list_players(
     sort: str = "deposit_asc",
     blacklisted: bool | None = None,
     checkin_enrolled: bool | None = None,
+    missing_account: bool | None = None,
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(get_current_user),
@@ -50,6 +51,7 @@ def list_players(
         sort=sort,
         blacklisted=blacklisted,
         checkin_enrolled=checkin_enrolled,
+        missing_account=missing_account,
         page=page,
         page_size=page_size,
     )

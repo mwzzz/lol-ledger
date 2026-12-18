@@ -48,6 +48,26 @@ USER_PROMPT = """请读取这张英雄联盟对局截图，提取所有真实玩
 {"players":[{"name":"玩家名","tag":null,"team":1,"confidence":0.95}]}
 """
 
+MATCH_TEAM_LIMIT = 5
+
+MATCH_SYSTEM_PROMPT = (
+    "你是英雄联盟对局结算战绩图识别助手。"
+    "精准提取胜方与败方的玩家名，严格区分胜负阵营，不猜测、不补全被省略号截断的文字。"
+    "只输出 JSON，不要输出任何解释。"
+)
+
+MATCH_USER_PROMPT = """请读取这张英雄联盟 / WeGame 战绩结算截图，分别提取「胜方」和「败方」的所有玩家名。
+
+关键规则：
+1. 注意看分组标题文字「胜方 / Victory」与「败方 / Defeat」来区分胜负！很多截图里「败方」在上面、「胜方」在下面，千万不要按上下顺序猜测！
+2. 忽略 MVP、SVP、KDA、金钱、英雄伤害、评价分数、时间、段位、头像文字等界面干扰信息。
+3. 保留名字里的中文、英文、数字、符号、#数字后缀以及尾部截断省略号（如 #45...），不要自行脑补改写。
+4. 看不清或不确定时把 confidence 填低一些；tag 为 # 后的编号，没有或被截断时填 null 均可。
+
+只返回如下 json 结构：
+{"winners":[{"name":"玩家名","tag":null,"confidence":0.95}],"losers":[{"name":"玩家名","tag":null,"confidence":0.95}]}
+"""
+
 _rate_lock = Lock()
 _rate_calls: dict[int, deque[float]] = {}
 
@@ -107,7 +127,7 @@ def _validate_image(content: bytes) -> str:
     return _image_mime(content)
 
 
-def _parse_model_content(content: str) -> list[dict]:
+def _extract_json_object(content: str) -> dict:
     text = content.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
@@ -120,11 +140,14 @@ def _parse_model_content(content: str) -> list[dict]:
         payload = json.loads(text[start : end + 1])
     except json.JSONDecodeError as exc:
         raise AiResponseError("AI 返回格式不正确，请手动选人") from exc
+    if not isinstance(payload, dict):
+        raise AiResponseError("AI 返回格式不正确，请手动选人")
+    return payload
 
-    rows = payload.get("players")
+
+def _normalize_raw_list(rows: object, *, fixed_team: int | None = None) -> list[dict]:
     if not isinstance(rows, list):
         raise AiResponseError("AI 返回格式不正确，请手动选人")
-
     raw: list[dict] = []
     for row in rows[:MAX_MODEL_PLAYERS]:
         if not isinstance(row, dict):
@@ -136,14 +159,33 @@ def _parse_model_content(content: str) -> list[dict]:
             {
                 "name": name,
                 "tag": row.get("tag"),
-                "team": row.get("team"),
+                "team": fixed_team if fixed_team is not None else row.get("team"),
                 "confidence": row.get("confidence"),
             }
         )
     return filter_recognized(raw)
 
 
-def _call_model(image_bytes: bytes, mime: str) -> list[dict]:
+def _parse_model_content(content: str) -> list[dict]:
+    payload = _extract_json_object(content)
+    return _normalize_raw_list(payload.get("players"))
+
+
+def _parse_match_content(content: str) -> tuple[list[dict], list[dict]]:
+    payload = _extract_json_object(content)
+    winners = _normalize_raw_list(payload.get("winners"), fixed_team=1)
+    losers = _normalize_raw_list(payload.get("losers"), fixed_team=2)
+    return winners, losers
+
+
+def _call_vision_model(
+    image_bytes: bytes,
+    mime: str,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    parser,
+):
     if not settings.ai_ready:
         raise AiUnavailableError("AI 识别未启用，请手动选人")
 
@@ -152,11 +194,11 @@ def _call_model(image_bytes: bytes, mime: str) -> list[dict]:
     payload = {
         "model": settings.ai_model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": USER_PROMPT},
+                    {"type": "text", "text": user_prompt},
                     {
                         "type": "image_url",
                         "image_url": {
@@ -209,7 +251,7 @@ def _call_model(image_bytes: bytes, mime: str) -> list[dict]:
             raise AiResponseError("AI 返回格式不正确，请手动选人")
 
         try:
-            return _parse_model_content(content)
+            return parser(content)
         except AiResponseError:
             # 视觉模型偶发把 token 花在推理上导致 JSON 截断，重试一次通常就正常。
             if attempt == 0:
@@ -220,6 +262,16 @@ def _call_model(image_bytes: bytes, mime: str) -> list[dict]:
             raise
 
     raise AiResponseError("AI 返回格式不正确，请手动选人")
+
+
+def _call_model(image_bytes: bytes, mime: str) -> list[dict]:
+    return _call_vision_model(
+        image_bytes,
+        mime,
+        system_prompt=SYSTEM_PROMPT,
+        user_prompt=USER_PROMPT,
+        parser=_parse_model_content,
+    )
 
 
 def recognize_players(
@@ -257,6 +309,59 @@ def recognize_players(
     return {
         "items": items,
         "count": len(items),
+        "warnings": warnings,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def recognize_match_result(
+    session: Session,
+    actor: Actor,
+    *,
+    content: bytes,
+) -> dict:
+    """识别战绩结算截图中的胜方 5 人与败方 5 人，分别匹配玩家库（含免茶水玩家）。"""
+    started = time.monotonic()
+    _check_rate(actor.id)
+    mime = _validate_image(content)
+    winners_raw, losers_raw = _call_vision_model(
+        content,
+        mime,
+        system_prompt=MATCH_SYSTEM_PROMPT,
+        user_prompt=MATCH_USER_PROMPT,
+        parser=_parse_match_content,
+    )
+    if not winners_raw and not losers_raw:
+        raise AiResponseError("没有识别到对局战绩，请确认截图包含胜方和败方玩家列表")
+
+    warnings: list[str] = []
+    if len(winners_raw) > MATCH_TEAM_LIMIT:
+        warnings.append(f"胜方识别到 {len(winners_raw)} 人，仅保留前 {MATCH_TEAM_LIMIT} 名")
+        winners_raw = winners_raw[:MATCH_TEAM_LIMIT]
+    elif len(winners_raw) != MATCH_TEAM_LIMIT:
+        warnings.append(f"胜方仅识别到 {len(winners_raw)} 名玩家，请手动补齐至 5 人")
+
+    if len(losers_raw) > MATCH_TEAM_LIMIT:
+        warnings.append(f"败方识别到 {len(losers_raw)} 人，仅保留前 {MATCH_TEAM_LIMIT} 名")
+        losers_raw = losers_raw[:MATCH_TEAM_LIMIT]
+    elif len(losers_raw) != MATCH_TEAM_LIMIT:
+        warnings.append(f"败方仅识别到 {len(losers_raw)} 名玩家，请手动补齐至 5 人")
+
+    winner_items = match_players(session, actor, winners_raw)
+    loser_items = match_players(session, actor, losers_raw)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    logger.info(
+        "AI 战绩识别完成 merchant=%s user=%s win=%s loss=%s elapsed=%sms",
+        actor.merchant_id,
+        actor.id,
+        len(winner_items),
+        len(loser_items),
+        elapsed_ms,
+    )
+    return {
+        "model": settings.ai_model,
+        "winners": winner_items,
+        "losers": loser_items,
         "warnings": warnings,
         "elapsed_ms": elapsed_ms,
     }

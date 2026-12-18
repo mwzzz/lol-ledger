@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.deps import (
@@ -13,7 +13,14 @@ from app.deps import (
     get_write_db,
     require_admin,
 )
-from app.schemas import SessionCreateIn, SessionPreviewIn, SessionVoidIn
+from app.schemas import (
+    SessionCreateIn,
+    SessionPreviewIn,
+    SessionVoidIn,
+    SettleCreateIn,
+    SettlePreviewIn,
+)
+from app.services import session_images
 from app.services import sessions as session_service
 
 router = APIRouter(prefix="/sessions", tags=["场次"])
@@ -53,6 +60,36 @@ def preview(
     )
 
 
+@router.post("/settle/preview")
+def preview_settle(
+    payload: SettlePreviewIn,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return session_service.preview_settle_session(
+        session, actor.merchant_id, payload.winner_ids, payload.loser_ids
+    )
+
+
+@router.post("/settle", status_code=201)
+def create_settle(
+    payload: SettleCreateIn,
+    request: Request,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return session_service.create_settle_session(
+        session,
+        actor,
+        winner_ids=payload.winner_ids,
+        loser_ids=payload.loser_ids,
+        name=payload.name,
+        played_at=payload.played_at,
+        note=payload.note,
+        ip=client_ip(request),
+    )
+
+
 @router.get("/{session_id}")
 def get_session(
     session_id: int,
@@ -65,6 +102,32 @@ def get_session(
         actor.merchant_id,
         actor_id=actor.id,
         is_admin=actor.is_admin,
+    )
+
+
+@router.post("/{session_id}/match-image", status_code=201)
+def upload_match_image(
+    session_id: int,
+    file: UploadFile = File(...),
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    content = file.file.read(session_images.MAX_SESSION_IMAGE_BYTES + 1)
+    return session_images.save_match_image(session, actor, session_id, content)
+
+
+@router.get("/{session_id}/match-image")
+def get_match_image(
+    session_id: int,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> Response:
+    game = session_service.get_session_model(session, session_id, actor.merchant_id)
+    content, mime = session_images.read_match_image(game)
+    return Response(
+        content=content,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=86400"},
     )
 
 

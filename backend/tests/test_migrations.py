@@ -304,6 +304,33 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 statement,
                 flags=re.MULTILINE,
             )
+        if version < 29 and "CREATE TABLE IF NOT EXISTS sessions" in statement:
+            statement = re.sub(
+                r"^\s*match_image_(path|mime)\s+[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+        if version < 28 and "CREATE TABLE IF NOT EXISTS players" in statement:
+            statement = re.sub(
+                r"^\s*account_updated_(by|at)[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+        if version < 27 and ("workbench_tables" in statement or "ix_workbench_tables_merchant" in statement):
+            continue
+        if version < 27 and "CREATE TABLE IF NOT EXISTS sessions" in statement:
+            statement = re.sub(
+                r"^\s*(mode|settle_stake_cents)\s+[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+        if version < 27 and "CREATE TABLE IF NOT EXISTS session_players" in statement:
+            statement = re.sub(
+                r"^\s*(side|settle_cents|settle_ledger_id)\s+[^\n]*\n",
+                "",
+                statement,
+                flags=re.MULTILINE,
+            )
+        if version < 27 and "CREATE TABLE IF NOT EXISTS ledger" in statement:
+            statement = statement.replace(
+                ",\n                               'settle_win', 'settle_loss', 'settle_void_in', 'settle_void_out'",
+                "",
+            )
+            statement = statement.replace(", 'settle_win', 'settle_void_in'", "")
         if version < 26 and "CREATE TABLE IF NOT EXISTS players" in statement:
             statement = re.sub(
                 r"^\s*checkin_enrolled[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -1464,6 +1491,7 @@ def test_upgrade_v23_to_v24_adds_player_portal(tmp_path) -> None:
             assert _table_exists(path, "player_comment_likes")
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
+            assert _table_exists(path, "workbench_tables")
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
@@ -1495,6 +1523,7 @@ def test_upgrade_v24_to_v25_adds_checkin_tables(tmp_path) -> None:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
+            assert _table_exists(path, "workbench_tables")
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
@@ -1537,6 +1566,194 @@ def test_upgrade_v25_to_v26_adds_player_checkin_enrollment(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v26_to_v27_adds_settle_mode_and_workbench(tmp_path) -> None:
+    """v26 → v27：扩展 sessions/session_players/ledger 并新增 workbench_tables，保留历史流水且幂等。"""
+    path = tmp_path / "v26.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(26)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '测试商家', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'boss', 'h', '店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, 'P1', 5000, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO ledger (id, merchant_id, player_id, reason, amount_cents,"
+            " balance_before_cents, balance_after_cents, deposit_after_cents, operator_id, created_at)"
+            " VALUES (1, 1, 1, 'add_deposit', 5000, 0, 5000, 5000, 1, ?)",
+            (STAMP,),
+        )
+        conn.execute("PRAGMA user_version = 26")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            sess_cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            sp_cols = {row[1] for row in conn.execute("PRAGMA table_info(session_players)").fetchall()}
+            assert "mode" in sess_cols
+            assert "settle_stake_cents" in sess_cols
+            assert {"side", "settle_cents", "settle_ledger_id"} <= sp_cols
+            assert _table_exists(path, "workbench_tables")
+            row = conn.execute(
+                "SELECT reason, amount_cents, deposit_after_cents FROM ledger WHERE id = 1"
+            ).fetchone()
+            assert row == ("add_deposit", 5000, 5000)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v27-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v27-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v27_to_v28_adds_account_maintainer_and_backfills(tmp_path) -> None:
+    """v27 → v28：players 新增段位维护人与时间列，按审计记录与创建人回填历史已填段位玩家且幂等。"""
+    path = tmp_path / "v27.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(27)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '测试商家', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'boss', 'h', '店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (2, 1, 'boss2', 'h', '二店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        # P1 有审计记录（user_id=2 修改）；P2 无审计记录回退为 creator_id=1；P3 无段位不回填
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, account, deposit_cents, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, 'P1', '钻石中单', 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, account, deposit_cents, creator_id, created_at, updated_at)"
+            " VALUES (2, 1, 'P2', '翡翠打野', 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, account, deposit_cents, creator_id, created_at, updated_at)"
+            " VALUES (3, 1, 'P3', '', 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO audit_logs (merchant_id, user_id, action, target_type, target_id, detail, ip, created_at)"
+            " VALUES (1, 2, 'update_player', 'player', '1', '修改玩家 P1', '', '2026-11-02T12:00:00+08:00')"
+        )
+        conn.execute("PRAGMA user_version = 27")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()}
+            assert {"account_updated_by", "account_updated_at"} <= cols
+            rows = conn.execute(
+                "SELECT id, account_updated_by, account_updated_at FROM players ORDER BY id"
+            ).fetchall()
+            assert rows == [
+                (1, 2, "2026-11-02T12:00:00+08:00"),
+                (2, 1, STAMP),
+                (3, None, None),
+            ]
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v28-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v28-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v28_to_v29_adds_session_match_image(tmp_path) -> None:
+    """v28 → v29：sessions 新增战绩图路径与 MIME 列，历史场次保留且迁移幂等。"""
+    path = tmp_path / "v28.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(28)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '测试商家', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'boss', 'h', '店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO sessions (id, merchant_id, name, played_at, tea_fee_cents, operator_id, player_count, created_at)"
+            " VALUES (1, 1, '第 1 场', ?, 200, 1, 10, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 28")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            sess_cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            assert {"match_image_path", "match_image_mime"} <= sess_cols
+            row = conn.execute(
+                "SELECT name, match_image_path, match_image_mime FROM sessions WHERE id = 1"
+            ).fetchone()
+            assert row == ("第 1 场", None, None)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v29-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v29-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1562,11 +1779,19 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert "portal_code" in player_columns
             assert "checkin_enrolled" in player_columns
             assert "checkin_enrolled_on" in player_columns
+            assert "account_updated_by" in player_columns
+            assert "account_updated_at" in player_columns
+            sess_columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            assert "match_image_path" in sess_columns
+            assert "match_image_mime" in sess_columns
             assert _table_exists(path, "cash_handovers")
             assert _table_exists(path, "player_comments")
             assert _table_exists(path, "player_comment_likes")
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
+            assert _table_exists(path, "workbench_tables")
             assert _table_exists(path, "dividend_settlements")
             assert _table_exists(path, "dividend_settlement_batches")
             assert _table_exists(path, "queue_entries")

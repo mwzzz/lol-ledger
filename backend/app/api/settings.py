@@ -39,6 +39,8 @@ def update_settings(
         dividend_fixed_cents=payload.dividend_fixed_cents,
         shop_name=payload.shop_name,
         player_portal_enabled=payload.player_portal_enabled,
+        settle_mode_enabled=payload.settle_mode_enabled,
+        settle_stake_cents=payload.settle_stake_cents,
         ip=client_ip(request),
     )
 
