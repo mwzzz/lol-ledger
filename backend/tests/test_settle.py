@@ -1023,3 +1023,239 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     assert p8_restored["bonus_cents"] == 100
     assert p8_restored["games_played"] == 2
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+
+def test_settle_skip_tea_mode_math_stats_void_restore(
+    client, admin_headers, staff_headers
+) -> None:
+    """仅清包（skip_tea=True）：1V1~5V5 不要求满 10 人、全员 0 茶水、不扣赠金、不加局数/分红/签到，且发薪窗口不锁撤回/恢复。"""
+    gz = create_user_direct("gz_skip_tea", role="admin", can_pay_salary=True)
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={"enabled": True, "reward_operator_id": gz["id"]},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    players = _create_10_players(client, admin_headers, "纯清包")
+
+    # 1. 参数校验：不允许胜负人数不等，也不允许传 tea_only_ids
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:3]],
+                "loser_ids": [p["id"] for p in players[3:7]],
+                "skip_tea": True,
+            },
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:3]],
+                "loser_ids": [p["id"] for p in players[3:6]],
+                "tea_only_ids": [players[6]["id"], players[7]["id"]],
+                "skip_tea": True,
+            },
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+
+    # 2. 准备：p0 普通+报名签到+¥2赠金，p1 专属茶水 ¥1，p2 免茶水名单；均参与 3V3 纯清包
+    p0, p1, p2 = players[0], players[1], players[2]
+    assert (
+        client.patch(
+            f"/api/v1/players/{p0['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/players/{p0['id']}/bonus",
+            json={"amount_cents": 200, "note": "不该被扣的赠金"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.patch(
+            f"/api/v1/players/{p1['id']}",
+            json={"custom_tea_cents": 100},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": p2["game_id"]},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    w3 = [p["id"] for p in players[:3]]
+    l3 = [p["id"] for p in players[3:6]]
+
+    # 3. 预览：3V3 共 6 人合法；全员 tea_fee_cents=0、bonus_deduct=0、net=±3000
+    pv = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={"winner_ids": w3, "loser_ids": l3, "skip_tea": True},
+        headers=staff_headers,
+    )
+    assert pv.status_code == 200, pv.text
+    pvj = pv.json()
+    assert pvj["skip_tea"] is True
+    assert pvj["tea_total_cents"] == 0
+    assert pvj["bonus_deduct_total_cents"] == 0
+    assert all(
+        not row["custom_tea"] and not row["tea_free"]
+        for row in pvj["winners"] + pvj["losers"]
+    )
+    assert all(row["tea_fee_cents"] == 0 and row["net_cents"] == 3000 for row in pvj["winners"])
+    assert all(row["tea_fee_cents"] == 0 and row["net_cents"] == -3000 for row in pvj["losers"])
+
+    # 4. 提交：不传 name 自动编号为「纯清包#1」
+    res = client.post(
+        "/api/v1/sessions/settle",
+        json={"winner_ids": w3, "loser_ids": l3, "skip_tea": True},
+        headers=staff_headers,
+    )
+    assert res.status_code == 201, res.text
+    sess = res.json()
+    sid = sess["id"]
+    assert sess["skip_tea"] is True
+    assert sess["name"].endswith(" 纯清包#1")
+    assert sess["player_count"] == 6
+    assert sess["tea_total_cents"] == 0
+
+    for wp in players[:3]:
+        row = client.get(f"/api/v1/players/{wp['id']}", headers=admin_headers).json()
+        assert row["deposit_cents"] == 13000
+        assert row["games_played"] == 0
+    for lp in players[3:6]:
+        row = client.get(f"/api/v1/players/{lp['id']}", headers=admin_headers).json()
+        assert row["deposit_cents"] == 7000
+        assert row["games_played"] == 0
+    p0_after = client.get(f"/api/v1/players/{p0['id']}", headers=admin_headers).json()
+    assert p0_after["bonus_cents"] == 200
+    p0_ledger = client.get(f"/api/v1/players/{p0['id']}/ledger", headers=admin_headers).json()["items"]
+    p0_sid_rows = [i for i in p0_ledger if (i.get("session") or {}).get("id") == sid]
+    assert [i["reason"] for i in p0_sid_rows] == ["settle_win"]
+    assert all(i["bonus_amount_cents"] == 0 for i in p0_sid_rows)
+
+    # 5. 看板/分红（含 fixed 按局模式）/签到均不统计 skip_tea 场次
+    today = date.today().isoformat()
+    sm = client.get(
+        f"/api/v1/summary/operators?date_from={today}&date_to={today}",
+        headers=admin_headers,
+    ).json()
+    assert sm["totals"]["session_count"] == 0
+    assert sm["totals"]["tea_cents"] == 0
+    assert sm["totals"]["dividend_cents"] == 0
+
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"dividend_mode": "fixed", "dividend_fixed_cents": 500},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    dv = client.get(
+        f"/api/v1/reports/dividends/preview?date_from={today}&date_to={today}",
+        headers=admin_headers,
+    ).json()
+    assert dv["totals"]["session_count"] == 0
+    assert dv["totals"]["pending_dividend_cents"] == 0
+
+    ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
+    p0_ck = next(r for r in ov["leaderboard"] if r["player_id"] == p0["id"])
+    assert p0_ck["checked_in_today"] is False
+    assert p0_ck["current_streak"] == 0
+
+    # 6. 再开一局普通「开一局」并由店员结一次工资，验证普通局被发薪锁撤回而 skip_tea 局不受影响
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"dividend_mode": "percent", "dividend_rate_percent": 50},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    normal_sess = client.post(
+        "/api/v1/sessions",
+        json={"player_ids": [players[6]["id"], players[7]["id"]], "tea_fee_cents": 300},
+        headers=staff_headers,
+    )
+    assert normal_sess.status_code == 201
+    normal_sid = normal_sess.json()["id"]
+
+    users = client.get("/api/v1/users", headers=admin_headers).json()
+    xiaomei = next(u for u in users if u["username"] == "xiaomei")
+    salary_player = new_player(client, admin_headers, "小美工资号#888")
+    assert (
+        client.post(
+            "/api/v1/salary/bind",
+            json={"user_id": xiaomei["id"], "player_id": salary_player["id"]},
+            headers=gz["headers"],
+        ).status_code
+        == 200
+    )
+    pay_res = client.post(
+        "/api/v1/salary/pay",
+        json={
+            "date_from": f"{today}T00:00:00",
+            "date_to": f"{today}T23:59:59",
+            "user_ids": [xiaomei["id"]],
+        },
+        headers=gz["headers"],
+    )
+    assert pay_res.status_code == 201, pay_res.text
+
+    recs = client.get("/api/v1/records/sessions", headers=staff_headers).json()["items"]
+    skip_rec = next(r for r in recs if r["id"] == sid)
+    normal_rec = next(r for r in recs if r["id"] == normal_sid)
+    assert skip_rec["skip_tea"] is True
+    assert skip_rec["voidable"] is True
+    assert normal_rec["voidable"] is False
+
+    # 7. 撤回与管理员恢复纯清包场次，账目严格闭环
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sid}/void",
+            json={"note": "撤回纯清包"},
+            headers=staff_headers,
+        ).status_code
+        == 200
+    )
+    for idx in range(6):
+        row = client.get(f"/api/v1/players/{players[idx]['id']}", headers=admin_headers).json()
+        assert row["deposit_cents"] == 10000
+        assert row["games_played"] == 0
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sid}/restore",
+            json={"note": "恢复纯清包"},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    for wp in players[:3]:
+        assert client.get(f"/api/v1/players/{wp['id']}", headers=admin_headers).json()["deposit_cents"] == 13000
+    for lp in players[3:6]:
+        assert client.get(f"/api/v1/players/{lp['id']}", headers=admin_headers).json()["deposit_cents"] == 7000
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True

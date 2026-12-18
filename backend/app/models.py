@@ -127,6 +127,7 @@ class GameSession(Base):
     tea_fee_cents: Mapped[int] = mapped_column(Integer, default=0)
     mode: Mapped[str] = mapped_column(String(16), default="normal")
     settle_stake_cents: Mapped[int] = mapped_column(Integer, default=0)
+    skip_tea: Mapped[bool] = mapped_column(Boolean, default=False)
     match_image_path: Mapped[str | None] = mapped_column(String(200), nullable=True)
     match_image_mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
     note: Mapped[str] = mapped_column(String(200), default="")

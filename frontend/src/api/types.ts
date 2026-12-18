@@ -256,6 +256,7 @@ export interface SessionRow {
   played_at: string
   mode?: 'normal' | 'settle'
   settle_stake_cents?: number
+  skip_tea?: boolean
   has_match_image?: boolean
   match_image_expired?: boolean
   tea_fee_cents: number
@@ -919,6 +920,7 @@ export interface SettlePreviewItem {
 export interface SettlePreviewPayload {
   stake_cents: number
   tea_fee_cents: number
+  skip_tea?: boolean
   winners: SettlePreviewItem[]
   losers: SettlePreviewItem[]
   tea_only: SettlePreviewItem[]

@@ -308,6 +308,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"^\s*match_image_(path|mime)\s+[^\n]*\n", "", statement, flags=re.MULTILINE
             )
+        if version < 32 and "CREATE TABLE IF NOT EXISTS sessions" in statement:
+            statement = re.sub(
+                r"^\s*skip_tea[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 28 and "CREATE TABLE IF NOT EXISTS players" in statement:
             statement = re.sub(
                 r"^\s*account_updated_(by|at)[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -1849,6 +1853,55 @@ def test_upgrade_v30_to_v31_backfills_gongzi_hide_in_dashboard(tmp_path) -> None
         dbmod.dispose()
 
 
+def test_upgrade_v31_to_v32_adds_session_skip_tea(tmp_path) -> None:
+    """v31 → v32：sessions 新增 skip_tea 列，存量场次默认 0，且重复执行幂等。"""
+    path = tmp_path / "v31.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(31)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'meitian', 'h', '每天', 'admin', 1, 0, 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO sessions (id, merchant_id, name, played_at, tea_fee_cents, mode, settle_stake_cents, note, operator_id, player_count, created_at)"
+            " VALUES (1, 1, '第1局', ?, 300, 'settle', 3000, '', 1, 10, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 31")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            sess_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            assert "skip_tea" in sess_cols
+            assert conn.execute("SELECT skip_tea FROM sessions WHERE id = 1").fetchone()[0] == 0
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v32-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v32-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1882,6 +1935,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             }
             assert "match_image_path" in sess_columns
             assert "match_image_mime" in sess_columns
+            assert "skip_tea" in sess_columns
             assert _table_exists(path, "cash_handovers")
             assert _table_exists(path, "player_comments")
             assert _table_exists(path, "player_comment_likes")

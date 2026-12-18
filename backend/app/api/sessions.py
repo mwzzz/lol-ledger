@@ -72,6 +72,7 @@ def preview_settle(
         payload.winner_ids,
         payload.loser_ids,
         payload.tea_only_ids,
+        skip_tea=payload.skip_tea,
     )
 
 
@@ -88,6 +89,7 @@ def create_settle(
         winner_ids=payload.winner_ids,
         loser_ids=payload.loser_ids,
         tea_only_ids=payload.tea_only_ids,
+        skip_tea=payload.skip_tea,
         name=payload.name,
         played_at=payload.played_at,
         note=payload.note,

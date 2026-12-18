@@ -4,10 +4,24 @@
       <div class="sw-head-left">
         <h2 class="sw-title">记账清包工作台</h2>
         <span class="sw-pill">单局本金 ¥{{ formatCents(stakeCents) }}</span>
-        <span class="sw-pill muted">默认茶水 ¥{{ formatCents(teaCents) }}/人</span>
+        <span v-if="skipTea" class="sw-pill warn">纯清包模式 · 不扣茶水 / 不计局数</span>
+        <span v-else class="sw-pill muted">默认茶水 ¥{{ formatCents(teaCents) }}/人</span>
       </div>
       <div class="sw-head-actions">
-        <el-button type="primary" size="small" @click="openGlobalMatchSettle">
+        <el-tooltip
+          content="适合先点「开一局」扣过茶水的习惯（按个人记住偏好）：开启后全员不扣任何茶水、不增加局数，只划转 ±本金"
+          placement="top"
+        >
+          <div class="sw-skip-switch">
+            <el-switch
+              v-model="skipTea"
+              size="small"
+              active-text="仅清包(不扣茶)"
+              :style="{ '--el-switch-on-color': '#e6a23c' }"
+            />
+          </div>
+        </el-tooltip>
+        <el-button :type="skipTea ? 'warning' : 'primary'" size="small" @click="openGlobalMatchSettle">
           <el-icon><MagicStick /></el-icon>
           战绩图一键清包
         </el-button>
@@ -26,6 +40,11 @@
     </header>
 
     <div v-show="!collapsed" v-loading="loading" class="sw-body">
+      <div v-if="skipTea" class="sw-skip-banner">
+        <span>
+          当前为<b>「仅清包（不扣茶水）」</b>模式：全员 0 茶水（含专属茶水）、不增加玩家局数与看板场次，只做 ±¥{{ formatCents(stakeCents) }} 清包划账，请确认已通过【开一局】扣过茶水！
+        </span>
+      </div>
       <!-- 多房间切换条 -->
       <div class="sw-tabs-bar">
         <div class="sw-tabs">
@@ -101,14 +120,18 @@
               class="sw-seat-pkg"
               :class="{ 'is-active': teaOnlySet.has(player.id) }"
               :title="
-                teaOnlySet.has(player.id)
-                  ? '取消发包，恢复参与清包'
-                  : '标为发包（只扣茶水，不参与清包）'
+                skipTea
+                  ? teaOnlySet.has(player.id)
+                    ? '取消跳过，恢复参与本局清包'
+                    : '标为发包/跳过：本局不参与清包划账'
+                  : teaOnlySet.has(player.id)
+                    ? '取消发包，恢复参与清包'
+                    : '标为发包（只扣茶水，不参与清包）'
               "
               :disabled="savingTable"
               @click.stop="toggleTeaOnly(player.id)"
             >
-              {{ teaOnlySet.has(player.id) ? '发包' : '包' }}
+              {{ teaOnlySet.has(player.id) ? (skipTea ? '跳过' : '发包') : '包' }}
             </button>
             <button
               type="button"
@@ -123,7 +146,9 @@
 
           <div class="sw-seat-top">
             <span class="sw-seat-name" :title="player.game_id">{{ player.game_id }}</span>
-            <span v-if="teaOnlySet.has(player.id)" class="sw-side-tag tea">发包</span>
+            <span v-if="teaOnlySet.has(player.id)" class="sw-side-tag tea">
+              {{ skipTea ? '不参与' : '发包' }}
+            </span>
             <span v-else-if="winnerSet.has(player.id)" class="sw-side-tag win">胜方</span>
             <span v-else-if="isReadySettle" class="sw-side-tag loss">败方</span>
           </div>
@@ -175,7 +200,7 @@
           </span>
           <template v-if="teaOnlyIds.length > 0">
             <span class="muted small">
-              （记账 {{ settlePlayers.length }} + 发包 {{ teaOnlyIds.length }}）
+              （记账 {{ settlePlayers.length }} + {{ skipTea ? '跳过' : '发包' }} {{ teaOnlyIds.length }}）
             </span>
           </template>
           <span class="sep">·</span>
@@ -185,20 +210,27 @@
               isEvenSettle ? targetWinCount : '-'
             }}
           </span>
-          <span v-if="!isFullRoom" class="muted small">
+          <span v-if="!skipTea && !isFullRoom" class="muted small">
             （还差 {{ 10 - activePlayers.length }} 人，凑满 10 人后即可勾选胜方一键清包）
+          </span>
+          <span v-else-if="skipTea && settlePlayers.length < 2" class="muted small">
+            （纯清包至少需 2 名偶数记账玩家 1V1）
           </span>
           <span v-else-if="settlePlayers.length < 2" class="muted small">
             （至少保留 2 名记账玩家，若全员发包请走顶部「开一局」）
           </span>
           <span v-else-if="!isEvenSettle" class="muted small">
-            （发包人数需为偶数，请再标 1 人或取消 1 人发包）
+            {{
+              skipTea
+                ? '（纯清包记账人数需为偶数 2/4/6/8/10，请增减 1 人或标「包」跳过）'
+                : '（发包人数需为偶数，请再标 1 人或取消 1 人发包）'
+            }}
           </span>
           <span v-else-if="winnerIds.length < targetWinCount" class="muted small">
             （请点选 <b>{{ targetWinCount }} 名胜方</b>，其余 {{ targetWinCount }} 人自动记为败方）
           </span>
           <span v-else class="win-ok small">
-            已就绪（{{ scaleLabel }}）：可一键清包结算，清包后继续保留这 10 位玩家在房内
+            已就绪（{{ scaleLabel }}）：可一键清包结算，清包后继续保留房内玩家
           </span>
         </div>
 
@@ -211,7 +243,7 @@
             清空标记
           </el-button>
           <el-button
-            type="primary"
+            :type="skipTea ? 'warning' : 'primary'"
             size="small"
             :disabled="!isReadySettle || savingTable"
             @click="settleOpen = true"
@@ -242,7 +274,8 @@
       v-model="settleOpen"
       :winner-ids="winnerIds"
       :loser-ids="loserIds"
-      :tea-only-ids="teaOnlyIds"
+      :tea-only-ids="skipTea ? [] : teaOnlyIds"
+      :skip-tea="skipTea"
       @settled="onTableSettled"
     />
 
@@ -250,6 +283,7 @@
     <MatchSettleDialog
       v-model="matchDialogOpen"
       :active-table-name="activeTable?.name || ''"
+      :skip-tea="skipTea"
       @settled="onGlobalMatchSettled"
     />
   </section>
@@ -258,7 +292,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, MagicStick, MoreFilled, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { workbenchApi } from '@/api'
 import type { PlayerOption, PlayerRow, SessionRow, WorkbenchPlayer, WorkbenchTable } from '@/api/types'
@@ -266,9 +300,11 @@ import AiPlayerRecognition from '@/components/batches/AiPlayerRecognition.vue'
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import MatchSettleDialog from '@/components/workbench/MatchSettleDialog.vue'
 import SettleDialog from '@/components/workbench/SettleDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import { formatCents, formatChange } from '@/utils/money'
 
 const COLLAPSE_KEY = 'lol_settle_workbench_collapsed'
+const SKIP_TEA_PREFIX = 'lol_settle_skip_tea_'
 
 const props = defineProps<{
   stakeCents: number
@@ -279,8 +315,21 @@ const emit = defineEmits<{
   (event: 'settled'): void
 }>()
 
+const auth = useAuthStore()
+const skipTeaStorageKey = computed(
+  () => `${SKIP_TEA_PREFIX}${auth.user?.username || 'default'}`,
+)
+function readSkipTeaPref(): boolean {
+  try {
+    return localStorage.getItem(skipTeaStorageKey.value) === '1'
+  } catch {
+    return false
+  }
+}
+
 const loading = ref(false)
 const savingTable = ref(false)
+const skipTea = ref(readSkipTeaPref())
 const tables = ref<WorkbenchTable[]>([])
 const activeTableId = ref<number | null>(null)
 const winnerIds = ref<number[]>([])
@@ -304,7 +353,10 @@ const settlePlayers = computed(() =>
   activePlayers.value.filter((p) => !teaOnlySet.value.has(p.id)),
 )
 const isEvenSettle = computed(
-  () => isFullRoom.value && settlePlayers.value.length >= 2 && settlePlayers.value.length % 2 === 0,
+  () =>
+    (skipTea.value || isFullRoom.value) &&
+    settlePlayers.value.length >= 2 &&
+    settlePlayers.value.length % 2 === 0,
 )
 const targetWinCount = computed(() =>
   isEvenSettle.value ? settlePlayers.value.length / 2 : 0,
@@ -320,11 +372,26 @@ const scaleLabel = computed(() => {
   if (!isEvenSettle.value) return ''
   const n = targetWinCount.value
   const t = teaOnlyIds.value.length
+  if (skipTea.value) {
+    return `${n}V${n} · 不扣茶`
+  }
   return t > 0 ? `${n}V${n} + ${t}发包` : `${n}V${n}`
 })
-const settleButtonLabel = computed(() =>
-  scaleLabel.value ? `一键清包（${scaleLabel.value}）` : '一键清包',
-)
+const settleButtonLabel = computed(() => {
+  if (skipTea.value) {
+    return scaleLabel.value ? `纯清包（${scaleLabel.value}）` : '纯清包（不扣茶水）'
+  }
+  return scaleLabel.value ? `一键清包（${scaleLabel.value}）` : '一键清包'
+})
+
+watch(skipTea, (val) => {
+  try {
+    localStorage.setItem(skipTeaStorageKey.value, val ? '1' : '0')
+  } catch {
+    // ignore
+  }
+  reconcileWinners()
+})
 
 function toggleCollapsed() {
   collapsed.value = !collapsed.value
@@ -577,22 +644,28 @@ function toggleTeaOnly(playerId: number) {
 
 function toggleWinner(playerId: number) {
   if (teaOnlySet.value.has(playerId)) {
-    ElMessage.info('该玩家已标为「发包（只扣茶水）」，点右上角「发包」可切回记账')
+    ElMessage.info(
+      skipTea.value
+        ? '该玩家已标为「跳过」，点右上角「跳过」可切回清包'
+        : '该玩家已标为「发包（只扣茶水）」，点右上角「发包」可切回记账',
+    )
     return
   }
   if (winnerSet.value.has(playerId)) {
     winnerIds.value = winnerIds.value.filter((id) => id !== playerId)
     return
   }
-  if (!isFullRoom.value) {
+  if (!skipTea.value && !isFullRoom.value) {
     ElMessage.info(`房间需凑满 10 人后再选择胜方（当前 ${activePlayers.value.length}/10 人）`)
     return
   }
   if (!isEvenSettle.value) {
     ElMessage.info(
       settlePlayers.value.length < 2
-        ? '至少需要保留 2 名记账玩家（1V1），若全员发包请走顶部「开一局」'
-        : '发包人数需为偶数（0/2/4/6/8 人），请再标 1 人或取消 1 人发包后再选胜方',
+        ? '至少需要保留 2 名记账玩家（1V1）'
+        : skipTea.value
+          ? '纯清包参与记账人数需为偶数（2/4/6/8/10），请增减 1 人或标「包」跳过'
+          : '发包人数需为偶数（0/2/4/6/8 人），请再标 1 人或取消 1 人发包后再选胜方',
     )
     return
   }
@@ -612,12 +685,14 @@ function seatClasses(playerId: number) {
 
 function previewNetText(player: WorkbenchPlayer): string {
   if (teaOnlySet.value.has(player.id)) {
+    if (skipTea.value) return '不参与'
     return player.effective_tea_cents === 0
       ? '免茶 ¥0'
       : formatChange(-player.effective_tea_cents)
   }
   const isWin = winnerSet.value.has(player.id)
-  const net = (isWin ? props.stakeCents : -props.stakeCents) - player.effective_tea_cents
+  const teaDeduction = skipTea.value ? 0 : player.effective_tea_cents
+  const net = (isWin ? props.stakeCents : -props.stakeCents) - teaDeduction
   return formatChange(net)
 }
 
@@ -632,7 +707,12 @@ async function onTableSettled() {
 }
 
 async function onGlobalMatchSettled(_session: SessionRow, syncPlayerIds?: number[]) {
-  if (syncPlayerIds && syncPlayerIds.length === 10 && activeTable.value) {
+  const canSync =
+    syncPlayerIds &&
+    (skipTea.value
+      ? syncPlayerIds.length >= 2 && syncPlayerIds.length <= 10
+      : syncPlayerIds.length === 10)
+  if (canSync && activeTable.value) {
     clearMarks()
     await updateActivePlayers(syncPlayerIds)
   } else {
@@ -686,6 +766,31 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.sw-pill.warn {
+  background: rgba(230, 162, 60, 0.16);
+  border-color: rgba(230, 162, 60, 0.55);
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+
+.sw-skip-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+}
+
+.sw-skip-banner {
+  padding: 8px 12px;
+  border-radius: var(--app-radius-md);
+  background: rgba(230, 162, 60, 0.14);
+  border: 1px solid rgba(230, 162, 60, 0.48);
+  color: var(--el-color-warning-dark-2, #b88230);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .sw-head-actions {

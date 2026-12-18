@@ -82,6 +82,7 @@ def _pending_sessions(
             .where(
                 GameSession.merchant_id == merchant_id,
                 GameSession.voided_at.is_(None),
+                GameSession.skip_tea.is_(False),
                 GameSession.played_at >= start,
                 GameSession.played_at <= end,
                 GameSession.id.not_in(claimed),

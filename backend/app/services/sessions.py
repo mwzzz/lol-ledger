@@ -56,12 +56,30 @@ def default_name(session: Session, played_at: str, merchant_id: int) -> str:
             .select_from(GameSession)
             .where(
                 GameSession.merchant_id == merchant_id,
+                GameSession.skip_tea.is_(False),
                 GameSession.played_at.startswith(moment.date().isoformat()),
             )
         )
         or 0
     )
     return f"{moment.month}月{moment.day}日 第{index + 1}局"
+
+
+def default_settle_only_name(session: Session, played_at: str, merchant_id: int) -> str:
+    moment = parse_text(played_at)
+    index = int(
+        session.scalar(
+            select(func.count())
+            .select_from(GameSession)
+            .where(
+                GameSession.merchant_id == merchant_id,
+                GameSession.skip_tea.is_(True),
+                GameSession.played_at.startswith(moment.date().isoformat()),
+            )
+        )
+        or 0
+    )
+    return f"{moment.month}月{moment.day}日 纯清包#{index + 1}"
 
 
 def _unique_ids(player_ids: list[int]) -> list[int]:
@@ -283,11 +301,13 @@ def _validate_settle_sides(
     winner_ids: list[int],
     loser_ids: list[int],
     tea_only_ids: list[int] | None = None,
+    *,
+    skip_tea: bool = False,
 ) -> tuple[int, int, list[Player], list[Player], list[Player]]:
     if not options.settle_mode_enabled(session, merchant_id):
         raise AppError("本店尚未开启记账清包模式，请先在设置中启用")
     stake_cents = options.settle_stake_cents(session, merchant_id)
-    tea_fee_cents = options.last_tea_cents(session, merchant_id)
+    tea_fee_cents = 0 if skip_tea else options.last_tea_cents(session, merchant_id)
 
     raw_tea_only = list(tea_only_ids or [])
     w_ids = _unique_ids(winner_ids)
@@ -302,13 +322,15 @@ def _validate_settle_sides(
     w_set, l_set, t_set = set(w_ids), set(l_ids), set(t_ids)
     if (w_set & l_set) or (w_set & t_set) or (l_set & t_set):
         raise AppError("同一位玩家不能重复出现在多个阵营或发包名单中")
+    if skip_tea and t_ids:
+        raise AppError("纯清包（不扣茶水）模式下无需加入「发包·只扣茶水」玩家，直接移出即可")
     if len(w_ids) < 1 or len(l_ids) < 1:
         raise AppError("清包局至少需要 1 名胜方和 1 名败方")
     if len(w_ids) != len(l_ids):
         raise AppError("清包局胜方和败方人数必须相等（1V1 ~ 5V5）")
     if len(w_ids) > SETTLE_MAX_TEAM_SIZE:
         raise AppError(f"清包局每侧最多 {SETTLE_MAX_TEAM_SIZE} 名玩家")
-    if len(w_ids) + len(l_ids) + len(t_ids) != SETTLE_MAX_TOTAL_PLAYERS:
+    if not skip_tea and len(w_ids) + len(l_ids) + len(t_ids) != SETTLE_MAX_TOTAL_PLAYERS:
         raise AppError(
             f"清包局总人数必须恰好为 {SETTLE_MAX_TOTAL_PLAYERS} 人（含发包·只扣茶水玩家）"
         )
@@ -328,6 +350,8 @@ def _recent_duplicate_settle(
     winner_ids: list[int],
     loser_ids: list[int],
     tea_only_ids: list[int] | None = None,
+    *,
+    skip_tea: bool = False,
 ) -> str | None:
     cutoff = (now_cn() - timedelta(seconds=120)).isoformat(timespec="seconds")
     recent_games = list(
@@ -336,6 +360,7 @@ def _recent_duplicate_settle(
             .where(
                 GameSession.merchant_id == merchant_id,
                 GameSession.mode == "settle",
+                GameSession.skip_tea.is_(bool(skip_tea)),
                 GameSession.voided_at.is_(None),
                 GameSession.created_at >= cutoff,
             )
@@ -368,19 +393,24 @@ def preview_settle_session(
     winner_ids: list[int],
     loser_ids: list[int],
     tea_only_ids: list[int] | None = None,
+    *,
+    skip_tea: bool = False,
 ) -> dict:
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids, tea_only_ids
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
     )
     low, high = options.thresholds(session, merchant_id)
     tea_free = tea_free_name_keys(session, merchant_id)
 
     def build_item(player: Player, side: str) -> dict:
-        is_exempt = base_name(player.game_id) in tea_free
-        if is_exempt:
-            player_tea, is_custom = 0, False
+        if skip_tea:
+            is_exempt, player_tea, is_custom = False, 0, False
         else:
-            player_tea, is_custom = _effective_tea_cents(player, tea_fee_cents)
+            is_exempt = base_name(player.game_id) in tea_free
+            if is_exempt:
+                player_tea, is_custom = 0, False
+            else:
+                player_tea, is_custom = _effective_tea_cents(player, tea_fee_cents)
         deposit_before = int(player.deposit_cents)
         bonus_before = int(player.bonus_cents)
         before_total = deposit_before + bonus_before
@@ -423,11 +453,12 @@ def preview_settle_session(
     all_items = [*winner_items, *loser_items, *tea_only_items]
     negative = [item for item in all_items if item["negative"]]
     dup_name = _recent_duplicate_settle(
-        session, merchant_id, winner_ids, loser_ids, tea_only_ids
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
     )
     return {
         "stake_cents": stake_cents,
         "tea_fee_cents": tea_fee_cents,
+        "skip_tea": bool(skip_tea),
         "winners": winner_items,
         "losers": loser_items,
         "tea_only": tea_only_items,
@@ -441,20 +472,31 @@ def preview_settle_session(
 
 
 def _settle_note(
-    side: str, stake_cents: int, player_tea: int, is_exempt: bool, extra_note: str
+    side: str,
+    stake_cents: int,
+    player_tea: int,
+    is_exempt: bool,
+    extra_note: str,
+    *,
+    skip_tea: bool = False,
 ) -> str:
-    tea_desc = "免茶水" if is_exempt else f"茶水-{_yuan_compact(player_tea)}"
-    if side in ("", "tea_only"):
-        summary = f"清包·发包（{tea_desc}，不清包）"
-    else:
+    if skip_tea:
         sign_side = "胜+" if side == "win" else "负-"
-        net_cents = (stake_cents if side == "win" else -stake_cents) - player_tea
-        net_prefix = "+" if net_cents >= 0 else "-"
-        prefix = "清包·胜" if side == "win" else "清包·负"
-        summary = (
-            f"{prefix}（{sign_side}{_yuan_compact(stake_cents)}，"
-            f"{tea_desc}，净{net_prefix}{_yuan_compact(abs(net_cents))}）"
-        )
+        prefix = "纯清包·胜" if side == "win" else "纯清包·负"
+        summary = f"{prefix}（{sign_side}{_yuan_compact(stake_cents)}，不扣茶水）"
+    else:
+        tea_desc = "免茶水" if is_exempt else f"茶水-{_yuan_compact(player_tea)}"
+        if side in ("", "tea_only"):
+            summary = f"清包·发包（{tea_desc}，不清包）"
+        else:
+            sign_side = "胜+" if side == "win" else "负-"
+            net_cents = (stake_cents if side == "win" else -stake_cents) - player_tea
+            net_prefix = "+" if net_cents >= 0 else "-"
+            prefix = "清包·胜" if side == "win" else "清包·负"
+            summary = (
+                f"{prefix}（{sign_side}{_yuan_compact(stake_cents)}，"
+                f"{tea_desc}，净{net_prefix}{_yuan_compact(abs(net_cents))}）"
+            )
     if extra_note:
         return f"{summary} {extra_note}"[:200]
     return summary[:200]
@@ -467,15 +509,16 @@ def create_settle_session(
     winner_ids: list[int],
     loser_ids: list[int],
     tea_only_ids: list[int] | None = None,
+    skip_tea: bool = False,
     name: str = "",
     played_at: str | None = None,
     note: str = "",
     ip: str = "",
 ) -> dict:
-    """记账清包模式满 10 人（1V1~5V5 + 偶数发包）一次性结算：先按每人茶水扣费（免茶水 0 元仍保留局数+1），再对胜负双方做 ±stake 零和划账；发包玩家仅扣茶水不划转本金。"""
+    """记账清包模式结算：默认扣茶水并计局数；skip_tea=True 时仅划转 ±stake，全员 0 茶水且不增加局数/看板场次/分红。"""
     merchant_id = actor.merchant_id
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids, tea_only_ids
+        session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
     )
     try:
         moment = normalize_played_at(played_at)
@@ -486,11 +529,14 @@ def create_settle_session(
     plan_rows: list[tuple[int, int, str, int, bool]] = []
     for side, group in (("win", winners), ("loss", losers), ("", tea_only)):
         for player in group:
-            is_exempt = base_name(player.game_id) in tea_free
-            if is_exempt:
-                player_tea = 0
+            if skip_tea:
+                is_exempt, player_tea = False, 0
             else:
-                player_tea, _ = _effective_tea_cents(player, tea_fee_cents)
+                is_exempt = base_name(player.game_id) in tea_free
+                if is_exempt:
+                    player_tea = 0
+                else:
+                    player_tea, _ = _effective_tea_cents(player, tea_fee_cents)
             if side == "win":
                 settle_delta = stake_cents
             elif side == "loss":
@@ -499,7 +545,12 @@ def create_settle_session(
                 settle_delta = 0
             plan_rows.append((int(player.id), player_tea, side, settle_delta, is_exempt))
 
-    title = clean_text(name, "场次名称", 64) or default_name(session, moment, merchant_id)
+    default_title = (
+        default_settle_only_name(session, moment, merchant_id)
+        if skip_tea
+        else default_name(session, moment, merchant_id)
+    )
+    title = clean_text(name, "场次名称", 64) or default_title
     note_text = clean_text(note, "备注", 200)
     stamp = now_text()
 
@@ -507,9 +558,10 @@ def create_settle_session(
         merchant_id=merchant_id,
         name=title,
         played_at=moment,
-        tea_fee_cents=int(tea_fee_cents),
+        tea_fee_cents=0 if skip_tea else int(tea_fee_cents),
         mode="settle",
         settle_stake_cents=int(stake_cents),
+        skip_tea=bool(skip_tea),
         note=note_text,
         operator_id=actor.id,
         player_count=len(plan_rows),
@@ -522,33 +574,42 @@ def create_settle_session(
     tea_total_cents = 0
     for player_id, player_tea, side, settle_delta, is_exempt in plan_rows:
         tea_total_cents += player_tea
-        entry_desc = _settle_note(side, stake_cents, player_tea, is_exempt, note_text)
-        (
-            cash_before,
-            cash_after,
-            bonus_before,
-            bonus_after,
-            bonus_used,
-        ) = apply_tea_deduction(
-            session, player_id, player_tea, merchant_id=merchant_id
+        entry_desc = _settle_note(
+            side, stake_cents, player_tea, is_exempt, note_text, skip_tea=skip_tea
         )
-        total_before = cash_before + bonus_before
-        tea_entry = _write_entry(
-            session,
-            actor=actor,
-            player_id=player_id,
-            reason="normal_deduct",
-            amount_cents=player_tea,
-            deposit_before=cash_before,
-            deposit_after=cash_after,
-            bonus_before=bonus_before,
-            bonus_after=bonus_after,
-            bonus_amount_cents=bonus_used,
-            batch_id=None,
-            session_id=game_id,
-            note=entry_desc,
-        )
-        tea_entry_id = int(tea_entry.id)
+        tea_entry_id: int | None = None
+        if not skip_tea:
+            (
+                cash_before,
+                cash_after,
+                bonus_before,
+                bonus_after,
+                bonus_used,
+            ) = apply_tea_deduction(
+                session, player_id, player_tea, merchant_id=merchant_id
+            )
+            total_before = cash_before + bonus_before
+            tea_entry = _write_entry(
+                session,
+                actor=actor,
+                player_id=player_id,
+                reason="normal_deduct",
+                amount_cents=player_tea,
+                deposit_before=cash_before,
+                deposit_after=cash_after,
+                bonus_before=bonus_before,
+                bonus_after=bonus_after,
+                bonus_amount_cents=bonus_used,
+                batch_id=None,
+                session_id=game_id,
+                note=entry_desc,
+            )
+            tea_entry_id = int(tea_entry.id)
+        else:
+            p_cur = get_player(session, player_id, merchant_id)
+            cash_after = int(p_cur.deposit_cents)
+            bonus_after = int(p_cur.bonus_cents)
+            total_before = cash_after + bonus_after
 
         settle_ledger_id: int | None = None
         if settle_delta != 0:
@@ -594,6 +655,13 @@ def create_settle_session(
     scale_desc = f"{len(winners)}V{len(losers)}"
     if tea_only:
         scale_desc += f" + {len(tea_only)}发包"
+    if skip_tea:
+        audit_detail = f"纯清包（不扣茶水） {title}，{scale_desc}（单局 ¥{_yuan_compact(stake_cents)}）"
+    else:
+        audit_detail = (
+            f"记账清包 {title}，{scale_desc}（单局 ¥{_yuan_compact(stake_cents)}），"
+            f"茶水合计 {tea_total_cents} 分"
+        )
     write_audit(
         session,
         merchant_id=merchant_id,
@@ -601,10 +669,7 @@ def create_settle_session(
         action="open_settle_session",
         target_type="session",
         target_id=game_id,
-        detail=(
-            f"记账清包 {title}，{scale_desc}（单局 ¥{_yuan_compact(stake_cents)}），"
-            f"茶水合计 {tea_total_cents} 分"
-        ),
+        detail=audit_detail,
         ip=ip,
     )
 
@@ -612,8 +677,10 @@ def create_settle_session(
     members = list(
         session.scalars(select(SessionPlayer).where(SessionPlayer.session_id == game_id))
     )
-    checkin_rewards = checkin_service.process_session_checkins(
-        session, actor, refreshed, ip=ip
+    checkin_rewards = (
+        []
+        if skip_tea
+        else checkin_service.process_session_checkins(session, actor, refreshed, ip=ip)
     )
     data = session_row(refreshed, members)
     data["voidable"] = True
@@ -679,6 +746,7 @@ def void_session(
     game_name = game.name or str(game_id)
     game_operator_id = int(game.operator_id)
     game_played_at = game.played_at
+    is_skip_tea = bool(game.skip_tea)
 
     if not (actor.is_admin or game_operator_id == int(actor.id)):
         raise ForbiddenError("只有开局本人或管理员能撤回这一局")
@@ -686,9 +754,10 @@ def void_session(
     if game.voided_at is not None:
         raise AppError("这一局已经撤回过了")
 
-    salary_windows = _live_salary_windows(session, merchant_id, {game_operator_id})
-    if _in_salary_window(game_played_at, salary_windows.get(game_operator_id, [])):
-        raise AppError("这一局所在时段已发工资，不能撤回；如需撤回请先在「发薪记录」撤销对应批次。")
+    if not is_skip_tea:
+        salary_windows = _live_salary_windows(session, merchant_id, {game_operator_id})
+        if _in_salary_window(game_played_at, salary_windows.get(game_operator_id, [])):
+            raise AppError("这一局所在时段已发工资，不能撤回；如需撤回请先在「发薪记录」撤销对应批次。")
 
     members = list(
         session.scalars(
@@ -698,17 +767,25 @@ def void_session(
     member_count = len(members)
 
     deleted_names: list[str] = []
-    reversals: list[tuple[int, int, int, int, int | None, int]] = []
+    reversals: list[tuple[int, int | None, int, int, int | None, int]] = []
     for member in members:
         player = session.get(Player, int(member.player_id))
         if player is None or int(player.merchant_id) != merchant_id or player.deleted_at is not None:
             deleted_names.append(player.game_id if player else f"#{member.player_id}")
             continue
-        entry = (
-            session.get(LedgerEntry, int(member.ledger_id)) if member.ledger_id else None
-        )
-        if entry is None or int(entry.session_id or 0) != game_id:
-            raise AppError("找不到这一局的扣费流水，无法撤回")
+        orig_entry_id: int | None = None
+        cash_used = 0
+        bonus_used = 0
+        if not is_skip_tea:
+            entry = (
+                session.get(LedgerEntry, int(member.ledger_id)) if member.ledger_id else None
+            )
+            if entry is None or int(entry.session_id or 0) != game_id:
+                raise AppError("找不到这一局的扣费流水，无法撤回")
+            amount_cents = int(entry.amount_cents)
+            bonus_used = int(entry.bonus_amount_cents)
+            cash_used = amount_cents - bonus_used
+            orig_entry_id = int(entry.id)
         settle_cents = int(member.settle_cents or 0)
         settle_entry_id: int | None = None
         if settle_cents != 0:
@@ -720,13 +797,11 @@ def void_session(
             if s_entry is None or int(s_entry.session_id or 0) != game_id:
                 raise AppError("找不到这一局的清包结算流水，无法撤回")
             settle_entry_id = int(s_entry.id)
-        amount_cents = int(entry.amount_cents)
-        bonus_used = int(entry.bonus_amount_cents)
         reversals.append(
             (
                 int(member.player_id),
-                int(entry.id),
-                amount_cents - bonus_used,
+                orig_entry_id,
+                cash_used,
                 bonus_used,
                 settle_entry_id,
                 settle_cents,
@@ -751,37 +826,38 @@ def void_session(
         orig_settle_id,
         settle_cents,
     ) in reversals:
-        cash_before, cash_after, bonus_before, bonus_after = apply_cash_delta(
-            session, player_id, cash_used, merchant_id=merchant_id, games_delta=-1
-        )
-        if bonus_used:
-            _, cash_after, _, bonus_after = apply_bonus_delta(
-                session, player_id, bonus_used, merchant_id=merchant_id
+        if not is_skip_tea:
+            cash_before, cash_after, bonus_before, bonus_after = apply_cash_delta(
+                session, player_id, cash_used, merchant_id=merchant_id, games_delta=-1
             )
-        amount_cents = cash_used + bonus_used
-        before_total = cash_before + bonus_before
-        after_total = cash_after + bonus_after
-        session.add(
-            LedgerEntry(
-                merchant_id=merchant_id,
-                player_id=player_id,
-                batch_id=None,
-                session_id=game_id,
-                reason="session_void",
-                amount_cents=amount_cents,
-                balance_before_cents=before_total,
-                balance_after_cents=after_total,
-                bonus_amount_cents=bonus_used,
-                deposit_after_cents=cash_after,
-                bonus_after_cents=bonus_after,
-                reverses_ledger_id=orig_entry_id,
-                counterparty_player_id=None,
-                transfer_group_id=None,
-                operator_id=actor.id,
-                note=entry_note,
-                created_at=stamp,
+            if bonus_used:
+                _, cash_after, _, bonus_after = apply_bonus_delta(
+                    session, player_id, bonus_used, merchant_id=merchant_id
+                )
+            amount_cents = cash_used + bonus_used
+            before_total = cash_before + bonus_before
+            after_total = cash_after + bonus_after
+            session.add(
+                LedgerEntry(
+                    merchant_id=merchant_id,
+                    player_id=player_id,
+                    batch_id=None,
+                    session_id=game_id,
+                    reason="session_void",
+                    amount_cents=amount_cents,
+                    balance_before_cents=before_total,
+                    balance_after_cents=after_total,
+                    bonus_amount_cents=bonus_used,
+                    deposit_after_cents=cash_after,
+                    bonus_after_cents=bonus_after,
+                    reverses_ledger_id=orig_entry_id,
+                    counterparty_player_id=None,
+                    transfer_group_id=None,
+                    operator_id=actor.id,
+                    note=entry_note,
+                    created_at=stamp,
+                )
             )
-        )
         if settle_cents != 0:
             reverse_delta = -settle_cents
             s_cash_before, s_cash_after, s_bonus_before, s_bonus_after = apply_cash_delta(
@@ -823,7 +899,11 @@ def void_session(
     game.void_note = clean_note
     session.flush()
 
-    detail = f"撤回场次 {game_name}，退回 {member_count} 人押金"
+    detail = (
+        f"撤回纯清包 {game_name}，红冲 {member_count} 人输赢"
+        if is_skip_tea
+        else f"撤回场次 {game_name}，退回 {member_count} 人押金"
+    )
     if clean_note:
         detail = f"{detail}（{clean_note}）"
     write_audit(
@@ -871,15 +951,17 @@ def restore_session(
     game_name = game.name or str(game_id)
     game_operator_id = int(game.operator_id)
     game_played_at = game.played_at
+    is_skip_tea = bool(game.skip_tea)
 
     if game.voided_at is None:
         raise AppError("这一局未被撤回，无需恢复")
 
-    salary_windows = _live_salary_windows(session, merchant_id, {game_operator_id})
-    if _in_salary_window(game_played_at, salary_windows.get(game_operator_id, [])):
-        raise AppError(
-            "这一局所在时段已发工资，不能恢复；如需恢复请先在「发薪记录」撤销对应批次。"
-        )
+    if not is_skip_tea:
+        salary_windows = _live_salary_windows(session, merchant_id, {game_operator_id})
+        if _in_salary_window(game_played_at, salary_windows.get(game_operator_id, [])):
+            raise AppError(
+                "这一局所在时段已发工资，不能恢复；如需恢复请先在「发薪记录」撤销对应批次。"
+            )
 
     members = list(
         session.scalars(
@@ -900,17 +982,19 @@ def restore_session(
         ):
             deleted_names.append(player.game_id if player else f"#{member.player_id}")
             continue
-        last_void_id = session.scalar(
-            select(LedgerEntry.id)
-            .where(
-                LedgerEntry.merchant_id == merchant_id,
-                LedgerEntry.session_id == game_id,
-                LedgerEntry.player_id == int(member.player_id),
-                LedgerEntry.reason == "session_void",
+        last_void_id: int | None = None
+        if not is_skip_tea:
+            last_void_id = session.scalar(
+                select(LedgerEntry.id)
+                .where(
+                    LedgerEntry.merchant_id == merchant_id,
+                    LedgerEntry.session_id == game_id,
+                    LedgerEntry.player_id == int(member.player_id),
+                    LedgerEntry.reason == "session_void",
+                )
+                .order_by(LedgerEntry.id.desc())
+                .limit(1)
             )
-            .order_by(LedgerEntry.id.desc())
-            .limit(1)
-        )
         settle_cents = int(member.settle_cents or 0)
         last_settle_void_id: int | None = None
         if settle_cents != 0:
@@ -929,7 +1013,7 @@ def restore_session(
             (
                 int(member.id),
                 int(member.player_id),
-                int(member.tea_fee_cents),
+                0 if is_skip_tea else int(member.tea_fee_cents),
                 int(last_void_id) if last_void_id is not None else None,
                 settle_cents,
                 int(last_settle_void_id) if last_settle_void_id is not None else None,
@@ -956,35 +1040,37 @@ def restore_session(
         settle_cents,
         last_settle_void_id,
     ) in targets:
-        (
-            cash_before,
-            cash_after,
-            bonus_before,
-            bonus_after,
-            bonus_used,
-        ) = apply_tea_deduction(
-            session,
-            player_id,
-            tea_fee_cents,
-            merchant_id=merchant_id,
-        )
-        entry = _write_entry(
-            session,
-            actor=actor,
-            player_id=player_id,
-            reason="normal_deduct",
-            amount_cents=tea_fee_cents,
-            deposit_before=cash_before,
-            deposit_after=cash_after,
-            bonus_before=bonus_before,
-            bonus_after=bonus_after,
-            bonus_amount_cents=bonus_used,
-            batch_id=None,
-            session_id=game_id,
-            reverses_ledger_id=last_void_id,
-            note=entry_note,
-        )
-        new_tea_ledger_id = int(entry.id)
+        new_tea_ledger_id: int | None = None
+        if not is_skip_tea:
+            (
+                cash_before,
+                cash_after,
+                bonus_before,
+                bonus_after,
+                bonus_used,
+            ) = apply_tea_deduction(
+                session,
+                player_id,
+                tea_fee_cents,
+                merchant_id=merchant_id,
+            )
+            entry = _write_entry(
+                session,
+                actor=actor,
+                player_id=player_id,
+                reason="normal_deduct",
+                amount_cents=tea_fee_cents,
+                deposit_before=cash_before,
+                deposit_after=cash_after,
+                bonus_before=bonus_before,
+                bonus_after=bonus_after,
+                bonus_amount_cents=bonus_used,
+                batch_id=None,
+                session_id=game_id,
+                reverses_ledger_id=last_void_id,
+                note=entry_note,
+            )
+            new_tea_ledger_id = int(entry.id)
         new_settle_ledger_id: int | None = None
         if settle_cents != 0:
             s_cash_before, s_cash_after, s_bonus_before, s_bonus_after = apply_cash_delta(
@@ -1015,7 +1101,8 @@ def restore_session(
             new_settle_ledger_id = int(s_entry.id)
         member_row = session.get(SessionPlayer, member_id)
         if member_row is not None:
-            member_row.ledger_id = new_tea_ledger_id
+            if new_tea_ledger_id is not None:
+                member_row.ledger_id = new_tea_ledger_id
             if new_settle_ledger_id is not None:
                 member_row.settle_ledger_id = new_settle_ledger_id
 
@@ -1025,7 +1112,11 @@ def restore_session(
     game.void_note = ""
     session.flush()
 
-    detail = f"恢复场次 {game_name}，重扣 {len(targets)} 人茶水"
+    detail = (
+        f"恢复纯清包 {game_name}，重演 {len(targets)} 人输赢"
+        if is_skip_tea
+        else f"恢复场次 {game_name}，重扣 {len(targets)} 人茶水"
+    )
     if clean_note:
         detail = f"{detail}（{clean_note}）"
     write_audit(
@@ -1038,8 +1129,10 @@ def restore_session(
         detail=detail[:200],
         ip=ip,
     )
-    checkin_rewards = checkin_service.process_session_checkins(
-        session, actor, game, ip=ip
+    checkin_rewards = (
+        []
+        if is_skip_tea
+        else checkin_service.process_session_checkins(session, actor, game, ip=ip)
     )
     return {
         "restored": True,
@@ -1173,8 +1266,12 @@ def _void_status_map(
     for game in games:
         gid = int(game.id)
         rows = members.get(gid, [])
-        in_salary = _in_salary_window(
-            game.played_at, salary_windows.get(int(game.operator_id), [])
+        in_salary = (
+            False
+            if game.skip_tea
+            else _in_salary_window(
+                game.played_at, salary_windows.get(int(game.operator_id), [])
+            )
         )
         has_deleted_or_empty = not rows or any(
             int(m.player_id) in deleted_players for m in rows

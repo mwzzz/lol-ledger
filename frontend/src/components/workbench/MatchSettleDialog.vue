@@ -1,13 +1,20 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="战绩图一键清包"
+    :title="skipTea ? '战绩图一键清包（纯清包 · 不扣茶水）' : '战绩图一键清包'"
     width="940px"
     :close-on-click-modal="false"
     class="match-settle-dialog"
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
     <div class="msd-body">
+      <el-alert
+        v-if="skipTea"
+        title="当前为「仅清包（不扣茶水）」模式：全员不扣任何茶水、不增加局数，发包玩家可直接点 × 移出，剩余胜负人数相等（1V1 ~ 5V5）即可清包；请确认已通过【开一局】扣过茶水！"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
       <input
         ref="fileInput"
         type="file"
@@ -44,7 +51,11 @@
           <div>
             <div><b>点击上传、拖拽或直接 Ctrl+V 粘贴</b> WeGame / 英雄联盟战绩结算截图</div>
             <div class="muted small">
-              自动区分「胜方」与「败方」；发包玩家点「发包」标为只扣茶水，本局需满 10 人且胜负人数相等
+              {{
+                skipTea
+                  ? '自动区分「胜方」与「败方」；纯清包模式下可直接点 × 移出发包玩家，剩余胜负人数相等（1V1 ~ 5V5）即可'
+                  : '自动区分「胜方」与「败方」；发包玩家点「发包」标为只扣茶水，本局需满 10 人且胜负人数相等'
+              }}
             </div>
           </div>
         </div>
@@ -68,10 +79,10 @@
           <div class="msd-counts">
             <span class="cnt win">胜方：{{ resolvedWinnerIds.length }}</span>
             <span class="cnt loss">败方：{{ resolvedLoserIds.length }}</span>
-            <span v-if="teaOnly.length > 0" class="cnt tea">
+            <span v-if="!skipTea && teaOnly.length > 0" class="cnt tea">
               发包（只扣茶水）：{{ resolvedTeaOnlyIds.length }}
             </span>
-            <span v-if="totalResolvedCount !== 10" class="cnt err">
+            <span v-if="!skipTea && totalResolvedCount !== 10" class="cnt err">
               需满 10 人（当前 {{ totalResolvedCount }}/10）
             </span>
             <span
@@ -119,6 +130,7 @@
                       一键建档
                     </el-button>
                     <el-button
+                      v-if="!skipTea"
                       link
                       type="warning"
                       size="small"
@@ -129,11 +141,11 @@
                     </el-button>
                     <el-button link size="small" @click="moveSlot('win', 'loss', idx)">→ 败方</el-button>
                     <el-button
-                      v-if="totalSlotCount > 10"
+                      v-if="skipTea || totalSlotCount > 10"
                       link
                       type="danger"
                       size="small"
-                      title="删除 AI 多余误识别项"
+                      :title="skipTea ? '移出发包或不参与清包的玩家' : '删除 AI 多余误识别项'"
                       @click="removeSlot('win', idx)"
                     >
                       ×
@@ -210,6 +222,7 @@
                       一键建档
                     </el-button>
                     <el-button
+                      v-if="!skipTea"
                       link
                       type="warning"
                       size="small"
@@ -220,11 +233,11 @@
                     </el-button>
                     <el-button link size="small" @click="moveSlot('loss', 'win', idx)">← 胜方</el-button>
                     <el-button
-                      v-if="totalSlotCount > 10"
+                      v-if="skipTea || totalSlotCount > 10"
                       link
                       type="danger"
                       size="small"
-                      title="删除 AI 多余误识别项"
+                      :title="skipTea ? '移出发包或不参与清包的玩家' : '删除 AI 多余误识别项'"
                       @click="removeSlot('loss', idx)"
                     >
                       ×
@@ -272,7 +285,7 @@
           </div>
         </div>
 
-        <div class="msd-col msd-col-tea">
+        <div v-if="!skipTea" class="msd-col msd-col-tea">
           <div class="msd-col-head">
             <div>
               <b>发包·只扣茶水（{{ resolvedTeaOnlyIds.length }} 人 · 可选）</b>
@@ -377,7 +390,7 @@
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
       <el-button
-        type="primary"
+        :type="skipTea ? 'warning' : 'primary'"
         :disabled="!canProceedSettle"
         @click="settleConfirmOpen = true"
       >
@@ -389,7 +402,8 @@
       v-model="settleConfirmOpen"
       :winner-ids="resolvedWinnerIds"
       :loser-ids="resolvedLoserIds"
-      :tea-only-ids="resolvedTeaOnlyIds"
+      :tea-only-ids="skipTea ? [] : resolvedTeaOnlyIds"
+      :skip-tea="skipTea"
       :syncable-player-ids="allResolvedIds"
       :default-sync-to-table="Boolean(activeTableName)"
       :active-table-name="activeTableName"
@@ -433,9 +447,11 @@ const props = withDefaults(
   defineProps<{
     modelValue: boolean
     activeTableName?: string
+    skipTea?: boolean
   }>(),
   {
     activeTableName: '',
+    skipTea: false,
   },
 )
 
@@ -472,7 +488,9 @@ const resolvedLoserIds = computed(() =>
   losers.value.map((s) => s.playerId).filter((id): id is number => id !== null),
 )
 const resolvedTeaOnlyIds = computed(() =>
-  teaOnly.value.map((s) => s.playerId).filter((id): id is number => id !== null),
+  props.skipTea
+    ? []
+    : teaOnly.value.map((s) => s.playerId).filter((id): id is number => id !== null),
 )
 const allResolvedIds = computed(() => [
   ...resolvedWinnerIds.value,
@@ -480,7 +498,7 @@ const allResolvedIds = computed(() => [
   ...resolvedTeaOnlyIds.value,
 ])
 const totalSlotCount = computed(
-  () => winners.value.length + losers.value.length + teaOnly.value.length,
+  () => winners.value.length + losers.value.length + (props.skipTea ? 0 : teaOnly.value.length),
 )
 const totalResolvedCount = computed(() => allResolvedIds.value.length)
 
@@ -493,14 +511,14 @@ const duplicateIds = computed(() => {
 })
 
 const blacklistedNames = computed(() =>
-  [...winners.value, ...losers.value, ...teaOnly.value]
+  [...winners.value, ...losers.value, ...(props.skipTea ? [] : teaOnly.value)]
     .filter((s) => s.selectedPlayer?.is_blacklisted)
     .map((s) => s.selectedPlayer?.game_id || s.rawName),
 )
 
 const canProceedSettle = computed(
   () =>
-    totalResolvedCount.value === 10 &&
+    (props.skipTea || totalResolvedCount.value === 10) &&
     resolvedWinnerIds.value.length >= 1 &&
     resolvedWinnerIds.value.length <= 5 &&
     resolvedWinnerIds.value.length === resolvedLoserIds.value.length &&
@@ -509,9 +527,14 @@ const canProceedSettle = computed(
 )
 
 const settleButtonText = computed(() => {
-  if (!canProceedSettle.value) return '预览并清包'
+  if (!canProceedSettle.value) {
+    return props.skipTea ? '预览并纯清包（不扣茶）' : '预览并清包'
+  }
   const n = resolvedWinnerIds.value.length
   const t = resolvedTeaOnlyIds.value.length
+  if (props.skipTea) {
+    return `预览并纯清包·不扣茶（${n}V${n}）`
+  }
   return t > 0 ? `预览并清包（${n}V${n} + ${t}发包）` : `预览并清包（${n}V${n}）`
 })
 

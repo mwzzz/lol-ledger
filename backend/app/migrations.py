@@ -38,6 +38,7 @@ v28 引入玩家段位位置维护追踪：players 新增可空列 account_updat
 v29 引入场次战绩图留存：sessions 新增可空列 match_image_path / match_image_mime（文件存 data/session_images/，仅保留 30 天由定时清理脚本删除）。仅加列、非破坏。
 v30 引入门店官网地址配置（merchant_settings.website_url）：管理员可在设置中配置并在顶部栏快捷打开，迁移时为「极光电竞」默认回填 https://jg.mwdec25.cn/。仅新增配置行、非破坏。
 v31 引入看板操作人汇总隐藏开关：users 增加 hide_in_dashboard（0/1，默认 0；迁移时为存量发薪专用号 gongzi / 显示名「发工资」回填为 1），由开发者在平台管理配置，开启后仅在看板「时段操作人汇总」及发工资名单中隐藏。仅加列、非破坏。
+v32 引入纯清包（不扣茶水）开关：sessions 增加 skip_tea（0/1，默认 0）；当 skip_tea=1 时表示本单仅为「纯清包」（仅划转 ±本金、不扣任何茶水含专属茶水、不增加玩家局数、不计入看板场次/分红/签到）。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -73,7 +74,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -760,6 +761,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         tea_fee_cents      INTEGER NOT NULL CHECK (tea_fee_cents >= 0),
         mode               TEXT    NOT NULL DEFAULT 'normal' CHECK (mode IN ('normal', 'settle')),
         settle_stake_cents INTEGER NOT NULL DEFAULT 0 CHECK (settle_stake_cents >= 0),
+        skip_tea           INTEGER NOT NULL DEFAULT 0 CHECK (skip_tea IN (0, 1)),
         match_image_path   TEXT,
         match_image_mime   TEXT,
         note               TEXT    NOT NULL DEFAULT '',
@@ -2432,6 +2434,31 @@ def _upgrade_v30_to_v31(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v31_to_v32(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v31 → v32：sessions 增加 skip_tea（纯清包不扣茶水/不计局数标记），仅加列、非破坏。"""
+    backup = _backup(conn, db_path, "pre-v32")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "sessions", "skip_tea"):
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN skip_tea "
+                "INTEGER NOT NULL DEFAULT 0 CHECK (skip_tea IN (0, 1))"
+            )
+
+        conn.execute("PRAGMA user_version = 32")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v31 → v32 迁移完成：sessions.skip_tea 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2504,6 +2531,8 @@ def ensure_schema() -> None:
             _upgrade_v29_to_v30(conn, path)
         if version < 31:
             _upgrade_v30_to_v31(conn, path)
+        if version < 32:
+            _upgrade_v31_to_v32(conn, path)
     finally:
         conn.close()
 

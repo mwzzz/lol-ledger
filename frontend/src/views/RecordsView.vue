@@ -209,7 +209,15 @@
               <template #default="{ row }">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
-                  <el-tag v-if="row.mode === 'settle'" type="success" size="small" effect="plain">
+                  <el-tag
+                    v-if="row.mode === 'settle' && row.skip_tea"
+                    type="warning"
+                    size="small"
+                    effect="plain"
+                  >
+                    纯清包 ¥{{ formatCents(row.settle_stake_cents) }} · 不扣茶
+                  </el-tag>
+                  <el-tag v-else-if="row.mode === 'settle'" type="success" size="small" effect="plain">
                     清包 ¥{{ formatCents(row.settle_stake_cents) }}
                   </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
@@ -336,7 +344,15 @@
               <div class="record-card-head">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
-                  <el-tag v-if="row.mode === 'settle'" type="success" size="small" effect="plain">
+                  <el-tag
+                    v-if="row.mode === 'settle' && row.skip_tea"
+                    type="warning"
+                    size="small"
+                    effect="plain"
+                  >
+                    纯清包 ¥{{ formatCents(row.settle_stake_cents) }} · 不扣茶
+                  </el-tag>
+                  <el-tag v-else-if="row.mode === 'settle'" type="success" size="small" effect="plain">
                     清包 ¥{{ formatCents(row.settle_stake_cents) }}
                   </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
@@ -451,7 +467,12 @@
       <div v-if="voidTarget" class="void-dialog-body" @keydown.enter.prevent>
         <p class="void-dialog-desc">
           确定撤回<b>「{{ voidTarget.name }}」</b>（原操作人：{{ voidTarget.operator?.display_name || '-' }}）？
-          系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（<template v-if="voidTarget.has_custom_tea">茶水合计 ¥{{ formatCents(voidTarget.tea_total_cents) }}，含专属茶水按原扣退回</template><template v-else>每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}</template>）并局数 −1<template v-if="voidTarget.mode === 'settle'">，并<b>同步红冲清包输赢金额</b>（胜方扣回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}、败方退回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}）</template>；不影响操作人差额。
+          <template v-if="voidTarget.mode === 'settle' && voidTarget.skip_tea">
+            本单为「纯清包（不扣茶水）」，系统将仅红冲 {{ voidTarget.player_count }} 名玩家的清包输赢金额（胜方扣回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}、败方退回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}），不涉及茶水费与玩家局数，不影响操作人差额。
+          </template>
+          <template v-else>
+            系统将为 {{ voidTarget.player_count }} 名玩家写一条「撤回局退茶水」冲正流水，原路退回押金/赠金（<template v-if="voidTarget.has_custom_tea">茶水合计 ¥{{ formatCents(voidTarget.tea_total_cents) }}，含专属茶水按原扣退回</template><template v-else>每人 ¥{{ formatCents(voidTarget.tea_fee_cents) }}</template>）并局数 −1<template v-if="voidTarget.mode === 'settle'">，并<b>同步红冲清包输赢金额</b>（胜方扣回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}、败方退回 ¥{{ formatCents(voidTarget.settle_stake_cents) }}）</template>；不影响操作人差额。
+          </template>
         </p>
         <el-input
           v-model="voidNote"

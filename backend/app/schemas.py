@@ -227,12 +227,14 @@ class SettlePreviewIn(BaseModel):
     winner_ids: list[int] = []
     loser_ids: list[int] = []
     tea_only_ids: list[int] = []
+    skip_tea: bool = False
 
 
 class SettleCreateIn(BaseModel):
     winner_ids: list[int] = []
     loser_ids: list[int] = []
     tea_only_ids: list[int] = []
+    skip_tea: bool = False
     name: str = Field(default="", max_length=64)
     played_at: str | None = None
     note: str = Field(default="", max_length=200)

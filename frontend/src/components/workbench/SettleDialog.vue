@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="记账清包结算确认"
+    :title="skipTea ? '纯清包结算确认（不扣茶水）' : '记账清包结算确认'"
     width="860px"
     :close-on-click-modal="false"
     :close-on-press-escape="!saving"
@@ -15,6 +15,14 @@
       </template>
 
       <template v-else-if="preview">
+        <div v-if="skipTea" class="sd-banner sd-banner-warn">
+          <el-icon><WarningFilled /></el-icon>
+          <div>
+            <b>纯清包模式（不扣茶水、不计局数）：</b>本次仅对胜负双方划转
+            ±¥{{ formatCents(preview.stake_cents) }} 现金押金，全员茶水 ¥0（含专属茶水），不增加玩家局数与看板场次，<b>请确认已通过「开一局」扣过茶水</b>。
+          </div>
+        </div>
+
         <div v-if="preview.recent_duplicate" class="sd-banner sd-banner-warn">
           <el-icon><WarningFilled /></el-icon>
           <div>
@@ -42,25 +50,37 @@
             <span class="muted">单局本金</span>
             <b>¥{{ formatCents(preview.stake_cents) }}</b>
           </div>
-          <div class="sd-stat">
-            <span class="muted">默认茶水</span>
-            <b>¥{{ formatCents(preview.tea_fee_cents) }}/人</b>
+          <div v-if="skipTea" class="sd-stat">
+            <span class="muted">茶水模式</span>
+            <b style="color: var(--el-color-warning-dark-2, #b88230)">纯清包（全员 ¥0 · 不计局数）</b>
           </div>
-          <div class="sd-stat">
-            <span class="muted">实扣茶水合计</span>
-            <b>¥{{ formatCents(preview.tea_total_cents) }}</b>
-          </div>
-          <div v-if="preview.bonus_deduct_total_cents > 0" class="sd-stat">
-            <span class="muted">赠金抵扣茶水</span>
-            <b class="bonus-text">¥{{ formatCents(preview.bonus_deduct_total_cents) }}</b>
-          </div>
+          <template v-else>
+            <div class="sd-stat">
+              <span class="muted">默认茶水</span>
+              <b>¥{{ formatCents(preview.tea_fee_cents) }}/人</b>
+            </div>
+            <div class="sd-stat">
+              <span class="muted">实扣茶水合计</span>
+              <b>¥{{ formatCents(preview.tea_total_cents) }}</b>
+            </div>
+            <div v-if="preview.bonus_deduct_total_cents > 0" class="sd-stat">
+              <span class="muted">赠金抵扣茶水</span>
+              <b class="bonus-text">¥{{ formatCents(preview.bonus_deduct_total_cents) }}</b>
+            </div>
+          </template>
         </div>
 
         <div class="sd-sides">
           <div class="sd-side sd-side-win">
             <div class="sd-side-head">
               <span class="side-badge win">胜方（{{ preview.winners.length }} 人）</span>
-              <span class="muted small">现金 +¥{{ formatCents(preview.stake_cents) }} − 茶水</span>
+              <span class="muted small">
+                {{
+                  skipTea
+                    ? `现金 +¥${formatCents(preview.stake_cents)}（不扣茶水）`
+                    : `现金 +¥${formatCents(preview.stake_cents)} − 茶水`
+                }}
+              </span>
             </div>
             <div class="sd-rows">
               <div
@@ -100,7 +120,13 @@
           <div class="sd-side sd-side-loss">
             <div class="sd-side-head">
               <span class="side-badge loss">败方（{{ preview.losers.length }} 人）</span>
-              <span class="muted small">现金 −¥{{ formatCents(preview.stake_cents) }} − 茶水</span>
+              <span class="muted small">
+                {{
+                  skipTea
+                    ? `现金 −¥${formatCents(preview.stake_cents)}（不扣茶水）`
+                    : `现金 −¥${formatCents(preview.stake_cents)} − 茶水`
+                }}
+              </span>
             </div>
             <div class="sd-rows">
               <div
@@ -198,11 +224,16 @@
         </div>
 
         <div
-          v-if="syncablePlayerIds && syncablePlayerIds.length === 10"
+          v-if="
+            syncablePlayerIds &&
+            (skipTea
+              ? syncablePlayerIds.length >= 2 && syncablePlayerIds.length <= 10
+              : syncablePlayerIds.length === 10)
+          "
           class="sd-sync-opt"
         >
           <el-checkbox v-model="syncToTable" :disabled="saving">
-            清包后将这 10 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
+            清包后将这 {{ syncablePlayerIds.length }} 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
           </el-checkbox>
         </div>
       </template>
@@ -211,12 +242,12 @@
     <template #footer>
       <el-button :disabled="saving" @click="emit('update:modelValue', false)">取消</el-button>
       <el-button
-        type="primary"
+        :type="skipTea ? 'warning' : 'primary'"
         :loading="saving"
         :disabled="loading || !preview || !!errorText"
         @click="submitSettle"
       >
-        确认一键清包
+        {{ skipTea ? '确认纯清包（不扣茶水）' : '确认一键清包' }}
       </el-button>
     </template>
   </el-dialog>
@@ -241,6 +272,7 @@ const props = withDefaults(
     winnerIds: number[]
     loserIds: number[]
     teaOnlyIds?: number[]
+    skipTea?: boolean
     syncablePlayerIds?: number[]
     defaultSyncToTable?: boolean
     activeTableName?: string
@@ -248,6 +280,7 @@ const props = withDefaults(
   }>(),
   {
     teaOnlyIds: () => [],
+    skipTea: false,
     syncablePlayerIds: () => [],
     defaultSyncToTable: false,
     activeTableName: '',
@@ -270,15 +303,24 @@ const syncToTable = ref(false)
 
 const scaleLabel = computed(() => {
   const base = `${props.winnerIds.length}V${props.loserIds.length}`
+  if (props.skipTea) return `${base}（纯清包）`
   return props.teaOnlyIds.length > 0 ? `${base} + ${props.teaOnlyIds.length}发包` : base
 })
 
 async function loadPreview() {
   const wLen = props.winnerIds.length
   const lLen = props.loserIds.length
-  const tLen = props.teaOnlyIds.length
-  if (wLen < 1 || lLen < 1 || wLen !== lLen || wLen > 5 || wLen + lLen + tLen !== 10) {
-    errorText.value = '清包局必须满 10 人（含发包玩家）且胜负人数相等（1V1 ~ 5V5）'
+  const tLen = props.skipTea ? 0 : props.teaOnlyIds.length
+  if (
+    wLen < 1 ||
+    lLen < 1 ||
+    wLen !== lLen ||
+    wLen > 5 ||
+    (!props.skipTea && wLen + lLen + tLen !== 10)
+  ) {
+    errorText.value = props.skipTea
+      ? '纯清包局需满足胜负人数相等（1V1 ~ 5V5）'
+      : '清包局必须满 10 人（含发包玩家）且胜负人数相等（1V1 ~ 5V5）'
     preview.value = null
     return
   }
@@ -289,7 +331,8 @@ async function loadPreview() {
     preview.value = await sessionApi.previewSettle(
       props.winnerIds,
       props.loserIds,
-      props.teaOnlyIds,
+      props.skipTea ? [] : props.teaOnlyIds,
+      props.skipTea,
     )
   } catch (err: any) {
     errorText.value = err?.response?.data?.detail || err?.message || '预览失败，请检查玩家状态'
@@ -346,7 +389,8 @@ async function submitSettle() {
     let savedSession = await sessionApi.createSettle({
       winner_ids: props.winnerIds,
       loser_ids: props.loserIds,
-      tea_only_ids: props.teaOnlyIds,
+      tea_only_ids: props.skipTea ? [] : props.teaOnlyIds,
+      skip_tea: props.skipTea,
       name: sessionName.value.trim(),
       note: sessionNote.value.trim(),
     })
@@ -361,7 +405,9 @@ async function submitSettle() {
     }
     app.notifySessionCreated()
     ElMessage.success(
-      `清包完成：「${savedSession.name}」，茶水 ¥${formatCents(savedSession.tea_total_cents)}`,
+      props.skipTea
+        ? `纯清包完成：「${savedSession.name}」（不扣茶水）`
+        : `清包完成：「${savedSession.name}」，茶水 ¥${formatCents(savedSession.tea_total_cents)}`,
     )
     emit('settled', savedSession, syncToTable.value)
     emit('update:modelValue', false)

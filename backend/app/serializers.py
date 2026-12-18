@@ -138,13 +138,21 @@ def session_row(
     session: GameSession,
     players: list[SessionPlayer] | None = None,
 ) -> dict:
-    base_tea = int(session.tea_fee_cents)
+    base_tea = 0 if session.skip_tea else int(session.tea_fee_cents)
     tea_total_cents = (
-        sum(int(item.tea_fee_cents) for item in players)
-        if players is not None
-        else base_tea * int(session.player_count)
+        0
+        if session.skip_tea
+        else (
+            sum(int(item.tea_fee_cents) for item in players)
+            if players is not None
+            else base_tea * int(session.player_count)
+        )
     )
-    has_custom_tea = any(int(item.tea_fee_cents) != base_tea for item in (players or []))
+    has_custom_tea = (
+        False
+        if session.skip_tea
+        else any(int(item.tea_fee_cents) != base_tea for item in (players or []))
+    )
     return {
         "id": session.id,
         "name": session.name,
@@ -154,6 +162,7 @@ def session_row(
         "has_custom_tea": has_custom_tea,
         "mode": session.mode or "normal",
         "settle_stake_cents": int(session.settle_stake_cents or 0),
+        "skip_tea": bool(session.skip_tea),
         "has_match_image": bool(session.match_image_path),
         "match_image_expired": bool(
             session.match_image_path

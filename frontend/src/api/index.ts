@@ -219,14 +219,20 @@ export const sessionApi = {
       .then((res) => res.data as PreviewPayload),
   create: (payload: Record<string, unknown>) =>
     http.post('/sessions', payload).then((res) => res.data as SessionRow),
-  previewSettle: (winner_ids: number[], loser_ids: number[], tea_only_ids: number[] = []) =>
+  previewSettle: (
+    winner_ids: number[],
+    loser_ids: number[],
+    tea_only_ids: number[] = [],
+    skip_tea = false,
+  ) =>
     http
-      .post('/sessions/settle/preview', { winner_ids, loser_ids, tea_only_ids })
+      .post('/sessions/settle/preview', { winner_ids, loser_ids, tea_only_ids, skip_tea })
       .then((res) => res.data as SettlePreviewPayload),
   createSettle: (payload: {
     winner_ids: number[]
     loser_ids: number[]
     tea_only_ids?: number[]
+    skip_tea?: boolean
     name?: string
     played_at?: string
     note?: string
