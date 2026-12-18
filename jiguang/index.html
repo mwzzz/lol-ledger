@@ -383,6 +383,27 @@
     margin-top:var(--s4);text-align:center;
     font-family:var(--mono);font-size:10px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;
   }
+  .mode-banner{
+    display:flex;align-items:center;justify-content:space-between;gap:var(--s4);flex-wrap:wrap;
+    padding:18px 22px 18px 26px;margin-bottom:var(--s4);position:relative;overflow:hidden;
+    box-shadow:inset 0 0 0 1px var(--line-2);
+    background:linear-gradient(120deg,rgba(var(--accent-rgb),.12),rgba(var(--accent-rgb),.04) 55%,transparent);
+  }
+  .mode-banner::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,var(--accent-0),var(--gold-dp))}
+  .mode-kicker{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.24em;color:var(--dim);text-transform:uppercase;margin-bottom:6px}
+  .mode-txt b{font-size:clamp(18px,2.4vw,24px);font-weight:800;letter-spacing:.06em}
+  .mode-txt b i{font-style:normal;font-family:var(--mono);color:var(--gold-lt);padding:0 3px}
+  .mode-chips{display:flex;gap:8px;flex-wrap:wrap}
+  .mode-chip{font-family:var(--mono);font-size:11px;letter-spacing:.14em;padding:6px 12px;color:var(--text-2);box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--glass-rgb),.03)}
+  .mode-chip.hot{color:var(--gold-lt);box-shadow:inset 0 0 0 1px var(--line);background:rgba(var(--accent-rgb),.10)}
+  .fair-strip{
+    display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;
+    margin-top:var(--s4);padding:14px 18px;
+    font-size:13.5px;letter-spacing:.08em;color:var(--text-2);
+    box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--accent-rgb),.05);
+  }
+  .fair-strip b{color:var(--gold-lt);font-weight:700}
+  .fair-sep{width:1px;height:14px;background:var(--line-2)}
 
   /* ========== 马甲规则 ========== */
   .alias-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s4)}
@@ -682,30 +703,40 @@
       <div class="rule-gold"></div>
     </div>
 
+    <div class="mode-banner reveal">
+      <div class="mode-txt">
+        <span class="mode-kicker">Match Mode</span>
+        <b>艾欧尼亚 <i>5V5</i> <i>BO1</i> 娱乐内战</b>
+      </div>
+      <div class="mode-chips">
+        <span class="mode-chip">召唤师峡谷</span>
+        <span class="mode-chip hot">一局定胜负</span>
+      </div>
+    </div>
+
     <div class="rules-grid">
       <div class="card rule-card reveal">
         <div class="card-head">
           <span class="idx">R1</span>
-          <span class="ttl">Stand-in &amp; Start</span>
+          <span class="ttl">Draft &amp; Pick</span>
         </div>
-        <h3>选人与开局</h3>
+        <h3>选人规则</h3>
         <ol>
-          <li>选完人觉得打不了就负 6，第二次也是负六。</li>
-          <li>选完英雄（不打）是每人负六。</li>
-          <li>开始游戏之后三分钟内没爆发人头，可以给对面每人负六结束游戏。</li>
+          <li>第一把摇骰子选人。</li>
+          <li>第二把由 MVP 和 SVP 选人：SVP 先选，交替选队友；到第三个时由二队丢一个到一队完成选人，二队选边。</li>
+          <li>SVP 不选，重新打骰选人。</li>
         </ol>
       </div>
 
       <div class="card rule-card reveal">
         <div class="card-head">
           <span class="idx">R2</span>
-          <span class="ttl">Ban / Pick</span>
+          <span class="ttl">Handicap -6</span>
         </div>
-        <h3>Ban 位规范</h3>
+        <h3>负六规则</h3>
         <ol>
-          <li>选人阶段对手未确定英雄时可以换 ban 位；不能 ban 对手亮了的英雄（对手亮了超过两个英雄，此条作废）。</li>
-          <li>对手只要锁了一个英雄，就不能秒了换我方前两手英雄。</li>
-          <li>对手已经亮了一个英雄的情况下，不能秒了抢夺对手英雄；对手亮了超过两个英雄，此条作废。</li>
+          <li>队长选完人觉得打不了，可以 -6。</li>
+          <li>英雄选完，需给对面整体 -6。</li>
         </ol>
       </div>
 
@@ -716,10 +747,8 @@
         </div>
         <h3>AG（重开）规则</h3>
         <ol>
-          <li>对局开始红蓝双方两分钟内有权免费 AG 一次，但 AG 需要缴纳 100 押金。</li>
-          <li>第二次 AG，AG 者个人需支付对方每人 2 元。</li>
-          <li>三分钟之内可以 AG，但需要遵循还原重塑游戏原则。</li>
-          <li>AG 可以入野区、可以换天赋符文；换路需要和管理以及对手沟通之后进行。</li>
+          <li>AG 不可超过两次。</li>
+          <li>主动 AG 方 1 级不可过河道。</li>
         </ol>
       </div>
 
@@ -733,8 +762,16 @@
           <li>掉线挂机，需对位挂机三分钟。</li>
           <li>12 分钟或一塔后，任意挂机三分钟。</li>
           <li>30 分钟以后掉线，可不挂机。</li>
+          <li>队友掉线达到 5 分钟导致游戏输掉比赛，掉线人包半票。</li>
         </ol>
       </div>
+    </div>
+
+    <div class="fair-strip reveal">
+      <i class="led"></i>
+      <span>保证游戏 <b>公平 · 公正 · 公开</b></span>
+      <span class="fair-sep"></span>
+      <span>全程直播观战</span>
     </div>
 
     <div class="rules-foot reveal">最终解释权归极光电竞管理组 · 规则更新会同步在频道公告</div>
