@@ -198,11 +198,11 @@
         </div>
 
         <div
-          v-if="syncablePlayerIds && syncablePlayerIds.length >= 2 && syncablePlayerIds.length <= 10"
+          v-if="syncablePlayerIds && syncablePlayerIds.length === 10"
           class="sd-sync-opt"
         >
           <el-checkbox v-model="syncToTable" :disabled="saving">
-            清包后将这 {{ syncablePlayerIds.length }} 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
+            清包后将这 10 位玩家同步到当前房间{{ activeTableName ? `「${activeTableName}」` : '' }}
           </el-checkbox>
         </div>
       </template>
@@ -277,8 +277,8 @@ async function loadPreview() {
   const wLen = props.winnerIds.length
   const lLen = props.loserIds.length
   const tLen = props.teaOnlyIds.length
-  if (wLen < 1 || lLen < 1 || wLen !== lLen || wLen > 5 || wLen + lLen + tLen > 10) {
-    errorText.value = '清包局必须满足胜负人数相等（1V1 ~ 5V5）且总人数不超过 10 人'
+  if (wLen < 1 || lLen < 1 || wLen !== lLen || wLen > 5 || wLen + lLen + tLen !== 10) {
+    errorText.value = '清包局必须满 10 人（含发包玩家）且胜负人数相等（1V1 ~ 5V5）'
     preview.value = null
     return
   }

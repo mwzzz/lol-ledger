@@ -185,20 +185,20 @@
               isEvenSettle ? targetWinCount : '-'
             }}
           </span>
-          <span v-if="activePlayers.length < 2" class="muted small">
-            （凑齐 2/4/6/8/10 名偶数玩家即可点一半胜方，其余自动记为败方）
+          <span v-if="!isFullRoom" class="muted small">
+            （还差 {{ 10 - activePlayers.length }} 人，凑满 10 人后即可勾选胜方一键清包）
           </span>
           <span v-else-if="settlePlayers.length < 2" class="muted small">
-            （参与记账的玩家不足 2 人，请取消部分发包或再加人）
+            （至少保留 2 名记账玩家，若全员发包请走顶部「开一局」）
           </span>
           <span v-else-if="!isEvenSettle" class="muted small">
-            （当前记账人数为奇数，请增减 1 人或点卡片右上角「包」将发包玩家标为只扣茶水）
+            （发包人数需为偶数，请再标 1 人或取消 1 人发包）
           </span>
           <span v-else-if="winnerIds.length < targetWinCount" class="muted small">
             （请点选 <b>{{ targetWinCount }} 名胜方</b>，其余 {{ targetWinCount }} 人自动记为败方）
           </span>
           <span v-else class="win-ok small">
-            已就绪（{{ scaleLabel }}）：可一键清包结算，清包后继续保留房内玩家
+            已就绪（{{ scaleLabel }}）：可一键清包结算，清包后继续保留这 10 位玩家在房内
           </span>
         </div>
 
@@ -298,12 +298,13 @@ const activeTable = computed<WorkbenchTable | null>(() => {
 })
 
 const activePlayers = computed<WorkbenchPlayer[]>(() => activeTable.value?.players || [])
+const isFullRoom = computed(() => activePlayers.value.length === 10)
 const teaOnlySet = computed(() => new Set(teaOnlyIds.value))
 const settlePlayers = computed(() =>
   activePlayers.value.filter((p) => !teaOnlySet.value.has(p.id)),
 )
 const isEvenSettle = computed(
-  () => settlePlayers.value.length >= 2 && settlePlayers.value.length % 2 === 0,
+  () => isFullRoom.value && settlePlayers.value.length >= 2 && settlePlayers.value.length % 2 === 0,
 )
 const targetWinCount = computed(() =>
   isEvenSettle.value ? settlePlayers.value.length / 2 : 0,
@@ -583,11 +584,15 @@ function toggleWinner(playerId: number) {
     winnerIds.value = winnerIds.value.filter((id) => id !== playerId)
     return
   }
+  if (!isFullRoom.value) {
+    ElMessage.info(`房间需凑满 10 人后再选择胜方（当前 ${activePlayers.value.length}/10 人）`)
+    return
+  }
   if (!isEvenSettle.value) {
     ElMessage.info(
       settlePlayers.value.length < 2
-        ? '参与记账的玩家至少需要 2 人（1V1）'
-        : '当前参与记账人数为奇数，请调整房内人数或标为发包使其为偶数后再选胜方',
+        ? '至少需要保留 2 名记账玩家（1V1），若全员发包请走顶部「开一局」'
+        : '发包人数需为偶数（0/2/4/6/8 人），请再标 1 人或取消 1 人发包后再选胜方',
     )
     return
   }
@@ -627,7 +632,7 @@ async function onTableSettled() {
 }
 
 async function onGlobalMatchSettled(_session: SessionRow, syncPlayerIds?: number[]) {
-  if (syncPlayerIds && syncPlayerIds.length >= 2 && syncPlayerIds.length <= 10 && activeTable.value) {
+  if (syncPlayerIds && syncPlayerIds.length === 10 && activeTable.value) {
     clearMarks()
     await updateActivePlayers(syncPlayerIds)
   } else {

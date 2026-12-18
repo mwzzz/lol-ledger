@@ -363,14 +363,39 @@ def test_settle_guards_5v5_duplicates_blacklist(client, admin_headers) -> None:
         == 400
     )
 
-    # 胜负均为空 (0 vs 0) 被拒绝
+    # 不足 10 人（纯 3V3 共 6 人 / 4V4+1发包 共 9 人）被拒绝
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:3]],
+                "loser_ids": [p["id"] for p in players[3:6]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:4]],
+                "loser_ids": [p["id"] for p in players[4:8]],
+                "tea_only_ids": [players[8]["id"]],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 胜负均为空 (0 vs 0 + 10发包) 被拒绝
     assert (
         client.post(
             "/api/v1/sessions/settle",
             json={
                 "winner_ids": [],
                 "loser_ids": [],
-                "tea_only_ids": [players[0]["id"]],
+                "tea_only_ids": [p["id"] for p in players],
             },
             headers=admin_headers,
         ).status_code
@@ -762,12 +787,25 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     )
     players = _create_10_players(client, admin_headers, "混打选手")
 
-    # 1. 纯 3V3 清包（6 人局，无发包）
+    # 1. 不足 10 人（纯 3V3 共 6 人）被拒绝；补足 4 名发包玩家构成 3V3 + 4 发包（满 10 人）正常结算
+    assert (
+        client.post(
+            "/api/v1/sessions/settle",
+            json={
+                "winner_ids": [p["id"] for p in players[:3]],
+                "loser_ids": [p["id"] for p in players[3:6]],
+            },
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+
     pv_3v3 = client.post(
         "/api/v1/sessions/settle/preview",
         json={
             "winner_ids": [p["id"] for p in players[:3]],
             "loser_ids": [p["id"] for p in players[3:6]],
+            "tea_only_ids": [p["id"] for p in players[6:10]],
         },
         headers=staff_headers,
     )
@@ -775,23 +813,25 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     pv3 = pv_3v3.json()
     assert len(pv3["winners"]) == 3
     assert len(pv3["losers"]) == 3
-    assert pv3["tea_only"] == []
-    assert pv3["tea_total_cents"] == 1800
+    assert len(pv3["tea_only"]) == 4
+    assert pv3["tea_total_cents"] == 3000
 
     s_3v3 = client.post(
         "/api/v1/sessions/settle",
         json={
             "winner_ids": [p["id"] for p in players[:3]],
             "loser_ids": [p["id"] for p in players[3:6]],
-            "name": "3V3测试局",
+            "tea_only_ids": [p["id"] for p in players[6:10]],
+            "name": "3V3加4发包测试局",
         },
         headers=staff_headers,
     )
     assert s_3v3.status_code == 201, s_3v3.text
-    assert s_3v3.json()["player_count"] == 6
-    assert s_3v3.json()["tea_total_cents"] == 1800
+    assert s_3v3.json()["player_count"] == 10
+    assert s_3v3.json()["tea_total_cents"] == 3000
     assert client.get(f"/api/v1/players/{players[0]['id']}", headers=admin_headers).json()["deposit_cents"] == 12700
     assert client.get(f"/api/v1/players/{players[3]['id']}", headers=admin_headers).json()["deposit_cents"] == 6700
+    assert client.get(f"/api/v1/players/{players[6]['id']}", headers=admin_headers).json()["deposit_cents"] == 9700
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
 
     # 验证看板分红与差额=0
@@ -800,14 +840,23 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
         f"/api/v1/summary/operators?date_from={today}&date_to={today}",
         headers=admin_headers,
     ).json()
-    assert sm["totals"]["tea_cents"] == 1800
-    assert sm["totals"]["dividend_cents"] == 900
+    assert sm["totals"]["tea_cents"] == 3000
+    assert sm["totals"]["dividend_cents"] == 1500
     staff_row = next(r for r in sm["rows"] if r["user"]["username"] == "xiaomei")
     assert staff_row["cash_diff_cents"] == 0
 
-    # 2. 混打 4V4 + 2 发包（p8 专属茶水 ¥1 + ¥2 赠金 + 报名签到；p9 免茶水名单 + 报名签到）
+    # 2. 混打 4V4 + 2 发包（p8 专属茶水 ¥1 + ¥2 赠金 + 报名签到；新建 p_exempt 免茶水名单 + 报名签到）
     p8 = players[8]
-    p9 = players[9]
+    p_exempt = new_player(client, admin_headers, "免茶发包#1099")
+    assert (
+        client.post(
+            f"/api/v1/players/{p_exempt['id']}/deposits",
+            json={"amount_cents": 10000, "note": "初始押金"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    p8_base_deposit = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()["deposit_cents"]
     assert (
         client.patch(
             f"/api/v1/players/{p8['id']}",
@@ -826,7 +875,7 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     )
     assert (
         client.patch(
-            f"/api/v1/players/{p9['id']}",
+            f"/api/v1/players/{p_exempt['id']}",
             json={"checkin_enrolled": True},
             headers=admin_headers,
         ).status_code
@@ -837,7 +886,7 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     assert (
         client.post(
             f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
-            json={"content": p9["game_id"]},
+            json={"content": p_exempt["game_id"]},
             headers=admin_headers,
         ).status_code
         == 201
@@ -845,7 +894,7 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
 
     w4 = [p["id"] for p in players[:4]]
     l4 = [p["id"] for p in players[4:8]]
-    t2 = [p8["id"], p9["id"]]
+    t2 = [p8["id"], p_exempt["id"]]
 
     pv_mix = client.post(
         "/api/v1/sessions/settle/preview",
@@ -884,11 +933,11 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
 
     # 发包玩家只扣茶水不加减本金、局数 +1
     p8_after = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
-    assert p8_after["deposit_cents"] == 10000
+    assert p8_after["deposit_cents"] == p8_base_deposit
     assert p8_after["bonus_cents"] == 100
-    assert p8_after["games_played"] == 1
+    assert p8_after["games_played"] == 2
 
-    p9_after = client.get(f"/api/v1/players/{p9['id']}", headers=admin_headers).json()
+    p9_after = client.get(f"/api/v1/players/{p_exempt['id']}", headers=admin_headers).json()
     assert p9_after["deposit_cents"] == 10000
     assert p9_after["games_played"] == 1
 
@@ -896,9 +945,9 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
     board = {row["player_id"]: row for row in ov["leaderboard"]}
     assert board[p8["id"]]["checked_in_today"] is True
-    assert board[p9["id"]]["checked_in_today"] is False
+    assert board[p_exempt["id"]]["checked_in_today"] is False
 
-    # 120s 重复预警：相同 4V4+2发包 触发；去掉 1 个发包不触发
+    # 120s 重复预警：相同 4V4+2发包 触发；不同发包组合（3V3+4发包）不触发
     dup_same = client.post(
         "/api/v1/sessions/settle/preview",
         json={"winner_ids": w4, "loser_ids": l4, "tea_only_ids": t2},
@@ -909,7 +958,11 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
 
     dup_diff = client.post(
         "/api/v1/sessions/settle/preview",
-        json={"winner_ids": w4, "loser_ids": l4, "tea_only_ids": [p8["id"]]},
+        json={
+            "winner_ids": w4[:3],
+            "loser_ids": l4[:3],
+            "tea_only_ids": [*t2, w4[3], l4[3]],
+        },
         headers=staff_headers,
     ).json()
     assert dup_diff["recent_duplicate"] is False
@@ -925,9 +978,9 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     assert vr.status_code == 200, vr.text
 
     p8_voided = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
-    assert p8_voided["deposit_cents"] == 10000
+    assert p8_voided["deposit_cents"] == p8_base_deposit
     assert p8_voided["bonus_cents"] == 200
-    assert p8_voided["games_played"] == 0
+    assert p8_voided["games_played"] == 1
 
     p8_ledger = client.get(
         f"/api/v1/players/{p8['id']}/ledger", headers=admin_headers
@@ -947,7 +1000,7 @@ def test_settle_flexible_counts_and_tea_only_void_restore(
     assert rr.status_code == 200, rr.text
 
     p8_restored = client.get(f"/api/v1/players/{p8['id']}", headers=admin_headers).json()
-    assert p8_restored["deposit_cents"] == 10000
+    assert p8_restored["deposit_cents"] == p8_base_deposit
     assert p8_restored["bonus_cents"] == 100
-    assert p8_restored["games_played"] == 1
+    assert p8_restored["games_played"] == 2
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True

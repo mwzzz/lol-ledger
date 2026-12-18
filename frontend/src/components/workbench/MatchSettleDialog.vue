@@ -44,7 +44,7 @@
           <div>
             <div><b>点击上传、拖拽或直接 Ctrl+V 粘贴</b> WeGame / 英雄联盟战绩结算截图</div>
             <div class="muted small">
-              自动区分「胜方」与「败方」；支持删除或一键标为「发包（只扣茶水）」，胜负需人数相等（1V1 ~ 5V5）
+              自动区分「胜方」与「败方」；发包玩家点「发包」标为只扣茶水，本局需满 10 人且胜负人数相等
             </div>
           </div>
         </div>
@@ -71,14 +71,14 @@
             <span v-if="teaOnly.length > 0" class="cnt tea">
               发包（只扣茶水）：{{ resolvedTeaOnlyIds.length }}
             </span>
+            <span v-if="totalResolvedCount !== 10" class="cnt err">
+              需满 10 人（当前 {{ totalResolvedCount }}/10）
+            </span>
             <span
-              v-if="resolvedWinnerIds.length !== resolvedLoserIds.length"
+              v-else-if="resolvedWinnerIds.length !== resolvedLoserIds.length"
               class="cnt err"
             >
               胜负人数需相等（当前 {{ resolvedWinnerIds.length }} vs {{ resolvedLoserIds.length }}）
-            </span>
-            <span v-else-if="totalResolvedCount > 10" class="cnt err">
-              参与总人数不能超过 10 人（当前 {{ totalResolvedCount }}）
             </span>
             <span v-if="duplicateIds.size > 0" class="cnt err">存在 {{ duplicateIds.size }} 个重复玩家</span>
             <span v-if="blacklistedNames.length > 0" class="cnt err">
@@ -128,7 +128,16 @@
                       发包
                     </el-button>
                     <el-button link size="small" @click="moveSlot('win', 'loss', idx)">→ 败方</el-button>
-                    <el-button link type="danger" size="small" @click="removeSlot('win', idx)">×</el-button>
+                    <el-button
+                      v-if="totalSlotCount > 10"
+                      link
+                      type="danger"
+                      size="small"
+                      title="删除 AI 多余误识别项"
+                      @click="removeSlot('win', idx)"
+                    >
+                      ×
+                    </el-button>
                   </div>
                 </div>
                 <el-select
@@ -210,7 +219,16 @@
                       发包
                     </el-button>
                     <el-button link size="small" @click="moveSlot('loss', 'win', idx)">← 胜方</el-button>
-                    <el-button link type="danger" size="small" @click="removeSlot('loss', idx)">×</el-button>
+                    <el-button
+                      v-if="totalSlotCount > 10"
+                      link
+                      type="danger"
+                      size="small"
+                      title="删除 AI 多余误识别项"
+                      @click="removeSlot('loss', idx)"
+                    >
+                      ×
+                    </el-button>
                   </div>
                 </div>
                 <el-select
@@ -302,7 +320,16 @@
                   >
                     → 败方
                   </el-button>
-                  <el-button link type="danger" size="small" @click="removeSlot('tea', idx)">×</el-button>
+                  <el-button
+                    v-if="totalSlotCount > 10"
+                    link
+                    type="danger"
+                    size="small"
+                    title="删除 AI 多余误识别项"
+                    @click="removeSlot('tea', idx)"
+                  >
+                    ×
+                  </el-button>
                 </div>
               </div>
               <el-select
@@ -473,10 +500,10 @@ const blacklistedNames = computed(() =>
 
 const canProceedSettle = computed(
   () =>
+    totalResolvedCount.value === 10 &&
     resolvedWinnerIds.value.length >= 1 &&
     resolvedWinnerIds.value.length <= 5 &&
     resolvedWinnerIds.value.length === resolvedLoserIds.value.length &&
-    totalResolvedCount.value <= 10 &&
     duplicateIds.value.size === 0 &&
     blacklistedNames.value.length === 0,
 )

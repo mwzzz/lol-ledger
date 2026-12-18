@@ -308,8 +308,10 @@ def _validate_settle_sides(
         raise AppError("清包局胜方和败方人数必须相等（1V1 ~ 5V5）")
     if len(w_ids) > SETTLE_MAX_TEAM_SIZE:
         raise AppError(f"清包局每侧最多 {SETTLE_MAX_TEAM_SIZE} 名玩家")
-    if len(w_ids) + len(l_ids) + len(t_ids) > SETTLE_MAX_TOTAL_PLAYERS:
-        raise AppError(f"单局参与总人数不能超过 {SETTLE_MAX_TOTAL_PLAYERS} 人")
+    if len(w_ids) + len(l_ids) + len(t_ids) != SETTLE_MAX_TOTAL_PLAYERS:
+        raise AppError(
+            f"清包局总人数必须恰好为 {SETTLE_MAX_TOTAL_PLAYERS} 人（含发包·只扣茶水玩家）"
+        )
 
     winners = [get_player(session, pid, merchant_id) for pid in w_ids]
     losers = [get_player(session, pid, merchant_id) for pid in l_ids]
@@ -470,7 +472,7 @@ def create_settle_session(
     note: str = "",
     ip: str = "",
 ) -> dict:
-    """记账清包模式 1V1~5V5 一次性结算：先按每人茶水扣费（免茶水 0 元仍保留局数+1），再对胜负双方做 ±stake 零和划账；发包玩家仅扣茶水不划转本金。"""
+    """记账清包模式满 10 人（1V1~5V5 + 偶数发包）一次性结算：先按每人茶水扣费（免茶水 0 元仍保留局数+1），再对胜负双方做 ±stake 零和划账；发包玩家仅扣茶水不划转本金。"""
     merchant_id = actor.merchant_id
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
         session, merchant_id, winner_ids, loser_ids, tea_only_ids
