@@ -153,6 +153,7 @@ def update_user(
         is_active=payload.is_active,
         can_edit_ledger_operator=payload.can_edit_ledger_operator,
         can_pay_salary=payload.can_pay_salary,
+        hide_in_dashboard=payload.hide_in_dashboard,
         ip=client_ip(request),
     )
     return user_row(user, include_special_perms=True)

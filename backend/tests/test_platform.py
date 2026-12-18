@@ -480,3 +480,92 @@ def test_new_merchant_has_empty_tool_lists(client, superadmin_headers) -> None:
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     payload = client.get("/api/v1/tools/name-lists", headers=headers).json()
     assert payload == {"lists": []}
+
+
+def test_hide_in_dashboard_excludes_from_operator_summary_only(
+    client, superadmin_headers, admin_headers
+) -> None:
+    """开启 hide_in_dashboard 的账号仅在看板「时段操作人汇总」及发工资名单中隐藏，段位维护/今日实时/流水不变。"""
+    # 为默认商家创建发工资专用账号
+    created = client.post(
+        "/api/v1/platform/merchants/1/users",
+        json={
+            "username": "gz_hidden",
+            "password": DEFAULT_PASSWORD,
+            "display_name": "发工资",
+            "role": "admin",
+        },
+        headers=superadmin_headers,
+    )
+    assert created.status_code == 201, created.text
+    gz_id = created.json()["id"]
+    assert created.json()["hide_in_dashboard"] is False
+
+    # 门店管理员无权操作平台账号开关
+    assert (
+        client.patch(
+            f"/api/v1/platform/users/{gz_id}",
+            json={"hide_in_dashboard": True},
+            headers=admin_headers,
+        ).status_code
+        == 403
+    )
+
+    # 开发者开启汇总隐藏
+    toggled = client.patch(
+        f"/api/v1/platform/users/{gz_id}",
+        json={"can_pay_salary": True, "hide_in_dashboard": True},
+        headers=superadmin_headers,
+    )
+    assert toggled.status_code == 200, toggled.text
+    assert toggled.json()["hide_in_dashboard"] is True
+
+    gz_tok = _login(client, "gz_hidden").json()["access_token"]
+    gz_headers = {"Authorization": f"Bearer {gz_tok}"}
+
+    # 用 gz_hidden 新建玩家（带段位位置）、加押金 3000 分、开局扣茶水 200 分
+    p = new_player(client, gz_headers, "隐身统计测试#0001", account="翡翠·打野")
+    assert (
+        client.post(
+            f"/api/v1/players/{p['id']}/deposits",
+            json={"amount_cents": 3000, "note": "手动测试押金"},
+            headers=gz_headers,
+        ).status_code
+        == 201
+    )
+    create_session(client, gz_headers, [p["id"]], tea=200)
+
+    # 1. 时段操作人汇总与发工资预览中完全隐藏 gz_hidden（rows 与 totals 均排除）
+    sm = client.get("/api/v1/summary/operators", headers=admin_headers).json()
+    assert gz_id not in {row["user"]["id"] for row in sm["rows"]}
+    assert sm["totals"]["add_deposit_cents"] == 0
+    assert sm["totals"]["tea_cents"] == 0
+
+    sal_prev = client.get(
+        "/api/v1/salary/preview",
+        params={"date_from": sm["date_from"], "date_to": sm["date_to"]},
+        headers=gz_headers,
+    ).json()
+    assert gz_id not in {row["user_id"] for row in sal_prev["items"]}
+
+    # 2. 段位位置维护统计、今日实时与账本流水仍保留该账号
+    maint = client.get("/api/v1/summary/account-maintenance", headers=admin_headers).json()
+    assert gz_id in {row["user"]["id"] for row in maint["rows"]}
+
+    ov = client.get("/api/v1/overview", headers=admin_headers).json()
+    assert ov["today"]["tea_cents"] == 200
+    assert ov["today"]["add_deposit_cents"] == 3000
+
+    # 3. 关闭汇总隐藏后立即恢复显示
+    assert (
+        client.patch(
+            f"/api/v1/platform/users/{gz_id}",
+            json={"hide_in_dashboard": False},
+            headers=superadmin_headers,
+        ).status_code
+        == 200
+    )
+    sm2 = client.get("/api/v1/summary/operators", headers=admin_headers).json()
+    assert gz_id in {row["user"]["id"] for row in sm2["rows"]}
+    assert sm2["totals"]["add_deposit_cents"] == 3000
+    assert sm2["totals"]["tea_cents"] == 200

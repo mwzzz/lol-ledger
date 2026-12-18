@@ -461,6 +461,7 @@ export interface AccountRow {
   is_superadmin?: boolean
   can_edit_ledger_operator?: boolean
   can_pay_salary?: boolean
+  hide_in_dashboard?: boolean
   dividend_rate_percent?: number | null
   merchant_id?: number
   last_login_at: string | null

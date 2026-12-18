@@ -347,6 +347,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"^\s*can_pay_salary[^\n]*\n", "", statement, flags=re.MULTILINE
             )
+        if version < 31 and "CREATE TABLE IF NOT EXISTS users" in statement:
+            statement = re.sub(
+                r"^\s*hide_in_dashboard[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 22 and "channel_finance_" in statement:
             continue
         if version < 21 and "CREATE TABLE IF NOT EXISTS players" in statement:
@@ -1797,6 +1801,54 @@ def test_upgrade_v29_to_v30_seeds_jiguang_website_url(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v30_to_v31_backfills_gongzi_hide_in_dashboard(tmp_path) -> None:
+    """v30 → v31：users 新增 hide_in_dashboard，自动为 gongzi/发工资 开启，其余账号默认关闭，且重复执行幂等。"""
+    path = tmp_path / "v30.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(30)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'meitian', 'h', '每天', 'admin', 1, 0, 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, password_changed_at, created_at, updated_at)"
+            " VALUES (2, 1, 'gongzi', 'h', '发工资', 'admin', 1, 0, 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 30")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            rows = conn.execute(
+                "SELECT username, hide_in_dashboard FROM users ORDER BY id"
+            ).fetchall()
+            assert rows == [("meitian", 0), ("gongzi", 1)]
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v31-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v31-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1813,6 +1865,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             }
             assert "is_superadmin" in user_columns
             assert "can_pay_salary" in user_columns
+            assert "hide_in_dashboard" in user_columns
             assert "dividend_rate_percent" in user_columns
             player_columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()

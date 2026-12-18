@@ -40,6 +40,7 @@ class User(Base):
     is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)
     can_edit_ledger_operator: Mapped[bool] = mapped_column(Boolean, default=False)
     can_pay_salary: Mapped[bool] = mapped_column(Boolean, default=False)
+    hide_in_dashboard: Mapped[bool] = mapped_column(Boolean, default=False)
     salary_player_id: Mapped[int | None] = mapped_column(
         ForeignKey("players.id"), nullable=True
     )

@@ -343,6 +343,7 @@ def update_user(
     is_active: bool | None = None,
     can_edit_ledger_operator: bool | None = None,
     can_pay_salary: bool | None = None,
+    hide_in_dashboard: bool | None = None,
     ip: str = "",
 ) -> User:
     _ensure_superadmin(actor)
@@ -386,6 +387,8 @@ def update_user(
         user.can_edit_ledger_operator = bool(can_edit_ledger_operator)
     if can_pay_salary is not None and effective_role == "admin":
         user.can_pay_salary = bool(can_pay_salary)
+    if hide_in_dashboard is not None:
+        user.hide_in_dashboard = bool(hide_in_dashboard)
     user.updated_at = now_text()
     write_audit(
         session,

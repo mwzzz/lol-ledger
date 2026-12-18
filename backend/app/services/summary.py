@@ -53,6 +53,7 @@ def operator_summary(
     use_summary_operator: bool = True,
     only_user_id: int | None = None,
     include_rate_meta: bool = True,
+    exclude_hidden: bool = False,
 ) -> dict:
     start_text, end_text = parse_bounds(date_from, date_to)
 
@@ -182,7 +183,7 @@ def operator_summary(
     rows: list[dict] = []
     for user_id, item in buckets.items():
         user = users.get(user_id)
-        if user is None:
+        if user is None or (exclude_hidden and bool(user.hide_in_dashboard)):
             continue
         user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
         dividend = dividend_by_mode(
@@ -209,7 +210,7 @@ def operator_summary(
 
     # 没开过局但还在职的店员也列出来，方便对账
     for user_id, user in users.items():
-        if user_id in buckets or not user.is_active:
+        if user_id in buckets or not user.is_active or (exclude_hidden and bool(user.hide_in_dashboard)):
             continue
         user_rate = effective_dividend_rate(user.dividend_rate_percent, rate)
         row_data = {

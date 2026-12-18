@@ -134,6 +134,7 @@ def user_row(
     if include_special_perms:
         data["can_edit_ledger_operator"] = bool(user.can_edit_ledger_operator)
         data["can_pay_salary"] = bool(user.can_pay_salary)
+        data["hide_in_dashboard"] = bool(user.hide_in_dashboard)
     if include_dividend_rate:
         data["dividend_rate_percent"] = (
             int(user.dividend_rate_percent)

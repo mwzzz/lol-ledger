@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v30**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v31**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`jiguang/`（极光电竞频道官网，纯静态单文件）、`deploy/`、`docs/`
 - 官网：`jiguang/index.html`（根路径）与 `jiguang/events.html`（`/events` 赛事页，配图 `jiguang/event-poster.jpg`），均为自包含静态页，服务 `jg.mwdec25.cn`；玩家自助查询在同域名 `/p`（旧根路径 `/?t=` 专属链接由 nginx 302 兼容）。本地 `npm run dev` 时 vite 中间件镜像该布局
@@ -60,7 +60,7 @@ cd frontend && npm run typecheck && npm run build
 | --- | --- |
 | 金额 | 一律**整数分**，字段名带 `_cents`，展示时再除 100 |
 | 茶水 | `sessions.tea_fee_cents` 是**本局默认每人茶水**；若玩家设了专属茶水（`players.custom_tea_cents`，仅管理员可设/清空，支持 0 元），优先于本局默认并固定按该金额扣费（`session_players.tea_fee_cents` 落实扣额）；免茶水名单仍最优先排除。一局茶水总额与操作人汇总按 `session_players.tea_fee_cents` 求和 |
-| 分红 | 两种模式：`percent`（茶水总额 × 比例）/ `fixed`（局数 × 每局金额），全店默认存在 `merchant_settings`；`percent` 模式下 `users.dividend_rate_percent`（可空 0~100）支持按账号覆盖（`NULL` 跟随全店默认）。看板汇总按个人比例实时算，店员只看自己的汇总与比例、看不到他人数据及全店默认比例/设置 |
+| 分红 | 两种模式：`percent`（茶水总额 × 比例）/ `fixed`（局数 × 每局金额），全店默认存在 `merchant_settings`；`percent` 模式下 `users.dividend_rate_percent`（可空 0~100）支持按账号覆盖（`NULL` 跟随全店默认）。看板汇总按个人比例实时算，店员只看自己的汇总与比例、看不到他人数据及全店默认比例/设置；v31 起超管可在平台管理为专用账号开启 `users.hide_in_dashboard`（迁移时自动为 `gongzi`/「发工资」开启），开启后仅在看板「时段操作人汇总」及发工资汇总中隐藏并排除统计，段位维护/今日实时/账本流水不变 |
 | 差额 | 收押金 − 退押金，按 `operator_id` 汇总；**正数=店员应交，负数=店长应补**，划转与发工资/撤销工资产生的押金流水不计入（看板时段汇总与顶部今日实时统一排除，账本原始流水保留） |
 | 时间归属 | 场次按 `played_at`，押金与分红按 `created_at`；统一东八区，字符串字典序即时序 |
 | 赠金 | `players.bonus_cents`，只能被 `normal_deduct` 扣茶水消耗，先扣赠金再扣现金；不能退款、不能划押。误加的赠金可由管理员或店员撤销（reason `bonus_void`，写一条反向流水只回退赠金、不动现金），仅限**未被茶水消耗且未撤销过**的 `add_bonus` 流水；已被茶水消耗撤不掉时，**仅门店管理员**可对玩家一键删除全部剩余赠金（`POST /players/{id}/bonus/delete`，同样写 `bonus_void`，只清赠金、不动现金） |

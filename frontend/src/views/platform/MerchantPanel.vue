@@ -167,7 +167,7 @@
     <el-drawer
       v-model="drawerVisible"
       :title="current ? `账号管理 · ${current.name}` : '账号管理'"
-      size="860px"
+      size="960px"
     >
       <div class="toolbar">
         <el-button type="primary" :icon="Plus" @click="openCreateAccount">新增账号</el-button>
@@ -230,6 +230,20 @@
                 :model-value="row.role === 'admin' && Boolean(row.can_pay_salary)"
                 :disabled="busyId === row.id || row.role !== 'admin'"
                 @change="(value: boolean) => togglePaySalary(row, value)"
+              />
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column label="汇总隐藏" width="92">
+          <template #default="{ row }">
+            <el-tooltip
+              content="开启后该账号不在看板「时段操作人汇总」及工资单中显示"
+              placement="top"
+            >
+              <el-switch
+                :model-value="Boolean(row.hide_in_dashboard)"
+                :disabled="busyId === row.id"
+                @change="(value: boolean) => toggleHideInDashboard(row, value)"
               />
             </el-tooltip>
           </template>
@@ -669,6 +683,17 @@ async function togglePaySalary(row: AccountRow, value: boolean) {
   try {
     await platformApi.updateUser(row.id, { can_pay_salary: value })
     ElMessage.success(value ? '已开启发工资权限' : '已关闭发工资权限')
+  } finally {
+    busyId.value = null
+    await loadAccounts()
+  }
+}
+
+async function toggleHideInDashboard(row: AccountRow, value: boolean) {
+  busyId.value = row.id
+  try {
+    await platformApi.updateUser(row.id, { hide_in_dashboard: value })
+    ElMessage.success(value ? '已设置看板汇总隐藏' : '已取消看板汇总隐藏')
   } finally {
     busyId.value = null
     await loadAccounts()

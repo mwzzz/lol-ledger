@@ -29,7 +29,9 @@ from app.timeutil import CN_TZ, now_cn, now_text, parse_text
 
 
 def _dividend_by_user(session: Session, merchant_id: int, start_text: str, end_text: str) -> dict[int, int]:
-    data = summary_service.operator_summary(session, merchant_id, start_text, end_text)
+    data = summary_service.operator_summary(
+        session, merchant_id, start_text, end_text, exclude_hidden=True
+    )
     out: dict[int, int] = {}
     for row in data["rows"]:
         user = row["user"]
@@ -449,7 +451,7 @@ def pay(
     start_text, end_text = summary_service.parse_bounds(date_from, date_to)
     wage_date = start_text[:10]
     summary_data = summary_service.operator_summary(
-        session, merchant_id, start_text, end_text
+        session, merchant_id, start_text, end_text, exclude_hidden=True
     )
     dividends: dict[int, int] = {}
     for row in summary_data["rows"]:
