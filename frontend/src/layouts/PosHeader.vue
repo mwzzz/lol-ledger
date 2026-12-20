@@ -64,10 +64,18 @@
         size="small"
         :icon="VideoPlay"
         class="open-session-btn"
-        title="开一局（快捷键 N）"
+        :title="app.openSessionShortcut ? `开一局（快捷键 ${app.openSessionShortcut}）` : '开一局'"
         @click="app.openSessionDialog()"
       >
-        开一局
+        <span>开一局</span>
+        <kbd
+          v-if="app.openSessionShortcut"
+          class="open-kbd desktop-only"
+          :title="`快捷键 ${app.openSessionShortcut} · 点击修改`"
+          @click.stop="app.shortcutDialogVisible = true"
+        >
+          {{ app.openSessionShortcut }}
+        </kbd>
       </el-button>
 
       <div v-if="!auth.isSuperadmin" class="shift-zone">
@@ -386,10 +394,35 @@ async function onMobileCommand(cmd: string) {
 
 .open-session-btn {
   height: 26px;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: 7px;
   font-weight: 600;
   flex: none;
+}
+
+.open-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.open-kbd:hover {
+  background: rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 255, 255, 0.65);
 }
 
 .shift-zone {

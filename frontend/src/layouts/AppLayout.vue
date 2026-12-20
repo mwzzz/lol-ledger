@@ -16,6 +16,9 @@
       @created="app.notifySessionCreated()"
     />
 
+    <!-- 全局快捷键设置弹窗 -->
+    <ShortcutDialog v-if="!auth.isSuperadmin" v-model="app.shortcutDialogVisible" />
+
     <!-- 全局更新日志抽屉 -->
     <el-drawer v-model="app.changelogVisible" title="更新日志" size="min(440px, 92vw)">
       <div class="changelog">
@@ -78,12 +81,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { authApi } from '@/api'
 import NewSessionDialog from '@/components/batches/NewSessionDialog.vue'
+import ShortcutDialog from '@/components/common/ShortcutDialog.vue'
 import { CHANGELOG } from '@/data/changelog'
 import BottomNav from '@/layouts/BottomNav.vue'
 import PosHeader from '@/layouts/PosHeader.vue'
 import SideRail from '@/layouts/SideRail.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { matchesShortcut } from '@/utils/shortcuts'
 
 const router = useRouter()
 const route = useRoute()
@@ -145,7 +150,15 @@ function onGlobalKeydown(event: KeyboardEvent) {
     return
   }
 
-  if (isEditableTarget(event.target)) return
+  const editable = isEditableTarget(event.target)
+
+  if (matchesShortcut(event, app.openSessionShortcut, editable)) {
+    event.preventDefault()
+    app.openSessionDialog()
+    return
+  }
+
+  if (editable) return
 
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
@@ -154,12 +167,6 @@ function onGlobalKeydown(event: KeyboardEvent) {
     } else {
       app.requestFocusSearch()
     }
-    return
-  }
-
-  if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault()
-    app.openSessionDialog()
   }
 }
 
@@ -170,6 +177,7 @@ onMounted(() => {
     void auth.fetchMe().catch(() => {})
   }
   if (!auth.isSuperadmin) {
+    app.loadUserShortcuts()
     void app.refreshToday()
     void app.refreshMyShift()
   }
@@ -192,6 +200,7 @@ watch(
   () => auth.user?.id,
   () => {
     if (!auth.isSuperadmin && auth.user) {
+      app.loadUserShortcuts()
       void app.refreshMyShift()
     }
   },

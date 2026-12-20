@@ -4,6 +4,7 @@ import { overviewApi, summaryApi } from '@/api'
 import type { OverviewTodayTotals, SummaryTotals } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { todayText } from '@/utils/datetime'
+import { DEFAULT_OPEN_SESSION_SHORTCUT, isValidShortcut } from '@/utils/shortcuts'
 import {
   getThemeMeta,
   normalizeTheme,
@@ -66,6 +67,8 @@ export const useAppStore = defineStore('app', {
     summaryRangeDay: (initialStoredSummaryRange?.savedDay ?? null) as string | null,
     changelogVisible: false,
     passwordDialogVisible: false,
+    shortcutDialogVisible: false,
+    openSessionShortcut: DEFAULT_OPEN_SESSION_SHORTCUT,
     posFocusSearchTick: 0,
     today: null as OverviewTodayTotals | null,
     todayLoaded: false,
@@ -121,6 +124,43 @@ export const useAppStore = defineStore('app', {
     },
     openSessionDialog() {
       this.sessionDialogVisible = true
+    },
+    loadUserShortcuts() {
+      const auth = useAuthStore()
+      const userId = auth.user?.id
+      if (!userId || auth.isSuperadmin) {
+        this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
+        return
+      }
+      try {
+        const stored = localStorage.getItem(`lol_open_session_shortcut_${userId}`)
+        if (stored === null) {
+          this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
+        } else if (isValidShortcut(stored)) {
+          this.openSessionShortcut = stored
+        } else {
+          this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
+        }
+      } catch {
+        this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
+      }
+    },
+    setOpenSessionShortcut(value: string): boolean {
+      if (!isValidShortcut(value)) return false
+      this.openSessionShortcut = value
+      const auth = useAuthStore()
+      const userId = auth.user?.id
+      if (userId && !auth.isSuperadmin) {
+        try {
+          localStorage.setItem(`lol_open_session_shortcut_${userId}`, value)
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return true
+    },
+    resetOpenSessionShortcut() {
+      this.setOpenSessionShortcut(DEFAULT_OPEN_SESSION_SHORTCUT)
     },
     notifySessionCreated() {
       this.sessionTick += 1
