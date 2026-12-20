@@ -86,23 +86,37 @@
           </div>
 
           <div v-if="item.status === 'matched' && item.matched_player" class="target">
-            {{ item.matched_player.game_id }}
-            <span v-if="item.matched_player.account" class="rank">
-              · {{ item.matched_player.account }}
-            </span>
-            <span
-              class="balance"
-              :class="{ negative: item.matched_player.balance_cents < 0 }"
+            <div class="target-info">
+              {{ item.matched_player.game_id }}
+              <span v-if="item.matched_player.account" class="rank">
+                · {{ item.matched_player.account }}
+              </span>
+              <span
+                class="balance"
+                :class="{ negative: item.matched_player.balance_cents < 0 }"
+              >
+                押金 ¥{{ formatBalance(
+                  item.matched_player.balance_cents,
+                  item.matched_player.bonus_cents,
+                  item.matched_player.deposit_cents,
+                ) }}
+              </span>
+              <em v-if="item.matched_player.is_blacklisted" class="tag danger">黑名单</em>
+              <em v-else-if="isTeaFree(item.matched_player.game_id)" class="tag">免茶水</em>
+              <em v-if="isLowDeposit(item.matched_player)" class="tag warn">押金不足</em>
+            </div>
+            <el-button
+              size="small"
+              class="deposit-btn"
+              :class="{ 'is-calm': !isLowDeposit(item.matched_player) }"
+              :type="isLowDeposit(item.matched_player) ? 'warning' : 'primary'"
+              :plain="isLowDeposit(item.matched_player)"
+              :link="!isLowDeposit(item.matched_player)"
+              :loading="depositLoadingId === item.matched_player.id"
+              @click="openDeposit(item.matched_player)"
             >
-              押金 ¥{{ formatBalance(
-                item.matched_player.balance_cents,
-                item.matched_player.bonus_cents,
-                item.matched_player.deposit_cents,
-              ) }}
-            </span>
-            <em v-if="item.matched_player.is_blacklisted" class="tag danger">黑名单</em>
-            <em v-else-if="isTeaFree(item.matched_player.game_id)" class="tag">免茶水</em>
-            <em v-if="isLowDeposit(item.matched_player)" class="tag warn">押金不足</em>
+              + 加押金
+            </el-button>
           </div>
           <div v-else-if="item.status === 'ambiguous'" class="ambiguous-wrap">
             <el-select
@@ -121,6 +135,19 @@
                 :disabled="isBlocked(candidate.player)"
               />
             </el-select>
+            <el-button
+              v-if="activePlayer(item)"
+              size="small"
+              class="deposit-btn"
+              :class="{ 'is-calm': !isLowDeposit(activePlayer(item)) }"
+              :type="isLowDeposit(activePlayer(item)) ? 'warning' : 'primary'"
+              :plain="isLowDeposit(activePlayer(item))"
+              :link="!isLowDeposit(activePlayer(item))"
+              :loading="depositLoadingId === activePlayer(item)?.id"
+              @click="openDeposit(activePlayer(item)!)"
+            >
+              + 加押金
+            </el-button>
             <el-button
               size="small"
               type="primary"
@@ -158,6 +185,13 @@
         </div>
       </div>
     </template>
+
+    <DepositDialog
+      v-model="depositVisible"
+      :player="depositTarget"
+      mode="add"
+      @saved="onDepositSaved"
+    />
   </div>
 </template>
 
@@ -167,7 +201,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { aiApi, playerApi } from '@/api'
-import type { AiCandidate, AiPlayerItem, AiPlayerRef, AiRecognizePayload } from '@/api/types'
+import type { AiCandidate, AiPlayerItem, AiPlayerRef, AiRecognizePayload, PlayerRow } from '@/api/types'
+import DepositDialog from '@/components/players/DepositDialog.vue'
 import { useAppStore } from '@/stores/app'
 import { formatBalance } from '@/utils/money'
 import { nameKey } from '@/utils/names'
@@ -185,6 +220,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (event: 'apply', ids: number[], meta: { auto: boolean; hasPending: boolean }): void
+  (event: 'deposited', player: PlayerRow): void
 }>()
 
 interface RowState extends AiPlayerItem {
@@ -203,6 +239,9 @@ const result = ref<AiRecognizePayload | null>(null)
 const rows = ref<RowState[]>([])
 const creatingName = ref<string | null>(null)
 const batchCreating = ref(false)
+const depositVisible = ref(false)
+const depositTarget = ref<PlayerRow | null>(null)
+const depositLoadingId = ref<number | null>(null)
 let currentFile: File | null = null
 
 const unmatchedRows = computed(() => rows.value.filter((item) => item.status === 'unmatched'))
@@ -335,7 +374,7 @@ function onDrop(event: DragEvent) {
 }
 
 function onPaste(event: ClipboardEvent) {
-  if (!props.active || !enabled.value || recognizing.value || result.value) return
+  if (!props.active || !enabled.value || recognizing.value || result.value || depositVisible.value) return
   const file = Array.from(event.clipboardData?.files || []).find((item) =>
     item.type.startsWith('image/'),
   )
@@ -523,12 +562,61 @@ async function createAllUnmatched() {
   }
 }
 
+function toPlayerRef(player: PlayerRow): AiPlayerRef {
+  return {
+    id: player.id,
+    game_id: player.game_id,
+    account: player.account || '',
+    deposit_cents: player.deposit_cents,
+    bonus_cents: player.bonus_cents,
+    balance_cents: player.balance_cents,
+    is_blacklisted: player.is_blacklisted,
+  }
+}
+
+function syncPlayer(updated: PlayerRow) {
+  const nextRef = toPlayerRef(updated)
+  for (const item of rows.value) {
+    if (item.matched_player?.id === updated.id) {
+      item.matched_player = { ...nextRef }
+    }
+    if (item.candidates?.length) {
+      for (const candidate of item.candidates) {
+        if (candidate.player.id === updated.id) {
+          candidate.player = { ...nextRef }
+        }
+      }
+    }
+  }
+}
+
+async function openDeposit(player: AiPlayerRef) {
+  if (depositLoadingId.value !== null) return
+  depositLoadingId.value = player.id
+  try {
+    depositTarget.value = await playerApi.get(player.id)
+    depositVisible.value = true
+  } catch {
+    ElMessage.error('获取玩家信息失败，请重试')
+  } finally {
+    depositLoadingId.value = null
+  }
+}
+
+function onDepositSaved(updated: PlayerRow) {
+  syncPlayer(updated)
+  app.notifyPlayerCreated()
+  void app.refreshToday()
+  void app.refreshMyShift()
+  emit('deposited', updated)
+}
+
 function apply(auto = false) {
   if (!selectedIds.value.length) return
   emit('apply', selectedIds.value, { auto, hasPending: hasPendingRows.value })
 }
 
-defineExpose({ recognizeFile: recognize })
+defineExpose({ recognizeFile: recognize, syncPlayer })
 </script>
 
 <style scoped>
@@ -714,8 +802,32 @@ defineExpose({ recognizeFile: recognize })
   color: var(--el-color-success);
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.target-info {
+  display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.deposit-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.deposit-btn.is-calm {
+  opacity: 0.72;
+  font-size: 11.5px;
+}
+
+.deposit-btn.is-calm:hover {
+  opacity: 1;
 }
 
 .balance {

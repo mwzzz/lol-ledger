@@ -834,6 +834,7 @@ watch(
   () => {
     void load()
     void loadSummary()
+    void settleWorkbenchRef.value?.refreshTables()
   },
 )
 

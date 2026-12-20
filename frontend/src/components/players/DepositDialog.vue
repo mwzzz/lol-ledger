@@ -3,6 +3,7 @@
     :model-value="modelValue"
     :title="title"
     width="460px"
+    append-to-body
     :close-on-click-modal="false"
     @opened="focusAmount"
     @update:model-value="close"
@@ -169,7 +170,7 @@ const quickPresets = computed<QuickPreset[]>(() => {
     for (const c of campaigns.value) {
       map.set(c.threshold_cents, c.bonus_cents)
     }
-    const baseCents = [3000, 5000, 10000, 20000, 50000]
+    const baseCents = [3000, 5000, 6000, 6600, 10000]
     const merged = new Set<number>([...baseCents, ...campaigns.value.map((c) => c.threshold_cents)])
     return [...merged]
       .filter((c) => c > 0)

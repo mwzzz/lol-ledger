@@ -266,6 +266,7 @@
         :tea-free-keys="[]"
         :tea-fee-cents="teaCents"
         @apply="onApplyLobbyAi"
+        @deposited="onLobbyAiDeposited"
       />
     </el-dialog>
 
@@ -577,6 +578,10 @@ async function onTableCommand(cmd: string) {
       // cancel
     }
   }
+}
+
+function onLobbyAiDeposited() {
+  void loadTables()
 }
 
 async function onApplyLobbyAi(

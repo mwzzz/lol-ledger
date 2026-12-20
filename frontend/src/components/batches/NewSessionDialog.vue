@@ -8,10 +8,12 @@
     @update:model-value="close"
   >
     <AiPlayerRecognition
+      ref="aiRef"
       :active="modelValue"
       :tea-free-keys="teaFreeKeys"
       :tea-fee-cents="teaCents"
       @apply="applyAiPlayers"
+      @deposited="onPlayerDeposited"
     />
 
     <div class="players-head">
@@ -25,11 +27,24 @@
       <div v-for="(slot, index) in slots" :key="index" class="slot" :class="{ empty: !slot }">
         <span class="idx">#{{ index + 1 }}</span>
         <PlayerSelect
+          :ref="(el) => setSlotSelectRef(index, el)"
           v-model="slots[index]"
           :exclude-ids="otherSelected(index)"
           :tea-free-keys="teaFreeKeys"
           :placeholder="slot ? '已选择' : '+ 添加'"
         />
+        <el-button
+          v-if="slot"
+          link
+          :type="isSlotLowOrNeg(slot) ? 'warning' : 'primary'"
+          size="small"
+          class="slot-deposit"
+          :class="{ 'is-alert': isSlotLowOrNeg(slot) }"
+          :loading="depositLoadingId === slot"
+          @click="openSlotDeposit(slot)"
+        >
+          + 加押
+        </el-button>
         <el-button v-if="slot" link type="info" class="clear" @click="slots[index] = null">
           清空
         </el-button>
@@ -76,6 +91,13 @@
         创建
       </el-button>
     </template>
+
+    <DepositDialog
+      v-model="depositVisible"
+      :player="depositTarget"
+      mode="add"
+      @saved="onSlotDepositSaved"
+    />
   </el-dialog>
 </template>
 
@@ -83,12 +105,16 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 
-import { sessionApi, settingsApi, toolListApi } from '@/api'
-import type { PreviewPayload } from '@/api/types'
+import { playerApi, sessionApi, settingsApi, toolListApi } from '@/api'
+import type { PlayerRow, PreviewPayload } from '@/api/types'
 import AiPlayerRecognition from '@/components/batches/AiPlayerRecognition.vue'
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
+import DepositDialog from '@/components/players/DepositDialog.vue'
+import { useAppStore } from '@/stores/app'
 import { formatCents } from '@/utils/money'
 import { nameKey } from '@/utils/names'
+
+const app = useAppStore()
 
 const props = defineProps<{ modelValue: boolean }>()
 
@@ -98,6 +124,17 @@ const emit = defineEmits<{
 }>()
 
 type PreviewState = 'idle' | 'loading' | 'error' | 'safe' | 'negative'
+
+const aiRef = ref<{ syncPlayer: (player: PlayerRow) => void } | null>(null)
+const slotSelectRefs = ref<(({ updatePlayerOption: (player: PlayerRow) => void } | null))[]>([])
+const depositVisible = ref(false)
+const depositTarget = ref<PlayerRow | null>(null)
+const depositLoadingId = ref<number | null>(null)
+
+function setSlotSelectRef(index: number, el: unknown) {
+  slotSelectRefs.value[index] =
+    (el as { updatePlayerOption: (player: PlayerRow) => void } | null) || null
+}
 
 const slots = ref<(number | null)[]>(Array(10).fill(null))
 const adding = ref<number | null>(null)
@@ -130,6 +167,28 @@ const lowDepositPlayers = computed(() => {
     .filter((item) => item.deduct_cents > 0 && item.before_cents < item.deduct_cents * 11)
     .map((item) => item.game_id)
 })
+
+const negativeIdSet = computed(() => {
+  const set = new Set<number>()
+  for (const item of preview.value?.items || []) {
+    if (item.negative) set.add(item.player_id)
+  }
+  return set
+})
+
+const lowDepositIdSet = computed(() => {
+  const set = new Set<number>()
+  for (const item of preview.value?.items || []) {
+    if (item.deduct_cents > 0 && item.before_cents < item.deduct_cents * 11) {
+      set.add(item.player_id)
+    }
+  }
+  return set
+})
+
+function isSlotLowOrNeg(playerId: number): boolean {
+  return negativeIdSet.value.has(playerId) || lowDepositIdSet.value.has(playerId)
+}
 
 const previewState = computed<PreviewState>(() => {
   if (!filledCount.value) return 'idle'
@@ -282,6 +341,36 @@ function retryPreview() {
   schedulePreview(true)
 }
 
+function onPlayerDeposited(updated: PlayerRow) {
+  aiRef.value?.syncPlayer(updated)
+  for (const refItem of slotSelectRefs.value) {
+    refItem?.updatePlayerOption(updated)
+  }
+  if (filledCount.value) {
+    schedulePreview(true)
+  }
+}
+
+async function openSlotDeposit(playerId: number) {
+  if (depositLoadingId.value !== null) return
+  depositLoadingId.value = playerId
+  try {
+    depositTarget.value = await playerApi.get(playerId)
+    depositVisible.value = true
+  } catch {
+    ElMessage.error('获取玩家信息失败，请重试')
+  } finally {
+    depositLoadingId.value = null
+  }
+}
+
+function onSlotDepositSaved(updated: PlayerRow) {
+  onPlayerDeposited(updated)
+  app.notifyPlayerCreated()
+  void app.refreshToday()
+  void app.refreshMyShift()
+}
+
 watch([() => filledIds.value.join(','), teaCents], () => schedulePreview())
 
 function close() {
@@ -380,8 +469,24 @@ async function submit() {
   font-variant-numeric: tabular-nums;
 }
 
+.slot-deposit {
+  flex: none;
+  font-size: 11.5px;
+  padding: 0 2px;
+  margin-left: 0;
+  opacity: 0.78;
+}
+
+.slot-deposit:hover,
+.slot-deposit.is-alert {
+  opacity: 1;
+  font-weight: 600;
+}
+
 .clear {
+  flex: none;
   font-size: 12px;
+  margin-left: 0;
 }
 
 .add-row {

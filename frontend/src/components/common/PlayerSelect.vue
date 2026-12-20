@@ -38,7 +38,7 @@
 import { ref, watch } from 'vue'
 
 import { playerApi } from '@/api'
-import type { PlayerOption } from '@/api/types'
+import type { PlayerOption, PlayerRow } from '@/api/types'
 import { formatBalance } from '@/utils/money'
 import { nameKey } from '@/utils/names'
 
@@ -126,9 +126,27 @@ function onChange(value: number | null) {
   emit('change', found)
 }
 
+function updatePlayerOption(player: PlayerRow) {
+  const nextOption: PlayerOption = {
+    id: player.id,
+    game_id: player.game_id,
+    account: player.account,
+    is_blacklisted: player.is_blacklisted,
+    deposit_cents: player.deposit_cents,
+    bonus_cents: player.bonus_cents,
+    balance_cents: player.balance_cents,
+  }
+  const index = options.value.findIndex((item) => item.id === player.id)
+  if (index >= 0) {
+    options.value = options.value.map((item, i) => (i === index ? nextOption : item))
+  } else if (props.modelValue === player.id) {
+    options.value = [nextOption, ...options.value]
+  }
+}
+
 watch(() => props.modelValue, ensureSelected, { immediate: true })
 
-defineExpose({ reload: load, focus: () => selectRef.value?.focus?.() })
+defineExpose({ reload: load, focus: () => selectRef.value?.focus?.(), updatePlayerOption })
 </script>
 
 <style scoped>
