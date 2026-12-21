@@ -388,6 +388,30 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"^\s*salary_player_id[^\n]*\n", "", statement, flags=re.MULTILINE
             )
+        if version < 33 and "CREATE TABLE IF NOT EXISTS users" in statement:
+            statement = re.sub(
+                r"^\s*salary_pay_method[^\n]*\n(?:\s*CHECK[^\n]*\n)?",
+                "",
+                statement,
+                flags=re.MULTILINE,
+            )
+        if version < 33 and "CREATE TABLE IF NOT EXISTS salary_payments" in statement:
+            statement = statement.replace(
+                "player_id       INTEGER REFERENCES players(id),",
+                "player_id       INTEGER NOT NULL REFERENCES players(id),",
+            )
+            statement = re.sub(
+                r"^\s*pay_method[^\n]*\n(?:\s*CHECK[^\n]*\n)?",
+                "",
+                statement,
+                flags=re.MULTILINE,
+            )
+            statement = re.sub(
+                r"^\s*paid_by[^\n]*\n",
+                "",
+                statement,
+                flags=re.MULTILINE,
+            )
         if version < 16 and "CREATE TABLE IF NOT EXISTS sessions" in statement:
             statement = re.sub(
                 r"^\s*voided_(at|by)\s+[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -1902,6 +1926,86 @@ def test_upgrade_v31_to_v32_adds_session_skip_tea(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v32_to_v33_supports_wechat_salary(tmp_path) -> None:
+    """v32 → v33：users 新增 salary_pay_method，重建 salary_payments 支持微信转账并回填 paid_by，完整保留历史记录且幂等。"""
+    path = tmp_path / "v32.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(32)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'gz', 'h', '发工资', 'admin', 1, 0, 1, 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, password_changed_at, created_at, updated_at)"
+            " VALUES (2, 1, 'qiqi', 'h', '七七', 'staff', 1, 0, 0, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, bonus_cents, games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, '历史工资号', 5000, 0, 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO ledger (id, merchant_id, player_id, reason, amount_cents, balance_before_cents, balance_after_cents, bonus_amount_cents, deposit_after_cents, bonus_after_cents, operator_id, created_at)"
+            " VALUES (10, 1, 1, 'add_deposit', 5000, 0, 5000, 0, 5000, 0, 1, ?)",
+            (STAMP,),
+        )
+        conn.execute(
+            "INSERT INTO salary_payments (id, merchant_id, user_id, player_id, amount_cents, wage_date, period_start, period_end, batch_id, ledger_entry_id, note, created_at)"
+            " VALUES (7, 1, 2, 1, 5000, '2026-12-19', '2026-12-19T08:00:00', '2026-12-20T08:00:00', 'b-hist', 10, '历史工资', ?)",
+            (STAMP,),
+        )
+        conn.execute("PRAGMA user_version = 32")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            user_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            assert "salary_pay_method" in user_cols
+            assert conn.execute("SELECT salary_pay_method FROM users WHERE id = 2").fetchone()[0] == "deposit"
+
+            sp_info = {row[1]: row for row in conn.execute("PRAGMA table_info(salary_payments)").fetchall()}
+            assert "pay_method" in sp_info
+            assert "paid_by" in sp_info
+            assert sp_info["player_id"][3] == 0  # nullable
+
+            hist = conn.execute(
+                "SELECT id, player_id, pay_method, paid_by, amount_cents FROM salary_payments WHERE id = 7"
+            ).fetchone()
+            assert hist == (7, 1, "deposit", 1, 5000)
+
+            # 新表可直接写入 player_id=NULL 的微信转账记录
+            conn.execute(
+                "INSERT INTO salary_payments (merchant_id, user_id, player_id, pay_method, amount_cents, wage_date, period_start, period_end, batch_id, ledger_entry_id, paid_by, note, created_at)"
+                " VALUES (1, 2, NULL, 'wechat', 3000, '2026-12-20', '2026-12-20T08:00:00', '2026-12-21T08:00:00', 'b-wx', NULL, 1, '微信发薪', ?)",
+                (STAMP,),
+            )
+            conn.commit()
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v33-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v33-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -1919,7 +2023,14 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert "is_superadmin" in user_columns
             assert "can_pay_salary" in user_columns
             assert "hide_in_dashboard" in user_columns
+            assert "salary_pay_method" in user_columns
             assert "dividend_rate_percent" in user_columns
+            sp_info = {
+                row[1]: row for row in conn.execute("PRAGMA table_info(salary_payments)").fetchall()
+            }
+            assert "pay_method" in sp_info
+            assert "paid_by" in sp_info
+            assert sp_info["player_id"][3] == 0
             player_columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()
             }

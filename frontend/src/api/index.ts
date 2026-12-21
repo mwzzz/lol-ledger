@@ -42,6 +42,7 @@ import type {
   SalaryPreview,
   SalaryPayResult,
   SalaryNextWindow,
+  SalaryPayMethod,
   SalaryRecordsPayload,
   SessionRow,
   SettingsPayload,
@@ -196,16 +197,31 @@ export const salaryApi = {
       .then((res) => res.data as SalaryPreview),
   nextWindow: () =>
     http.get('/salary/next-window').then((res) => res.data as SalaryNextWindow),
-  bind: (user_id: number, player_id: number | null) =>
+  bind: (user_id: number, player_id: number | null, pay_method: SalaryPayMethod = 'deposit') =>
     http
-      .post('/salary/bind', { user_id, player_id })
-      .then((res) => res.data as { user_id: number; salary_player_id: number | null }),
+      .post('/salary/bind', { user_id, player_id, pay_method })
+      .then(
+        (res) =>
+          res.data as {
+            user_id: number
+            salary_pay_method: SalaryPayMethod
+            salary_player_id: number | null
+          },
+      ),
   pay: (payload: { date_from: string; date_to: string; user_ids: number[]; note?: string }) =>
     http.post('/salary/pay', payload).then((res) => res.data as SalaryPayResult),
   void: (batch_id: string, note?: string) =>
     http
       .post('/salary/void', { batch_id, note })
-      .then((res) => res.data as { batch_id: string; total_cents: number }),
+      .then(
+        (res) =>
+          res.data as {
+            batch_id: string
+            total_cents: number
+            refund_total_cents?: number
+            wechat_voided_total_cents?: number
+          },
+      ),
   records: (params: Query = {}) =>
     http.get('/salary/records', { params }).then((res) => res.data as SalaryRecordsPayload),
 }

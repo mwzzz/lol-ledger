@@ -56,9 +56,23 @@ watch(
 
 const unpaid = computed(() => rows.value.filter((row) => !row.paid))
 const selected = computed(() => unpaid.value.filter((row) => row.checked))
-const selectedUnbound = computed(() => selected.value.filter((row) => !row.salary_player_id))
+const selectedDeposit = computed(() =>
+  selected.value.filter((row) => row.salary_pay_method !== 'wechat'),
+)
+const selectedWechat = computed(() =>
+  selected.value.filter((row) => row.salary_pay_method === 'wechat'),
+)
+const selectedUnbound = computed(() =>
+  selectedDeposit.value.filter((row) => !row.salary_player_id),
+)
 const selectedTotal = computed(() =>
   selected.value.reduce((sum, row) => sum + row.amount_cents, 0),
+)
+const selectedDepositTotal = computed(() =>
+  selectedDeposit.value.reduce((sum, row) => sum + row.amount_cents, 0),
+)
+const selectedWechatTotal = computed(() =>
+  selectedWechat.value.reduce((sum, row) => sum + row.amount_cents, 0),
 )
 
 async function openPicker(row: Row) {
@@ -79,11 +93,27 @@ async function searchPlayers() {
   }
 }
 
+async function chooseWechat() {
+  const row = pickingRow.value
+  if (!row) return
+  try {
+    await salaryApi.bind(row.user_id, null, 'wechat')
+    row.salary_pay_method = 'wechat'
+    row.salary_player_id = null
+    row.salary_player_game_id = null
+    pickerVisible.value = false
+    ElMessage.success(`已把「${row.display_name}」的发薪方式设为微信转账（仅系统记账）`)
+  } catch (e) {
+    ElMessage.error(errDetail(e, '设置失败'))
+  }
+}
+
 async function choosePlayer(player: PlayerOption) {
   const row = pickingRow.value
   if (!row) return
   try {
-    await salaryApi.bind(row.user_id, player.id)
+    await salaryApi.bind(row.user_id, player.id, 'deposit')
+    row.salary_pay_method = 'deposit'
     row.salary_player_id = player.id
     row.salary_player_game_id = player.game_id
     pickerVisible.value = false
@@ -100,16 +130,32 @@ async function confirmPay() {
   }
   if (selectedUnbound.value.length) {
     ElMessage.warning(
-      `还有 ${selectedUnbound.value.length} 人未绑定工资账户：${selectedUnbound.value
+      `还有 ${selectedUnbound.value.length} 人未选择发薪方式/账户：${selectedUnbound.value
         .map((row) => row.display_name)
         .join('、')}`,
     )
     return
   }
+  const hasWechat = selectedWechat.value.length > 0
+  const hasDeposit = selectedDeposit.value.length > 0
+  const summaryParts: string[] = []
+  if (hasDeposit) {
+    summaryParts.push(
+      `押金入账 ${selectedDeposit.value.length} 人共 ¥${formatCents(selectedDepositTotal.value)}`,
+    )
+  }
+  if (hasWechat) {
+    summaryParts.push(
+      `微信转账 ${selectedWechat.value.length} 人共 ¥${formatCents(selectedWechatTotal.value)}`,
+    )
+  }
+  const extraHint = hasWechat
+    ? '微信转账仅在系统记账留痕（不改玩家押金），请线下通过微信转给对应店员。'
+    : '将加押金到各自绑定的工资账户。'
   try {
     await ElMessageBox.confirm(
-      `确认给 ${selected.value.length} 人发工资，共 ¥${formatCents(selectedTotal.value)}？` +
-        '将加押金到各自绑定的工资账户。',
+      `确认给 ${selected.value.length} 人发工资，合计 ¥${formatCents(selectedTotal.value)}` +
+        `（${summaryParts.join('；')}）？${extraHint}`,
       '确认发工资',
       { type: 'warning', confirmButtonText: '确认发放', cancelButtonText: '取消' },
     )
@@ -136,19 +182,33 @@ async function confirmPay() {
 
 async function voidLast() {
   if (!lastBatchId.value) return
+  const batchHasWechat = rows.value.some(
+    (row) => row.paid_batch_id === lastBatchId.value && row.paid_method === 'wechat',
+  )
+  const voidHint = batchHasWechat
+    ? '撤销会把押金发放从各账户退回（若已被消费会失败），微信转账仅作废系统记录（请自行线下核对）。确认撤销这批？'
+    : '撤销会把这批工资从各账户退回（若已被消费会失败）。确认撤销这批？'
   try {
-    await ElMessageBox.confirm(
-      '撤销会把这批工资从各账户退回（若已被消费会失败）。确认撤销这批？',
-      '撤销这批工资',
-      { type: 'warning', confirmButtonText: '确认撤销', cancelButtonText: '取消' },
-    )
+    await ElMessageBox.confirm(voidHint, '撤销这批工资', {
+      type: 'warning',
+      confirmButtonText: '确认撤销',
+      cancelButtonText: '取消',
+    })
   } catch {
     return
   }
   submitting.value = true
   try {
     const res = await salaryApi.void(lastBatchId.value)
-    ElMessage.success(`已撤销，退回 ¥${formatCents(res.total_cents)}`)
+    const refund = res.refund_total_cents ?? res.total_cents
+    const wechatVoided = res.wechat_voided_total_cents ?? 0
+    if (wechatVoided > 0) {
+      ElMessage.success(
+        `已撤销：退回押金 ¥${formatCents(refund)}，作废微信记录 ¥${formatCents(wechatVoided)}`,
+      )
+    } else {
+      ElMessage.success(`已撤销，退回 ¥${formatCents(res.total_cents)}`)
+    }
     lastBatchId.value = null
     emit('paid')
     await load()
@@ -167,7 +227,7 @@ function close() {
 <template>
   <el-dialog :model-value="modelValue" title="发工资" width="720px" @update:model-value="close">
     <div class="tip">
-      工资额 = 该区间本人分红（与「生成工资汇总」一致），加押金到绑定的工资账户，不触发充值活动。
+      工资额 = 该区间本人分红（与「生成工资汇总」一致），可选加押金到绑定账户（不触发充值活动）或「微信转账」（仅系统记账留痕，线下微信转账）。
       <template v-if="wageDate"> 工资日：{{ wageDate }}。</template>
     </div>
 
@@ -183,7 +243,13 @@ function close() {
       </el-table-column>
       <el-table-column label="到账账户" min-width="180">
         <template #default="{ row }">
-          <template v-if="row.salary_player_game_id">
+          <template v-if="row.salary_pay_method === 'wechat'">
+            <el-tag type="success" size="small" effect="plain">微信转账</el-tag>
+            <el-button link type="primary" size="small" style="margin-left: 4px" @click="openPicker(row)">
+              修改
+            </el-button>
+          </template>
+          <template v-else-if="row.salary_player_game_id">
             <span>{{ row.salary_player_game_id }}</span>
             <el-button link type="primary" size="small" @click="openPicker(row)">修改</el-button>
           </template>
@@ -192,10 +258,12 @@ function close() {
           </el-button>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="130">
+      <el-table-column label="状态" width="150">
         <template #default="{ row }">
           <el-tag v-if="row.paid" type="success" size="small">
-            已发 ¥{{ formatCents(row.paid_amount_cents) }}
+            {{ row.paid_method === 'wechat' ? '已发（微信）' : '已发' }} ¥{{
+              formatCents(row.paid_amount_cents)
+            }}
           </el-tag>
           <span v-else class="muted">待发</span>
         </template>
@@ -210,6 +278,10 @@ function close() {
       @update:model-value="pickerVisible = false"
     >
       <el-input v-model="pickerKeyword" placeholder="搜索游戏名" clearable @input="searchPlayers" />
+      <div class="picker-wechat" @click="chooseWechat">
+        <span class="picker-wechat-title">微信转账</span>
+        <span class="muted small">线下微信发薪，不入玩家押金</span>
+      </div>
       <div v-loading="pickerLoading" class="picker-list">
         <div v-for="p in pickerOptions" :key="p.id" class="picker-item" @click="choosePlayer(p)">
           <span>{{ p.game_id }}</span>
@@ -221,7 +293,15 @@ function close() {
 
     <template #footer>
       <div class="foot">
-        <span>合计 <b>¥{{ formatCents(selectedTotal) }}</b> · 已选 {{ selected.length }} 人</span>
+        <span>
+          合计 <b>¥{{ formatCents(selectedTotal) }}</b> · 已选 {{ selected.length }} 人
+          <template v-if="selectedWechat.length">
+            <span class="muted small">
+              （押金 {{ selectedDeposit.length }} 人 ¥{{ formatCents(selectedDepositTotal) }} / 微信
+              {{ selectedWechat.length }} 人 ¥{{ formatCents(selectedWechatTotal) }}）
+            </span>
+          </template>
+        </span>
         <div class="foot-actions">
           <el-button v-if="lastBatchId" :loading="submitting" @click="voidLast">撤销这批</el-button>
           <el-button @click="close">关闭</el-button>
@@ -245,6 +325,27 @@ function close() {
   color: var(--app-text-muted);
   margin-bottom: 10px;
   line-height: 1.6;
+}
+
+.picker-wechat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  cursor: pointer;
+}
+
+.picker-wechat:hover {
+  background: var(--el-color-success-light-8);
+}
+
+.picker-wechat-title {
+  font-weight: 600;
+  color: var(--el-color-success-dark-2);
 }
 
 .picker-list {

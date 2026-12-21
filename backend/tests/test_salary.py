@@ -725,3 +725,128 @@ def test_salary_pay_and_void_excluded_from_dashboard_summary_and_overview(
     assert gz_records["total"] == 2
     reasons = {item["reason"] for item in gz_records["items"]}
     assert reasons == {"add_deposit", "refund"}
+
+
+def test_salary_wechat_transfer_mixed_batch_void_and_only_wechat_batch(
+    client, admin_headers, admin, staff
+) -> None:
+    """微信转账发工资：持久化记忆、不入押金、同批记账与整批撤销、防重发、锁撤回场次、纯微信批次显示经办人。"""
+    a = new_player(client, admin_headers, "微信薪客A")
+    b = new_player(client, admin_headers, "微信薪客B")
+    # admin 开 1 局 2*400=800 茶水（分红 400）；staff 开 1 局 2*300=600 茶水（分红 300）
+    s_admin = create_session(client, admin_headers, [a["id"], b["id"]], tea=400)
+    s_staff = create_session(client, staff["headers"], [a["id"], b["id"]], tea=300)
+
+    admin_wallet = new_player(client, admin_headers, "店长押金钱包")
+    assert _bind(client, admin_headers, admin["id"], admin_wallet["id"]).status_code == 200
+
+    # 将 staff 设为微信转账，确认持久记忆且清空绑定玩家
+    bind_wx = client.post(
+        "/api/v1/salary/bind",
+        json={"user_id": staff["id"], "player_id": None, "pay_method": "wechat"},
+        headers=admin_headers,
+    )
+    assert bind_wx.status_code == 200, bind_wx.text
+    assert bind_wx.json()["salary_pay_method"] == "wechat"
+    assert bind_wx.json()["salary_player_id"] is None
+
+    prev = _preview(client, admin_headers).json()
+    by_uid = {item["user_id"]: item for item in prev["items"]}
+    assert by_uid[admin["id"]]["salary_pay_method"] == "deposit"
+    assert by_uid[admin["id"]]["amount_cents"] == 400
+    assert by_uid[staff["id"]]["salary_pay_method"] == "wechat"
+    assert by_uid[staff["id"]]["salary_player_id"] is None
+    assert by_uid[staff["id"]]["amount_cents"] == 300
+
+    # 1. 混合批次发放（押金 400 + 微信 300）
+    paid = _pay(client, admin_headers, [admin["id"], staff["id"]], note="混合发薪测试")
+    assert paid.status_code == 201, paid.text
+    pd = paid.json()
+    batch_id = pd["batch_id"]
+    assert pd["total_cents"] == 700
+    assert pd["deposit_total_cents"] == 400
+    assert pd["wechat_total_cents"] == 300
+    # 频道收入 = 总茶水 (800+600=1400) - 总分红 (400+300=700) = 700，不重复记支出
+    assert pd["channel_income_cents"] == 700
+
+    assert _wallet_balance(client, admin_headers, "店长押金钱包") == (400, 0)
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 重复发薪被拦截
+    assert _pay(client, admin_headers, [staff["id"]]).status_code == 400
+
+    # 续接上次发薪锚点正常推进
+    nw = client.get("/api/v1/salary/next-window", headers=admin_headers).json()
+    assert nw["source"] == "last_paid"
+    assert nw["anchor_end"] is not None
+
+    # 场次记录中微信发薪店员的对应场次同样锁定不可撤回
+    recs = client.get("/api/v1/records/sessions", headers=admin_headers).json()["items"]
+    r_staff = next(r for r in recs if r["id"] == s_staff["id"])
+    r_admin = next(r for r in recs if r["id"] == s_admin["id"])
+    assert r_staff["voidable"] is False and r_staff["void_block_reason"] == "salary_paid"
+    assert r_admin["voidable"] is False and r_admin["void_block_reason"] == "salary_paid"
+
+    # 发薪记录查询：微信行 player 为 None、pay_method='wechat'、paid_by 正常
+    sr = client.get("/api/v1/salary/records", headers=admin_headers).json()
+    batch_row = next(item for item in sr["items"] if item["batch_id"] == batch_id)
+    assert batch_row["paid_by"]["id"] == admin["id"]
+    lines_by_uid = {line["user"]["id"]: line for line in batch_row["lines"]}
+    assert lines_by_uid[staff["id"]]["pay_method"] == "wechat"
+    assert lines_by_uid[staff["id"]]["player"] is None
+    assert lines_by_uid[admin["id"]]["pay_method"] == "deposit"
+    assert lines_by_uid[admin["id"]]["player"]["id"] == admin_wallet["id"]
+
+    # 2. 整批撤销：押金退回 400，微信仅作废 300，频道收入同步作废
+    vd = client.post(
+        "/api/v1/salary/void",
+        json={"batch_id": batch_id, "note": "撤回混合发薪"},
+        headers=admin_headers,
+    )
+    assert vd.status_code == 201, vd.text
+    vdj = vd.json()
+    assert vdj["total_cents"] == 700
+    assert vdj["refund_total_cents"] == 400
+    assert vdj["wechat_voided_total_cents"] == 300
+    assert _wallet_balance(client, admin_headers, "店长押金钱包") == (0, 0)
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    cf = client.get("/api/v1/channel-finance", headers=admin_headers).json()
+    live_salary_entries = [
+        e for e in cf["items"] if e["source"] == "salary" and not e["voided"]
+    ]
+    assert live_salary_entries == []
+
+    # 3. 纯微信转账批次发放与撤销：无任何押金流水，paid_by 仍正确显示
+    paid_wx = _pay(client, admin_headers, [staff["id"]], note="纯微信批次")
+    assert paid_wx.status_code == 201, paid_wx.text
+    wx_batch_id = paid_wx.json()["batch_id"]
+    assert paid_wx.json()["deposit_total_cents"] == 0
+    assert paid_wx.json()["wechat_total_cents"] == 300
+    assert paid_wx.json()["lines"][0]["player_id"] is None
+    assert paid_wx.json()["lines"][0]["ledger_entry_id"] is None
+
+    sr_wx = client.get("/api/v1/salary/records", headers=admin_headers).json()
+    wx_batch_row = next(item for item in sr_wx["items"] if item["batch_id"] == wx_batch_id)
+    assert wx_batch_row["paid_by"]["id"] == admin["id"]
+
+    vd_wx = client.post(
+        "/api/v1/salary/void",
+        json={"batch_id": wx_batch_id},
+        headers=admin_headers,
+    )
+    assert vd_wx.status_code == 201
+    assert vd_wx.json()["refund_total_cents"] == 0
+    assert vd_wx.json()["wechat_voided_total_cents"] == 300
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 4. 可随时切换回押金账户
+    staff_wallet = new_player(client, admin_headers, "员工切回钱包")
+    rebind = client.post(
+        "/api/v1/salary/bind",
+        json={"user_id": staff["id"], "player_id": staff_wallet["id"], "pay_method": "deposit"},
+        headers=admin_headers,
+    )
+    assert rebind.status_code == 200
+    assert rebind.json()["salary_pay_method"] == "deposit"
+    assert rebind.json()["salary_player_id"] == staff_wallet["id"]

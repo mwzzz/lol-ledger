@@ -112,7 +112,10 @@
               >
                 <span class="chip-staff">{{ line.user?.display_name || '未知' }}</span>
                 <span class="chip-arrow">→</span>
-                <span class="chip-player">{{ line.player.game_id }}</span>
+                <span v-if="line.pay_method === 'wechat' || !line.player" class="chip-wechat">
+                  微信转账
+                </span>
+                <span v-else class="chip-player">{{ line.player.game_id }}</span>
                 <b class="chip-money mono">¥{{ formatCents(line.amount_cents) }}</b>
               </span>
             </div>
@@ -202,7 +205,10 @@
             >
               <span class="chip-staff">{{ line.user?.display_name || '未知' }}</span>
               <span class="chip-arrow">→</span>
-              <span class="chip-player">{{ line.player.game_id }}</span>
+              <span v-if="line.pay_method === 'wechat' || !line.player" class="chip-wechat">
+                微信转账
+              </span>
+              <span v-else class="chip-player">{{ line.player.game_id }}</span>
               <b class="chip-money mono">¥{{ formatCents(line.amount_cents) }}</b>
             </span>
           </div>
@@ -340,11 +346,22 @@ async function reload() {
 
 async function voidBatch(batch: SalaryRecordBatch) {
   const names = batch.lines.map((line) => line.user?.display_name || '未知').join('、')
+  const wechatLines = batch.lines.filter((line) => line.pay_method === 'wechat' || !line.player)
+  const depositLines = batch.lines.filter((line) => line.pay_method !== 'wechat' && line.player)
+  const wechatTotal = wechatLines.reduce((sum, line) => sum + line.amount_cents, 0)
+  let detailHint = '系统将从各工资账户原额退回（若余额不足会撤销失败）。'
+  if (wechatLines.length && depositLines.length) {
+    detailHint =
+      `押金账户将原额退回（若余额不足会撤销失败）；` +
+      `其中微信转账 ${wechatLines.length} 人共 ¥${formatCents(wechatTotal)} 仅作废系统记录，请自行线下核对。`
+  } else if (wechatLines.length) {
+    detailHint = `本批全部为微信转账，仅作废系统记录，请自行线下核对。`
+  }
   let reason = ''
   try {
     const answer = await ElMessageBox.prompt(
       `确认撤销 ${batch.wage_date} 这批工资？共 ${batch.people_count} 人（${names}），` +
-        `合计 ¥${formatCents(batch.total_cents)}。系统将从各工资账户原额退回（若余额不足会撤销失败）。`,
+        `合计 ¥${formatCents(batch.total_cents)}。${detailHint}`,
       '撤销这批工资',
       {
         confirmButtonText: '确认撤销',
@@ -361,7 +378,15 @@ async function voidBatch(batch: SalaryRecordBatch) {
   voidingBatchId.value = batch.batch_id
   try {
     const res = await salaryApi.void(batch.batch_id, reason)
-    ElMessage.success(`已撤销，退回 ¥${formatCents(res.total_cents)}`)
+    const refund = res.refund_total_cents ?? res.total_cents
+    const wechatVoided = res.wechat_voided_total_cents ?? 0
+    if (wechatVoided > 0) {
+      ElMessage.success(
+        `已撤销：退回押金 ¥${formatCents(refund)}，作废微信记录 ¥${formatCents(wechatVoided)}`,
+      )
+    } else {
+      ElMessage.success(`已撤销，退回 ¥${formatCents(res.total_cents)}`)
+    }
     await load()
   } catch (e) {
     ElMessage.error(errDetail(e, '撤销失败'))
@@ -474,6 +499,11 @@ onMounted(() => {
 
 .chip-player {
   color: var(--app-text-muted);
+}
+
+.chip-wechat {
+  color: var(--el-color-success-dark-2);
+  font-weight: 500;
 }
 
 .chip-money {

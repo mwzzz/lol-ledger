@@ -42,7 +42,13 @@ def bind(
     actor: Actor = Depends(require_salary_payer),
     session: Session = Depends(get_write_db),
 ) -> dict:
-    return salary_service.bind(session, actor, payload.user_id, payload.player_id)
+    return salary_service.bind(
+        session,
+        actor,
+        payload.user_id,
+        payload.player_id,
+        pay_method=payload.pay_method,
+    )
 
 
 @router.post("/pay", status_code=201)

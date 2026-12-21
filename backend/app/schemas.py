@@ -184,6 +184,7 @@ class SessionVoidIn(BaseModel):
 class SalaryBindIn(BaseModel):
     user_id: int
     player_id: int | None = None
+    pay_method: Literal["deposit", "wechat"] = "deposit"
 
 
 class SalaryPayIn(BaseModel):

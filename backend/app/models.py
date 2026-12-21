@@ -44,6 +44,7 @@ class User(Base):
     salary_player_id: Mapped[int | None] = mapped_column(
         ForeignKey("players.id"), nullable=True
     )
+    salary_pay_method: Mapped[str] = mapped_column(String(16), default="deposit")
     dividend_rate_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     password_changed_at: Mapped[str] = mapped_column(String(40))
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -206,7 +207,10 @@ class SalaryPayment(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    player_id: Mapped[int | None] = mapped_column(
+        ForeignKey("players.id"), nullable=True
+    )
+    pay_method: Mapped[str] = mapped_column(String(16), default="deposit")
     amount_cents: Mapped[int] = mapped_column(Integer)
     wage_date: Mapped[str] = mapped_column(String(10))
     period_start: Mapped[str] = mapped_column(String(40), default="")
@@ -215,6 +219,7 @@ class SalaryPayment(Base):
     ledger_entry_id: Mapped[int | None] = mapped_column(
         ForeignKey("ledger.id"), nullable=True
     )
+    paid_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     note: Mapped[str] = mapped_column(String(200), default="")
     voided_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     voided_by: Mapped[int | None] = mapped_column(

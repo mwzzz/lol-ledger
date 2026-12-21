@@ -55,12 +55,17 @@ def preview(session: Session, merchant_id: int, date_from: str | None, date_to: 
         for player in session.scalars(select(Player).where(Player.merchant_id == merchant_id))
     }
     paid: dict[int, dict] = {
-        int(row[0]): {"amount_cents": int(row[1]), "batch_id": row[2]}
+        int(row[0]): {
+            "amount_cents": int(row[1]),
+            "batch_id": row[2],
+            "pay_method": row[3] or "deposit",
+        }
         for row in session.execute(
             select(
                 SalaryPayment.user_id,
                 SalaryPayment.amount_cents,
                 SalaryPayment.batch_id,
+                SalaryPayment.pay_method,
             ).where(
                 SalaryPayment.merchant_id == merchant_id,
                 SalaryPayment.wage_date == wage_date,
@@ -74,18 +79,25 @@ def preview(session: Session, merchant_id: int, date_from: str | None, date_to: 
         user = users.get(user_id)
         if user is None:
             continue
-        bound_player = players.get(int(user.salary_player_id)) if user.salary_player_id else None
+        pay_method = "wechat" if user.salary_pay_method == "wechat" else "deposit"
+        bound_player = (
+            players.get(int(user.salary_player_id))
+            if (pay_method == "deposit" and user.salary_player_id)
+            else None
+        )
         paid_row = paid.get(user_id)
         items.append(
             {
                 "user_id": user_id,
                 "display_name": user.display_name or user.username,
                 "amount_cents": amount_cents,
-                "salary_player_id": int(user.salary_player_id) if user.salary_player_id else None,
+                "salary_pay_method": pay_method,
+                "salary_player_id": int(user.salary_player_id) if (pay_method == "deposit" and user.salary_player_id) else None,
                 "salary_player_game_id": bound_player.game_id if bound_player else None,
                 "paid": paid_row is not None,
                 "paid_amount_cents": paid_row["amount_cents"] if paid_row else 0,
                 "paid_batch_id": paid_row["batch_id"] if paid_row else None,
+                "paid_method": paid_row["pay_method"] if paid_row else None,
             }
         )
     items.sort(key=lambda item: -item["amount_cents"])
@@ -423,19 +435,36 @@ def next_window(
     }
 
 
-def bind(session: Session, actor: Actor, user_id: int, player_id: int | None) -> dict:
-    """把店员的工资账户绑定到某个玩家（player_id 为空表示解绑）。"""
+def bind(
+    session: Session,
+    actor: Actor,
+    user_id: int,
+    player_id: int | None,
+    *,
+    pay_method: str = "deposit",
+) -> dict:
+    """设置店员发薪方式：押金账户（绑定玩家，player_id 为空表示解绑）或微信转账（不入押金）。"""
     merchant_id = actor.merchant_id
     user = session.get(User, int(user_id))
     if user is None or int(user.merchant_id) != merchant_id:
         raise NotFoundError("找不到该店员")
-    if player_id is not None:
-        get_player(session, int(player_id), merchant_id)
-        user.salary_player_id = int(player_id)
-    else:
+    method = "wechat" if pay_method == "wechat" else "deposit"
+    if method == "wechat":
+        user.salary_pay_method = "wechat"
         user.salary_player_id = None
+    else:
+        user.salary_pay_method = "deposit"
+        if player_id is not None:
+            get_player(session, int(player_id), merchant_id)
+            user.salary_player_id = int(player_id)
+        else:
+            user.salary_player_id = None
     session.flush()
-    return {"user_id": user_id, "salary_player_id": user.salary_player_id}
+    return {
+        "user_id": user_id,
+        "salary_pay_method": user.salary_pay_method,
+        "salary_player_id": user.salary_player_id,
+    }
 
 
 def pay(
@@ -478,11 +507,7 @@ def pay(
         if user is None or int(user.merchant_id) != merchant_id:
             raise NotFoundError("找不到该店员")
         name = user.display_name or user.username
-        if not user.salary_player_id:
-            raise AppError(f"{name} 还没有绑定工资账户，请先绑定")
-
-        player_id = int(user.salary_player_id)
-        get_player(session, player_id, merchant_id)
+        method = "wechat" if user.salary_pay_method == "wechat" else "deposit"
 
         already = session.scalar(
             select(SalaryPayment.id).where(
@@ -495,21 +520,33 @@ def pay(
         if already is not None:
             raise AppError(f"{name} 在 {wage_date} 已发过工资，如需重发请先撤销那笔")
 
-        result = deposits.add_deposit(
-            session, actor, player_id, amount_cents, clean_note, apply_campaign=False
-        )
-        entry_id = int(result["entry"]["id"])
+        if method == "deposit":
+            if not user.salary_player_id:
+                raise AppError(f"{name} 还没有绑定工资账户，请先绑定")
+            player_id = int(user.salary_player_id)
+            get_player(session, player_id, merchant_id)
+            result = deposits.add_deposit(
+                session, actor, player_id, amount_cents, clean_note, apply_campaign=False
+            )
+            entry_id: int | None = int(result["entry"]["id"])
+            sp_player_id: int | None = player_id
+        else:
+            sp_player_id = None
+            entry_id = None
+
         session.add(
             SalaryPayment(
                 merchant_id=merchant_id,
                 user_id=user_id,
-                player_id=player_id,
+                player_id=sp_player_id,
+                pay_method=method,
                 amount_cents=amount_cents,
                 wage_date=wage_date,
                 period_start=start_text,
                 period_end=end_text,
                 batch_id=batch_id,
                 ledger_entry_id=entry_id,
+                paid_by=actor.id,
                 note=clean_note,
                 created_at=now_text(),
             )
@@ -518,7 +555,8 @@ def pay(
             {
                 "user_id": user_id,
                 "display_name": name,
-                "player_id": player_id,
+                "pay_method": method,
+                "player_id": sp_player_id,
                 "amount_cents": amount_cents,
                 "ledger_entry_id": entry_id,
             }
@@ -538,17 +576,25 @@ def pay(
         tea_cents=int(totals["tea_cents"]),
         dividend_cents=int(totals["dividend_cents"]),
     )
+    deposit_total_cents = sum(
+        line["amount_cents"] for line in paid_lines if line["pay_method"] == "deposit"
+    )
+    wechat_total_cents = sum(
+        line["amount_cents"] for line in paid_lines if line["pay_method"] == "wechat"
+    )
     return {
         "batch_id": batch_id,
         "wage_date": wage_date,
         "lines": paid_lines,
         "total_cents": sum(line["amount_cents"] for line in paid_lines),
+        "deposit_total_cents": deposit_total_cents,
+        "wechat_total_cents": wechat_total_cents,
         "channel_income_cents": int(cf_entry.amount_cents),
     }
 
 
 def void_batch(session: Session, actor: Actor, batch_id: str, note: str = "") -> dict:
-    """整批撤销：对每笔发放退押金并标记冲销。受退押金规则限制，任一失败整批回滚。"""
+    """整批撤销：押金行退押金，微信转账行仅作废记录；整批同事务。"""
     merchant_id = actor.merchant_id
     payments = list(
         session.scalars(
@@ -564,18 +610,26 @@ def void_batch(session: Session, actor: Actor, batch_id: str, note: str = "") ->
 
     clean_note = clean_text(note, "备注", 200)
     voided: list[dict] = []
+    refund_total_cents = 0
+    wechat_voided_total_cents = 0
     for sp in payments:
         amount_cents = int(sp.amount_cents)
-        label = f"撤销工资 {sp.wage_date}"
-        if clean_note:
-            label = f"{label}：{clean_note}"
-        deposits.refund(session, actor, int(sp.player_id), amount_cents, label)
+        method = sp.pay_method or "deposit"
+        if method != "wechat" and sp.player_id is not None:
+            label = f"撤销工资 {sp.wage_date}"
+            if clean_note:
+                label = f"{label}：{clean_note}"
+            deposits.refund(session, actor, int(sp.player_id), amount_cents, label)
+            refund_total_cents += amount_cents
+        else:
+            wechat_voided_total_cents += amount_cents
         sp.voided_at = now_text()
         sp.voided_by = actor.id
         voided.append(
             {
                 "user_id": int(sp.user_id),
-                "player_id": int(sp.player_id),
+                "pay_method": method,
+                "player_id": int(sp.player_id) if sp.player_id is not None else None,
                 "amount_cents": amount_cents,
             }
         )
@@ -598,6 +652,8 @@ def void_batch(session: Session, actor: Actor, batch_id: str, note: str = "") ->
         "batch_id": batch_id,
         "voided": voided,
         "total_cents": sum(item["amount_cents"] for item in voided),
+        "refund_total_cents": refund_total_cents,
+        "wechat_voided_total_cents": wechat_voided_total_cents,
     }
 
 
@@ -738,7 +794,10 @@ def list_records(
     ledger_ids: set[int] = set()
     for sp in rows:
         user_ids.add(int(sp.user_id))
-        player_ids.add(int(sp.player_id))
+        if sp.player_id is not None:
+            player_ids.add(int(sp.player_id))
+        if sp.paid_by:
+            user_ids.add(int(sp.paid_by))
         if sp.voided_by:
             user_ids.add(int(sp.voided_by))
         if sp.ledger_entry_id:
@@ -792,25 +851,36 @@ def list_records(
             continue
         first = group[0]
         is_voided = all(sp.voided_at is not None for sp in group)
-        paid_by_id = (
-            ledger_operators.get(int(first.ledger_entry_id))
-            if first.ledger_entry_id
-            else None
-        )
+        paid_by_id = next((int(sp.paid_by) for sp in group if sp.paid_by), None)
+        if paid_by_id is None:
+            paid_by_id = next(
+                (
+                    ledger_operators[int(sp.ledger_entry_id)]
+                    for sp in group
+                    if sp.ledger_entry_id and int(sp.ledger_entry_id) in ledger_operators
+                ),
+                None,
+            )
         voided_at = next((sp.voided_at for sp in group if sp.voided_at), None)
         voided_by_id = next((int(sp.voided_by) for sp in group if sp.voided_by), None)
 
         lines: list[dict] = []
         for sp in group:
-            player = players.get(int(sp.player_id))
+            method = sp.pay_method or "deposit"
+            player = players.get(int(sp.player_id)) if sp.player_id is not None else None
             lines.append(
                 {
                     "id": int(sp.id),
                     "user": _user_brief(users.get(int(sp.user_id))),
-                    "player": {
-                        "id": int(sp.player_id),
-                        "game_id": player.game_id if player else f"#{sp.player_id}",
-                    },
+                    "pay_method": method,
+                    "player": (
+                        {
+                            "id": int(sp.player_id),
+                            "game_id": player.game_id if player else f"#{sp.player_id}",
+                        }
+                        if sp.player_id is not None
+                        else None
+                    ),
                     "amount_cents": int(sp.amount_cents),
                     "ledger_entry_id": int(sp.ledger_entry_id) if sp.ledger_entry_id else None,
                 }

@@ -322,15 +322,19 @@ export interface OperatorSummary {
   totals: SummaryTotals
 }
 
+export type SalaryPayMethod = 'deposit' | 'wechat'
+
 export interface SalaryPreviewItem {
   user_id: number
   display_name: string
   amount_cents: number
+  salary_pay_method: SalaryPayMethod
   salary_player_id: number | null
   salary_player_game_id: string | null
   paid: boolean
   paid_amount_cents: number
   paid_batch_id: string | null
+  paid_method?: SalaryPayMethod | null
 }
 
 export interface SalaryPreview {
@@ -377,17 +381,21 @@ export interface SalaryPayResult {
   lines: {
     user_id: number
     display_name: string
-    player_id: number
+    pay_method?: SalaryPayMethod
+    player_id: number | null
     amount_cents: number
-    ledger_entry_id: number
+    ledger_entry_id: number | null
   }[]
   total_cents: number
+  deposit_total_cents?: number
+  wechat_total_cents?: number
 }
 
 export interface SalaryRecordLine {
   id: number
   user: UserBrief | null
-  player: { id: number; game_id: string }
+  pay_method?: SalaryPayMethod
+  player: { id: number; game_id: string } | null
   amount_cents: number
   ledger_entry_id: number | null
 }
