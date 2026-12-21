@@ -204,6 +204,9 @@ def operator_summary(
             "cash_diff_cents": item["add_deposit_cents"] - item["refund_cents"],
             "dividend_cents": dividend,
             "dividend_rate_percent": user_rate,
+            "salary_pay_method": (
+                "wechat" if user.salary_pay_method == "wechat" else "deposit"
+            ),
         }
         if include_rate_meta:
             row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None
@@ -224,6 +227,9 @@ def operator_summary(
             "cash_diff_cents": 0,
             "dividend_cents": 0,
             "dividend_rate_percent": user_rate,
+            "salary_pay_method": (
+                "wechat" if user.salary_pay_method == "wechat" else "deposit"
+            ),
         }
         if include_rate_meta:
             row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None

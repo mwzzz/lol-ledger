@@ -199,6 +199,10 @@ class SalaryVoidIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+class SalaryQuickLinkIn(BaseModel):
+    reset: bool = False
+
+
 class RechargeCampaignIn(BaseModel):
     threshold_cents: int = Field(gt=0)
     bonus_cents: int = Field(gt=0)

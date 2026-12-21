@@ -31,6 +31,12 @@ const router = createRouter({
       meta: { public: true },
     },
     {
+      path: '/quick-salary',
+      name: 'quick-salary',
+      component: () => import('@/views/QuickSalaryView.vue'),
+      meta: { public: true },
+    },
+    {
       path: '/p/login',
       name: 'player-login',
       component: () => import('@/views/player/PlayerLoginView.vue'),

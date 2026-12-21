@@ -40,6 +40,7 @@ v30 引入门店官网地址配置（merchant_settings.website_url）：管理�
 v31 引入看板操作人汇总隐藏开关：users 增加 hide_in_dashboard（0/1，默认 0；迁移时为存量发薪专用号 gongzi / 显示名「发工资」回填为 1），由开发者在平台管理配置，开启后仅在看板「时段操作人汇总」及发工资名单中隐藏。仅加列、非破坏。
 v32 引入纯清包（不扣茶水）开关：sessions 增加 skip_tea（0/1，默认 0）；当 skip_tea=1 时表示本单仅为「纯清包」（仅划转 ±本金、不扣任何茶水含专属茶水、不增加玩家局数、不计入看板场次/分红/签到）。仅加列、非破坏。
 v33 发工资支持「微信转账」方式：users 增加 salary_pay_method（'deposit'/'wechat'，默认 'deposit'）；salary_payments 的 player_id 改为可空，新增 pay_method（默认 'deposit'）与 paid_by（可空，回填历史押金流水操作人）。重建 salary_payments 时完整保留历史记录与 ID，非破坏。
+v34 默认发薪方式改为微信转账，并支持微信免登快捷发薪链接：users 新增可空唯一列 salary_quick_token，users.salary_pay_method 默认改为 'wechat'，存量未绑定押金账户的账号自动回填为 'wechat'（已绑定账户保持不变）。仅加列/加索引/回填，非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -75,7 +76,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -223,6 +224,13 @@ CREATE TABLE IF NOT EXISTS salary_payments (
     created_at      TEXT    NOT NULL
 )
 """
+
+SALARY_QUICK_INDEX_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_users_salary_quick_token
+        ON users(salary_quick_token) WHERE salary_quick_token IS NOT NULL
+    """,
+)
 
 SALARY_INDEX_STATEMENTS: tuple[str, ...] = (
     """
@@ -695,8 +703,9 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         can_pay_salary      INTEGER NOT NULL DEFAULT 0 CHECK (can_pay_salary IN (0, 1)),
         hide_in_dashboard   INTEGER NOT NULL DEFAULT 0 CHECK (hide_in_dashboard IN (0, 1)),
         salary_player_id    INTEGER REFERENCES players(id),
-        salary_pay_method   TEXT    NOT NULL DEFAULT 'deposit'
+        salary_pay_method   TEXT    NOT NULL DEFAULT 'wechat'
                                     CHECK (salary_pay_method IN ('deposit', 'wechat')),
+        salary_quick_token  TEXT,
         dividend_rate_percent INTEGER CHECK (dividend_rate_percent IS NULL OR (dividend_rate_percent >= 0 AND dividend_rate_percent <= 100)),
         password_changed_at TEXT    NOT NULL,
         last_login_at       TEXT,
@@ -1154,6 +1163,7 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
             + DIVIDEND_INDEX_STATEMENTS
             + DIVIDEND_CLAIM_INDEX_STATEMENTS
             + SALARY_INDEX_STATEMENTS
+            + SALARY_QUICK_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
@@ -1220,6 +1230,7 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
             + DIVIDEND_INDEX_STATEMENTS
             + DIVIDEND_CLAIM_INDEX_STATEMENTS
             + SALARY_INDEX_STATEMENTS
+            + SALARY_QUICK_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
@@ -2547,6 +2558,44 @@ def _upgrade_v32_to_v33(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v33_to_v34(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v33 → v34：users 新增 salary_quick_token 快捷发薪密钥列；未绑定押金账户的存量账号默认切换为微信转账。"""
+    backup = _backup(conn, db_path, "pre-v34")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "users", "salary_quick_token"):
+            conn.execute("ALTER TABLE users ADD COLUMN salary_quick_token TEXT")
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_users_salary_quick_token
+                ON users(salary_quick_token) WHERE salary_quick_token IS NOT NULL
+            """
+        )
+        if _column_exists(conn, "users", "salary_pay_method") and _column_exists(
+            conn, "users", "salary_player_id"
+        ):
+            conn.execute(
+                """
+                UPDATE users
+                SET salary_pay_method = 'wechat'
+                WHERE salary_player_id IS NULL
+                  AND salary_pay_method = 'deposit'
+                """
+            )
+        conn.execute("PRAGMA user_version = 34")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v33 → v34 迁移完成：默认微信转账与快捷发薪令牌已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2623,6 +2672,8 @@ def ensure_schema() -> None:
             _upgrade_v31_to_v32(conn, path)
         if version < 33:
             _upgrade_v32_to_v33(conn, path)
+        if version < 34:
+            _upgrade_v33_to_v34(conn, path)
     finally:
         conn.close()
 

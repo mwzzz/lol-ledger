@@ -310,6 +310,7 @@ export interface OperatorSummaryRow extends SummaryTotals {
   user: UserBrief | null
   dividend_rate_percent?: number
   dividend_rate_custom?: boolean
+  salary_pay_method?: SalaryPayMethod
 }
 
 export interface OperatorSummary {
@@ -426,6 +427,14 @@ export interface SalaryRecordsSummary {
 
 export interface SalaryRecordsPayload extends Paged<SalaryRecordBatch> {
   summary: SalaryRecordsSummary
+}
+
+export interface SalaryQuickBootstrap {
+  shop_name: string
+  operator_name: string
+  window: SalaryNextWindow
+  summary: OperatorSummary
+  preview: SalaryPreview
 }
 
 export interface OperatorOption {

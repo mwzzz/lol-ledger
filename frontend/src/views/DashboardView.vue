@@ -129,6 +129,9 @@
             <el-button v-if="auth.canPaySalary" size="small" type="primary" @click="payVisible = true">
               发工资
             </el-button>
+            <el-button v-if="auth.canPaySalary" size="small" @click="openQuickLinkDialog">
+              快捷链接
+            </el-button>
           </div>
         </div>
 
@@ -440,12 +443,41 @@
       :date-to="range[1]"
       @paid="loadAll"
     />
+
+    <el-dialog
+      v-if="auth.canPaySalary"
+      v-model="quickLinkVisible"
+      title="微信快捷发薪链接"
+      width="500px"
+    >
+      <div v-loading="quickLinkLoading" class="ql-body">
+        <div class="muted small" style="line-height: 1.6; margin-bottom: 10px">
+          将此链接发送到微信「文件传输助手」或自己聊天框保存。点开即自动续接上次发薪并核对明细，只需点 1 下即可完成发薪并复制「差额与工资单」。
+          <br />
+          <b>安全说明：</b>该链接免登录直达，仅限本门店发薪与看工资单（无法进入后台其他页面）；如泄露可随时点击「重置链接」使其立即失效。
+        </div>
+        <el-input :model-value="quickLinkUrl" readonly placeholder="正在生成链接..." />
+      </div>
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; width: 100%">
+          <el-button type="danger" plain :loading="quickLinkLoading" @click="resetQuickLink">
+            重置链接
+          </el-button>
+          <div style="display: flex; gap: 8px">
+            <el-button :disabled="!quickLinkUrl" @click="previewQuickLink">新标签预览</el-button>
+            <el-button type="primary" :disabled="!quickLinkUrl" @click="copyQuickLink">
+              复制链接
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Lock, Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -470,7 +502,8 @@ import {
   todayText,
   withSeconds,
 } from '@/utils/datetime'
-import { formatCents, formatYuanShort } from '@/utils/money'
+import { formatCents } from '@/utils/money'
+import { buildPayrollTexts as formatPayrollTexts, copyPlainText } from '@/utils/payrollText'
 
 const router = useRouter()
 const route = useRoute()
@@ -540,6 +573,12 @@ const data = ref<OperatorSummary>({
 const sessions = ref<SessionRow[]>([])
 const accountMaint = ref<AccountMaintenanceSummary | null>(null)
 const payVisible = ref(false)
+const quickLinkVisible = ref(false)
+const quickLinkLoading = ref(false)
+const quickLinkToken = ref('')
+const quickLinkUrl = computed(() =>
+  quickLinkToken.value ? `${window.location.origin}/quick-salary?t=${quickLinkToken.value}` : '',
+)
 const handover = ref<SalaryHandoverInfo | null>(null)
 const handoverEventsVisible = ref(false)
 const loading = ref(false)
@@ -707,133 +746,59 @@ const reportRows = computed(() =>
   Math.min(24, Math.max(6, reportText.value.split('\n').length)),
 )
 
-function momentDate(text: string): string {
-  return `${Number(text.slice(5, 7))}月${Number(text.slice(8, 10))}日`
-}
-
-function momentLabel(text: string): string {
-  const date = momentDate(text)
-  const hhmm = text.slice(11, 16)
-  if (!hhmm) return date
-  const ss = text.slice(17, 19)
-  return `${date}${hhmm}${ss && ss !== '00' ? `:${ss}` : ''}`
-}
-
-function displayWidth(text: string): number {
-  let width = 0
-  for (const ch of text) {
-    const code = ch.codePointAt(0) || 0
-    const wide =
-      (code >= 0x1100 && code <= 0x115f) ||
-      (code >= 0x2e80 && code <= 0x303e) ||
-      (code >= 0x3041 && code <= 0x33ff) ||
-      (code >= 0x3400 && code <= 0x4dbf) ||
-      (code >= 0x4e00 && code <= 0x9fff) ||
-      (code >= 0xac00 && code <= 0xd7a3) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0xfe30 && code <= 0xfe6f) ||
-      (code >= 0xff00 && code <= 0xff60) ||
-      (code >= 0xffe0 && code <= 0xffe6)
-    width += wide ? 2 : 1
+async function openQuickLinkDialog() {
+  quickLinkVisible.value = true
+  quickLinkLoading.value = true
+  try {
+    const res = await salaryApi.ensureQuickLink(false)
+    quickLinkToken.value = res.token
+  } catch {
+    ElMessage.error('快捷链接获取失败')
+  } finally {
+    quickLinkLoading.value = false
   }
-  return width
 }
 
-function padWidth(text: string, target: number): string {
-  let out = text
-  let width = displayWidth(text)
-  while (width < target) {
-    if (target - width >= 2) {
-      out += '　'
-      width += 2
-    } else {
-      out += ' '
-      width += 1
-    }
+async function resetQuickLink() {
+  try {
+    await ElMessageBox.confirm(
+      '重置后之前保存的快捷发薪链接将立即失效，需要重新复制发到微信。确认重置？',
+      '重置快捷发薪链接',
+      { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
   }
-  return out
+  quickLinkLoading.value = true
+  try {
+    const res = await salaryApi.ensureQuickLink(true)
+    quickLinkToken.value = res.token
+    ElMessage.success('已重置快捷发薪链接，旧链接已失效')
+  } catch {
+    ElMessage.error('重置失败')
+  } finally {
+    quickLinkLoading.value = false
+  }
+}
+
+function copyQuickLink() {
+  if (!quickLinkUrl.value) return
+  void copyPlainText(quickLinkUrl.value, '快捷发薪链接已复制，可直接发到微信保存')
+}
+
+function previewQuickLink() {
+  if (!quickLinkUrl.value) return
+  window.open(quickLinkUrl.value, '_blank', 'noopener')
 }
 
 function buildPayrollTexts(): { payroll: string; income: string } {
   const [from, to] = range.value || [day, day]
-  const rows = displayRows.value
-
-  const payInRows = rows
-    .filter((row) => row.cash_diff_cents > 0)
-    .slice()
-    .sort((a, b) => b.cash_diff_cents - a.cash_diff_cents || (a.user?.id ?? 0) - (b.user?.id ?? 0))
-  const payOutRows = rows
-    .filter((row) => row.cash_diff_cents < 0)
-    .slice()
-    .sort((a, b) => a.cash_diff_cents - b.cash_diff_cents || (a.user?.id ?? 0) - (b.user?.id ?? 0))
-
-  const nonZeroRows = [...payInRows, ...payOutRows]
-  const nameOf = (row: OperatorSummaryRow) =>
-    row.user?.display_name || row.user?.username || '未知'
-  const nameWidth = Math.max(0, ...nonZeroRows.map((row) => displayWidth(nameOf(row))))
-
-  const sections: string[] = [
-    `📊 ${momentDate(from)} · 差额对账单`,
-    `时段：${momentLabel(from)} ～ ${momentLabel(to)}`,
-    '──────────────',
-  ]
-
-  if (payInRows.length) {
-    sections.push('🟢 应交明细')
-    for (const row of payInRows) {
-      sections.push(`· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(row.cash_diff_cents)}`)
-    }
-  }
-
-  if (payOutRows.length) {
-    if (payInRows.length) sections.push('')
-    sections.push('🔴 应补明细')
-    for (const row of payOutRows) {
-      sections.push(`· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(-row.cash_diff_cents)}`)
-    }
-  }
-
-  if (!payInRows.length && !payOutRows.length) {
-    sections.push('（本时段无应交或应补差额）')
-  }
-
-  const totalInCents = payInRows.reduce((sum, row) => sum + row.cash_diff_cents, 0)
-  const totalOutCents = payOutRows.reduce((sum, row) => sum + -row.cash_diff_cents, 0)
-  sections.push('──────────────')
-  sections.push(
-    `应交合计 ¥${formatYuanShort(totalInCents)} ｜ 应补合计 ¥${formatYuanShort(totalOutCents)}`,
-  )
-
-  const channelIncomeCents =
-    (data.value.totals.tea_cents || 0) - (data.value.totals.dividend_cents || 0)
-  const incomeLine = `${momentDate(from)}频道收入${formatYuanShort(channelIncomeCents)}元`
-  return {
-    payroll: sections.join('\n'),
-    income: incomeLine,
-  }
-}
-
-async function copyPlainText(text: string, successMsg: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success(successMsg)
-    return
-  } catch {
-    // fallback for non-secure http context
-  }
-  const el = document.createElement('textarea')
-  el.value = text
-  el.style.position = 'fixed'
-  el.style.opacity = '0'
-  document.body.appendChild(el)
-  el.select()
-  try {
-    document.execCommand('copy')
-    ElMessage.success(successMsg)
-  } catch {
-    ElMessage.warning('复制失败，请手动选中文本复制')
-  }
-  document.body.removeChild(el)
+  return formatPayrollTexts({
+    dateFrom: from,
+    dateTo: to,
+    rows: displayRows.value,
+    totals: data.value.totals,
+  })
 }
 
 function generateReport() {

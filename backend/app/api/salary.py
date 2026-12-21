@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from app.deps import (
@@ -12,7 +12,7 @@ from app.deps import (
     require_admin,
     require_salary_payer,
 )
-from app.schemas import SalaryBindIn, SalaryPayIn, SalaryVoidIn
+from app.schemas import SalaryBindIn, SalaryPayIn, SalaryQuickLinkIn, SalaryVoidIn
 from app.services import salary as salary_service
 
 router = APIRouter(prefix="/salary", tags=["发工资"])
@@ -92,3 +92,41 @@ def void(
     session: Session = Depends(get_write_db),
 ) -> dict:
     return salary_service.void_batch(session, actor, payload.batch_id, payload.note)
+
+
+@router.get("/quick-link")
+def get_quick_link(
+    actor: Actor = Depends(require_salary_payer),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return salary_service.get_quick_link(session, actor)
+
+
+@router.post("/quick-link")
+def ensure_quick_link(
+    payload: SalaryQuickLinkIn,
+    actor: Actor = Depends(require_salary_payer),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return salary_service.ensure_quick_link(session, actor, reset=payload.reset)
+
+
+@router.get("/quick/bootstrap")
+def quick_bootstrap(
+    date_from: str | None = Query(default=None, max_length=25),
+    date_to: str | None = Query(default=None, max_length=25),
+    token: str | None = Header(default=None, alias="X-Salary-Token"),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return salary_service.quick_bootstrap(session, token, date_from, date_to)
+
+
+@router.post("/quick/pay", status_code=201)
+def quick_pay(
+    payload: SalaryPayIn,
+    token: str | None = Header(default=None, alias="X-Salary-Token"),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return salary_service.quick_pay(
+        session, token, payload.date_from, payload.date_to, payload.user_ids, payload.note
+    )

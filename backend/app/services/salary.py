@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -19,8 +20,8 @@ from sqlalchemy import String, case, cast, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
-from app.errors import AppError, NotFoundError
-from app.models import LedgerEntry, Player, SalaryPayment, User
+from app.errors import AppError, AuthError, NotFoundError
+from app.models import LedgerEntry, Merchant, Player, SalaryPayment, User
 from app.services import channel_finance
 from app.services import deposits
 from app.services import summary as summary_service
@@ -911,3 +912,102 @@ def list_records(
         "page_size": page_size,
         "summary": summary,
     }
+
+
+def get_quick_link(session: Session, actor: Actor) -> dict:
+    """获取当前管理员的微信快捷发薪密钥（未生成时返回 None）。"""
+    user = session.get(User, int(actor.id))
+    if user is None or int(user.merchant_id) != actor.merchant_id:
+        raise NotFoundError("找不到该账号")
+    return {"token": user.salary_quick_token}
+
+
+def ensure_quick_link(session: Session, actor: Actor, *, reset: bool = False) -> dict:
+    """生成或重置当前管理员的微信快捷发薪密钥（重置后旧链接立即失效）。"""
+    user = session.get(User, int(actor.id))
+    if user is None or int(user.merchant_id) != actor.merchant_id:
+        raise NotFoundError("找不到该账号")
+    if reset or not user.salary_quick_token:
+        user.salary_quick_token = secrets.token_urlsafe(24)
+        session.flush()
+    return {"token": user.salary_quick_token}
+
+
+def _resolve_quick_actor(session: Session, token: str | None) -> tuple[Actor, str]:
+    clean_token = (token or "").strip()
+    if not clean_token:
+        raise AuthError("快捷发薪链接无效或已失效，请前往看板重新获取")
+    user = session.scalar(
+        select(User).where(User.salary_quick_token == clean_token)
+    )
+    if (
+        user is None
+        or not bool(user.is_active)
+        or user.role != "admin"
+        or not bool(user.can_pay_salary)
+        or bool(user.is_superadmin)
+    ):
+        raise AuthError("快捷发薪链接无效或已失效，请前往看板重新获取")
+    merchant = session.get(Merchant, int(user.merchant_id))
+    if merchant is None or merchant.status != "active":
+        raise AuthError("快捷发薪链接无效或已失效，请前往看板重新获取")
+    actor = Actor(
+        id=int(user.id),
+        username=user.username,
+        display_name=user.display_name or user.username,
+        role=user.role,
+        merchant_id=int(user.merchant_id),
+        merchant_name=merchant.name,
+        is_superadmin=False,
+        can_edit_ledger_operator=bool(user.can_edit_ledger_operator),
+        can_pay_salary=True,
+    )
+    return actor, merchant.name
+
+
+def quick_bootstrap(
+    session: Session,
+    token: str | None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> dict:
+    """微信快捷发薪页免登加载：自动续接上次发薪窗口（或按传入时段刷新），返回汇总与发薪预览。"""
+    actor, shop_name = _resolve_quick_actor(session, token)
+    if date_from and date_to:
+        start_text, end_text = summary_service.parse_bounds(date_from, date_to)
+        window = {
+            "start": start_text,
+            "end": end_text,
+            "source": "manual",
+            "anchor_end": None,
+            "handover": None,
+        }
+    else:
+        window = next_window(session, actor.merchant_id)
+        start_text = window["start"]
+        end_text = window["end"]
+
+    summary_data = summary_service.operator_summary(
+        session, actor.merchant_id, start_text, end_text, exclude_hidden=True
+    )
+    preview_data = preview(session, actor.merchant_id, start_text, end_text)
+    return {
+        "shop_name": shop_name,
+        "operator_name": actor.display_name,
+        "window": window,
+        "summary": summary_data,
+        "preview": preview_data,
+    }
+
+
+def quick_pay(
+    session: Session,
+    token: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    user_ids: list[int],
+    note: str = "",
+) -> dict:
+    """微信快捷发薪页免登发薪：严格校验专属密钥权限后复用 pay() 逻辑。"""
+    actor, _ = _resolve_quick_actor(session, token)
+    return pay(session, actor, date_from, date_to, user_ids, note)

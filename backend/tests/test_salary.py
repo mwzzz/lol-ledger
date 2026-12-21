@@ -99,6 +99,8 @@ def test_dedup_same_person_same_wage_day(client, admin_headers, staff) -> None:
 
 def test_pay_requires_binding(client, admin_headers, staff) -> None:
     _staff_with_dividend(client, staff["headers"])
+    # 显式切为押金模式但未绑定玩家账户时，仍必须拦截并提示绑定
+    assert _bind(client, admin_headers, staff["id"], None).status_code == 200
     resp = _pay(client, admin_headers, [staff["id"]])
     assert resp.status_code == 400
     assert "还没有绑定" in resp.json()["detail"]
@@ -850,3 +852,127 @@ def test_salary_wechat_transfer_mixed_batch_void_and_only_wechat_batch(
     assert rebind.status_code == 200
     assert rebind.json()["salary_pay_method"] == "deposit"
     assert rebind.json()["salary_player_id"] == staff_wallet["id"]
+
+
+def test_salary_quick_link_bootstrap_pay_reset_and_isolation(
+    client, admin_headers, admin, staff, superadmin
+) -> None:
+    """微信免登快捷发薪链接：默认微信转账、权限隔离、免登 bootstrap + 发薪、重置作废与权限回收失效。"""
+    # 1. 新建店员默认微信转账，无需绑定玩家即可发薪
+    new_staff = create_user_direct("default_wx_staff", "staff", merchant_id=admin["merchant_id"])
+    a = new_player(client, admin_headers, "快捷客A")
+    b = new_player(client, admin_headers, "快捷客B")
+    create_session(client, staff["headers"], [a["id"], b["id"]], tea=400)
+    create_session(client, new_staff["headers"], [a["id"], b["id"]], tea=300)
+
+    # staff 绑定押金账户，new_staff 保持默认微信转账
+    w_staff = new_player(client, admin_headers, "快捷押金钱包")
+    assert _bind(client, admin_headers, staff["id"], w_staff["id"]).status_code == 200
+
+    # 2. 权限校验：店员与无发薪权限管理员无权获取/重置快捷链接
+    assert client.get("/api/v1/salary/quick-link", headers=staff["headers"]).status_code == 403
+    no_pay_admin = client.post(
+        "/api/v1/platform/merchants/1/users",
+        json={
+            "username": "nopay_boss",
+            "password": "Password123!",
+            "display_name": "普通管理",
+            "role": "admin",
+        },
+        headers=superadmin["headers"],
+    ).json()
+    no_pay_tok = client.post(
+        "/api/v1/auth/login",
+        json={"username": "nopay_boss", "password": "Password123!"},
+    ).json()["access_token"]
+    assert (
+        client.post(
+            "/api/v1/salary/quick-link",
+            json={"reset": False},
+            headers={"Authorization": f"Bearer {no_pay_tok}"},
+        ).status_code
+        == 403
+    )
+
+    # 3. 管理员生成快捷链接，免 JWT 调 bootstrap 与 pay
+    gen = client.post("/api/v1/salary/quick-link", json={"reset": False}, headers=admin_headers)
+    assert gen.status_code == 200, gen.text
+    token1 = gen.json()["token"]
+    assert token1
+
+    # 无 token / 错 token 一律 401
+    assert client.get("/api/v1/salary/quick/bootstrap").status_code == 401
+    assert (
+        client.get(
+            "/api/v1/salary/quick/bootstrap",
+            headers={"X-Salary-Token": "bad-token"},
+        ).status_code
+        == 401
+    )
+
+    # 传入显式当天时段以验证完整流程（避免早间时间窗口差异）
+    boot = client.get(
+        "/api/v1/salary/quick/bootstrap",
+        params={"date_from": f"{TODAY}T00:00:00", "date_to": f"{TODAY}T23:59:59"},
+        headers={"X-Salary-Token": token1},
+    )
+    assert boot.status_code == 200, boot.text
+    bj = boot.json()
+    assert bj["shop_name"]
+    assert bj["operator_name"]
+    summary_by_uid = {r["user"]["id"]: r for r in bj["summary"]["rows"]}
+    assert summary_by_uid[staff["id"]]["salary_pay_method"] == "deposit"
+    assert summary_by_uid[new_staff["id"]]["salary_pay_method"] == "wechat"
+
+    paid = client.post(
+        "/api/v1/salary/quick/pay",
+        json={
+            "date_from": f"{TODAY}T00:00:00",
+            "date_to": f"{TODAY}T23:59:59",
+            "user_ids": [staff["id"], new_staff["id"]],
+        },
+        headers={"X-Salary-Token": token1},
+    )
+    assert paid.status_code == 201, paid.text
+    pd = paid.json()
+    assert pd["deposit_total_cents"] == 400
+    assert pd["wechat_total_cents"] == 300
+    assert pd["channel_income_cents"] == 700
+    assert _wallet_balance(client, admin_headers, "快捷押金钱包") == (400, 0)
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+    # 4. 重置快捷链接后旧 token 立即 401，新 token 可正常访问
+    reset = client.post("/api/v1/salary/quick-link", json={"reset": True}, headers=admin_headers)
+    assert reset.status_code == 200
+    token2 = reset.json()["token"]
+    assert token2 and token2 != token1
+    assert (
+        client.get(
+            "/api/v1/salary/quick/bootstrap",
+            headers={"X-Salary-Token": token1},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/api/v1/salary/quick/bootstrap",
+            headers={"X-Salary-Token": token2},
+        ).status_code
+        == 200
+    )
+
+    # 5. 超管收回 can_pay_salary 后原 token 同样立即失效
+    revoke = client.patch(
+        f"/api/v1/platform/users/{admin['id']}",
+        json={"can_pay_salary": False},
+        headers=superadmin["headers"],
+    )
+    assert revoke.status_code == 200
+    assert (
+        client.get(
+            "/api/v1/salary/quick/bootstrap",
+            headers={"X-Salary-Token": token2},
+        ).status_code
+        == 401
+    )
+    assert no_pay_admin["id"] > 0

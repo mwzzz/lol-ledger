@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { http } from './http'
 import type {
   AccountMaintenanceSummary,
@@ -43,6 +44,7 @@ import type {
   SalaryPayResult,
   SalaryNextWindow,
   SalaryPayMethod,
+  SalaryQuickBootstrap,
   SalaryRecordsPayload,
   SessionRow,
   SettingsPayload,
@@ -224,6 +226,34 @@ export const salaryApi = {
       ),
   records: (params: Query = {}) =>
     http.get('/salary/records', { params }).then((res) => res.data as SalaryRecordsPayload),
+  getQuickLink: () =>
+    http.get('/salary/quick-link').then((res) => res.data as { token: string | null }),
+  ensureQuickLink: (reset = false) =>
+    http.post('/salary/quick-link', { reset }).then((res) => res.data as { token: string }),
+}
+
+const quickHttp = axios.create({
+  baseURL: '/api/v1',
+  timeout: 20000,
+})
+
+export const quickSalaryApi = {
+  bootstrap: (token: string, params?: { date_from?: string; date_to?: string }) =>
+    quickHttp
+      .get('/salary/quick/bootstrap', {
+        params,
+        headers: { 'X-Salary-Token': token },
+      })
+      .then((res) => res.data as SalaryQuickBootstrap),
+  pay: (
+    token: string,
+    payload: { date_from: string; date_to: string; user_ids: number[]; note?: string },
+  ) =>
+    quickHttp
+      .post('/salary/quick/pay', payload, {
+        headers: { 'X-Salary-Token': token },
+      })
+      .then((res) => res.data as SalaryPayResult),
 }
 
 export const sessionApi = {
