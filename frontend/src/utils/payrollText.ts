@@ -79,14 +79,19 @@ export function buildPayrollTexts(params: {
     if (uid != null && methodByUserId && methodByUserId[uid]) {
       return methodByUserId[uid]
     }
-    return row.salary_pay_method === 'deposit' ? 'deposit' : 'wechat'
+    return row.salary_pay_method === 'wechat' ? 'wechat' : 'deposit'
   }
+  const wechatWageRows = wageRows.filter((row) => methodOf(row) === 'wechat')
 
-  const allNamedRows = [...payInRows, ...payOutRows, ...wageRows]
+  const allNamedRows = [...payInRows, ...payOutRows, ...wechatWageRows]
   const nameWidth = Math.max(0, ...allNamedRows.map((row) => displayWidth(nameOf(row))))
 
+  const title = wechatWageRows.length
+    ? `📊 ${momentDate(dateFrom)} · 差额与工资单`
+    : `📊 ${momentDate(dateFrom)} · 差额对账单`
+
   const sections: string[] = [
-    `📊 ${momentDate(dateFrom)} · 差额与工资单`,
+    title,
     `时段：${momentLabel(dateFrom)} ～ ${momentLabel(dateTo)}`,
     '──────────────',
   ]
@@ -117,33 +122,18 @@ export function buildPayrollTexts(params: {
     `应交合计 ¥${formatYuanShort(totalInCents)} ｜ 应补合计 ¥${formatYuanShort(totalOutCents)}`,
   )
 
-  sections.push('')
-  sections.push('💰 工资明细')
-  if (wageRows.length) {
+  if (wechatWageRows.length) {
+    sections.push('')
+    sections.push('💰 工资明细')
     let wechatTotal = 0
-    let depositTotal = 0
-    for (const row of wageRows) {
-      const m = methodOf(row)
-      if (m === 'wechat') wechatTotal += row.dividend_cents
-      else depositTotal += row.dividend_cents
-      const tag = m === 'wechat' ? '微信' : '押金'
+    for (const row of wechatWageRows) {
+      wechatTotal += row.dividend_cents
       sections.push(
-        `· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(row.dividend_cents)}（${tag}）`,
+        `· ${padWidth(nameOf(row), nameWidth)}　　¥${formatYuanShort(row.dividend_cents)}`,
       )
     }
-    const wageTotal = wechatTotal + depositTotal
     sections.push('──────────────')
-    if (wechatTotal > 0 && depositTotal > 0) {
-      sections.push(
-        `工资合计 ¥${formatYuanShort(wageTotal)}（微信 ¥${formatYuanShort(wechatTotal)} ｜ 押金 ¥${formatYuanShort(depositTotal)}）`,
-      )
-    } else if (wechatTotal > 0) {
-      sections.push(`工资合计 ¥${formatYuanShort(wageTotal)}（全部微信转账）`)
-    } else {
-      sections.push(`工资合计 ¥${formatYuanShort(wageTotal)}（全部押金入账）`)
-    }
-  } else {
-    sections.push('（本时段暂无应发工资）')
+    sections.push(`工资合计 ¥${formatYuanShort(wechatTotal)}`)
   }
 
   const channelIncomeCents = (totals.tea_cents || 0) - (totals.dividend_cents || 0)

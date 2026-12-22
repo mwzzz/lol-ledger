@@ -99,8 +99,6 @@ def test_dedup_same_person_same_wage_day(client, admin_headers, staff) -> None:
 
 def test_pay_requires_binding(client, admin_headers, staff) -> None:
     _staff_with_dividend(client, staff["headers"])
-    # 显式切为押金模式但未绑定玩家账户时，仍必须拦截并提示绑定
-    assert _bind(client, admin_headers, staff["id"], None).status_code == 200
     resp = _pay(client, admin_headers, [staff["id"]])
     assert resp.status_code == 400
     assert "还没有绑定" in resp.json()["detail"]
@@ -857,17 +855,15 @@ def test_salary_wechat_transfer_mixed_batch_void_and_only_wechat_batch(
 def test_salary_quick_link_bootstrap_pay_reset_and_isolation(
     client, admin_headers, admin, staff, superadmin
 ) -> None:
-    """微信免登快捷发薪链接：默认微信转账、权限隔离、免登 bootstrap + 发薪、重置作废与权限回收失效。"""
-    # 1. 新建店员默认微信转账，无需绑定玩家即可发薪
-    new_staff = create_user_direct("default_wx_staff", "staff", merchant_id=admin["merchant_id"])
+    """微信免登快捷发薪链接：默认押金、快捷选/绑账户、权限隔离、免登 bootstrap + 发薪、重置作废与权限回收失效。"""
+    # 1. 新建店员默认押金模式（deposit）
+    new_staff = create_user_direct("default_dep_staff", "staff", merchant_id=admin["merchant_id"])
     a = new_player(client, admin_headers, "快捷客A")
     b = new_player(client, admin_headers, "快捷客B")
     create_session(client, staff["headers"], [a["id"], b["id"]], tea=400)
     create_session(client, new_staff["headers"], [a["id"], b["id"]], tea=300)
 
-    # staff 绑定押金账户，new_staff 保持默认微信转账
     w_staff = new_player(client, admin_headers, "快捷押金钱包")
-    assert _bind(client, admin_headers, staff["id"], w_staff["id"]).status_code == 200
 
     # 2. 权限校验：店员与无发薪权限管理员无权获取/重置快捷链接
     assert client.get("/api/v1/salary/quick-link", headers=staff["headers"]).status_code == 403
@@ -894,7 +890,7 @@ def test_salary_quick_link_bootstrap_pay_reset_and_isolation(
         == 403
     )
 
-    # 3. 管理员生成快捷链接，免 JWT 调 bootstrap 与 pay
+    # 3. 管理员生成快捷链接，免 JWT 调 quick/players、quick/bind、bootstrap 与 pay
     gen = client.post("/api/v1/salary/quick-link", json={"reset": False}, headers=admin_headers)
     assert gen.status_code == 200, gen.text
     token1 = gen.json()["token"]
@@ -902,6 +898,7 @@ def test_salary_quick_link_bootstrap_pay_reset_and_isolation(
 
     # 无 token / 错 token 一律 401
     assert client.get("/api/v1/salary/quick/bootstrap").status_code == 401
+    assert client.get("/api/v1/salary/quick/players").status_code == 401
     assert (
         client.get(
             "/api/v1/salary/quick/bootstrap",
@@ -909,6 +906,42 @@ def test_salary_quick_link_bootstrap_pay_reset_and_isolation(
         ).status_code
         == 401
     )
+
+    # 验证新建账号默认押金
+    boot0 = client.get(
+        "/api/v1/salary/quick/bootstrap",
+        params={"date_from": f"{TODAY}T00:00:00", "date_to": f"{TODAY}T23:59:59"},
+        headers={"X-Salary-Token": token1},
+    ).json()
+    summary0 = {r["user"]["id"]: r for r in boot0["summary"]["rows"]}
+    assert summary0[staff["id"]]["salary_pay_method"] == "deposit"
+    assert summary0[new_staff["id"]]["salary_pay_method"] == "deposit"
+
+    # 通过快捷链接搜索同店玩家并绑定到账账户（staff -> 押金钱包，new_staff -> 微信转账）
+    q_players = client.get(
+        "/api/v1/salary/quick/players",
+        params={"keyword": "快捷押金钱包"},
+        headers={"X-Salary-Token": token1},
+    )
+    assert q_players.status_code == 200, q_players.text
+    assert any(p["id"] == w_staff["id"] for p in q_players.json())
+
+    qb_dep = client.post(
+        "/api/v1/salary/quick/bind",
+        json={"user_id": staff["id"], "player_id": w_staff["id"], "pay_method": "deposit"},
+        headers={"X-Salary-Token": token1},
+    )
+    assert qb_dep.status_code == 200, qb_dep.text
+    assert qb_dep.json()["salary_player_id"] == w_staff["id"]
+    assert qb_dep.json()["salary_pay_method"] == "deposit"
+
+    qb_wx = client.post(
+        "/api/v1/salary/quick/bind",
+        json={"user_id": new_staff["id"], "player_id": None, "pay_method": "wechat"},
+        headers={"X-Salary-Token": token1},
+    )
+    assert qb_wx.status_code == 200, qb_wx.text
+    assert qb_wx.json()["salary_pay_method"] == "wechat"
 
     # 传入显式当天时段以验证完整流程（避免早间时间窗口差异）
     boot = client.get(

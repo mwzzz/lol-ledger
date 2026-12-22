@@ -25,7 +25,7 @@ from app.models import LedgerEntry, Merchant, Player, SalaryPayment, User
 from app.services import channel_finance
 from app.services import deposits
 from app.services import summary as summary_service
-from app.services.players import clean_text, get_player
+from app.services.players import clean_text, get_player, list_options as list_player_options
 from app.timeutil import CN_TZ, now_cn, now_text, parse_text
 
 
@@ -1011,3 +1011,33 @@ def quick_pay(
     """微信快捷发薪页免登发薪：严格校验专属密钥权限后复用 pay() 逻辑。"""
     actor, _ = _resolve_quick_actor(session, token)
     return pay(session, actor, date_from, date_to, user_ids, note)
+
+
+def quick_player_options(
+    session: Session,
+    token: str | None,
+    *,
+    keyword: str = "",
+    limit: int = 20,
+) -> list[dict]:
+    """微信快捷发薪页搜索本门店玩家账户（用于切换/绑定到账账户）。"""
+    actor, _ = _resolve_quick_actor(session, token)
+    return list_player_options(
+        session,
+        actor.merchant_id,
+        keyword=keyword,
+        limit=limit,
+    )
+
+
+def quick_bind(
+    session: Session,
+    token: str | None,
+    user_id: int,
+    player_id: int | None,
+    *,
+    pay_method: str = "deposit",
+) -> dict:
+    """微信快捷发薪页修改店员发薪方式/绑定到账账户。"""
+    actor, _ = _resolve_quick_actor(session, token)
+    return bind(session, actor, user_id, player_id, pay_method=pay_method)

@@ -130,3 +130,30 @@ def quick_pay(
     return salary_service.quick_pay(
         session, token, payload.date_from, payload.date_to, payload.user_ids, payload.note
     )
+
+
+@router.get("/quick/players")
+def quick_players(
+    keyword: str = "",
+    limit: int = Query(default=20, ge=1, le=50),
+    token: str | None = Header(default=None, alias="X-Salary-Token"),
+    session: Session = Depends(get_read_db),
+) -> list[dict]:
+    return salary_service.quick_player_options(
+        session, token, keyword=keyword, limit=limit
+    )
+
+
+@router.post("/quick/bind")
+def quick_bind(
+    payload: SalaryBindIn,
+    token: str | None = Header(default=None, alias="X-Salary-Token"),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return salary_service.quick_bind(
+        session,
+        token,
+        payload.user_id,
+        payload.player_id,
+        pay_method=payload.pay_method,
+    )

@@ -254,6 +254,35 @@ export const quickSalaryApi = {
         headers: { 'X-Salary-Token': token },
       })
       .then((res) => res.data as SalaryPayResult),
+  playerOptions: (token: string, params: { keyword?: string; limit?: number } = {}) =>
+    quickHttp
+      .get('/salary/quick/players', {
+        params,
+        headers: { 'X-Salary-Token': token },
+      })
+      .then((res) => res.data as PlayerOption[]),
+  bind: (
+    token: string,
+    user_id: number,
+    player_id: number | null,
+    pay_method: SalaryPayMethod = 'deposit',
+  ) =>
+    quickHttp
+      .post(
+        '/salary/quick/bind',
+        { user_id, player_id, pay_method },
+        {
+          headers: { 'X-Salary-Token': token },
+        },
+      )
+      .then(
+        (res) =>
+          res.data as {
+            user_id: number
+            salary_pay_method: SalaryPayMethod
+            salary_player_id: number | null
+          },
+      ),
 }
 
 export const sessionApi = {

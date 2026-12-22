@@ -390,11 +390,12 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             )
         if version < 34 and "ux_users_salary_quick_token" in statement:
             continue
-        if version < 34 and "CREATE TABLE IF NOT EXISTS users" in statement:
+        if version == 34 and "CREATE TABLE IF NOT EXISTS users" in statement:
             statement = statement.replace(
-                "salary_pay_method   TEXT    NOT NULL DEFAULT 'wechat'",
                 "salary_pay_method   TEXT    NOT NULL DEFAULT 'deposit'",
+                "salary_pay_method   TEXT    NOT NULL DEFAULT 'wechat'",
             )
+        if version < 34 and "CREATE TABLE IF NOT EXISTS users" in statement:
             statement = re.sub(
                 r"^\s*salary_quick_token[^\n]*\n",
                 "",
@@ -1991,8 +1992,8 @@ def test_upgrade_v32_to_v33_supports_wechat_salary(tmp_path) -> None:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             user_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
             assert "salary_pay_method" in user_cols
-            # v34 会将未绑定押金账户的存量账号回填为 wechat
-            assert conn.execute("SELECT salary_pay_method FROM users WHERE id = 2").fetchone()[0] == "wechat"
+            # v35 回调未绑定押金账户的存量账号为 deposit
+            assert conn.execute("SELECT salary_pay_method FROM users WHERE id = 2").fetchone()[0] == "deposit"
 
             sp_info = {row[1]: row for row in conn.execute("PRAGMA table_info(salary_payments)").fetchall()}
             assert "pay_method" in sp_info
@@ -2070,13 +2071,72 @@ def test_upgrade_v33_to_v34_quick_token_and_default_wechat(tmp_path) -> None:
             rows = conn.execute(
                 "SELECT id, salary_pay_method FROM users ORDER BY id"
             ).fetchall()
-            assert rows == [(1, "wechat"), (2, "deposit"), (3, "wechat")]
+            # 全量升级至 v35 后，未绑定账号默认回调为 deposit
+            assert rows == [(1, "deposit"), (2, "deposit"), (3, "deposit")]
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
         assert len(list((tmp_path / "backups").glob("pre-v34-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v34-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v34_to_v35_restores_default_deposit(tmp_path) -> None:
+    """v34 → v35：未绑定押金账户的账号默认回调为 deposit，已绑定保持 deposit，幂等。"""
+    path = tmp_path / "v34.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(34)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'gz', 'h', '发工资', 'admin', 1, 0, 1, 1, 'wechat', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, bonus_cents, games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, '老店员工资号', 1000, 0, 0, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_player_id, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (2, 1, 'bound', 'h', '已绑定店员', 'staff', 1, 0, 0, 0, 1, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_player_id, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (3, 1, 'unbound', 'h', '未绑定店员', 'staff', 1, 0, 0, 0, NULL, 'wechat', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 34")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            rows = conn.execute(
+                "SELECT id, salary_pay_method FROM users ORDER BY id"
+            ).fetchall()
+            assert rows == [(1, "deposit"), (2, "deposit"), (3, "deposit")]
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v35-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v35-*.db"))) == 1
     finally:
         dbmod.dispose()
 

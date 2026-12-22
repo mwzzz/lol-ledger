@@ -44,7 +44,7 @@ class User(Base):
     salary_player_id: Mapped[int | None] = mapped_column(
         ForeignKey("players.id"), nullable=True
     )
-    salary_pay_method: Mapped[str] = mapped_column(String(16), default="wechat")
+    salary_pay_method: Mapped[str] = mapped_column(String(16), default="deposit")
     salary_quick_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dividend_rate_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     password_changed_at: Mapped[str] = mapped_column(String(40))

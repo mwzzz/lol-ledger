@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import { quickSalaryApi } from '@/api'
 import type {
   OperatorSummary,
+  PlayerOption,
   SalaryHandoverInfo,
   SalaryPayMethod,
   SalaryPreview,
@@ -36,6 +37,13 @@ const showTimeAdjust = ref(false)
 const manualStart = ref('')
 const manualEnd = ref('')
 const justPaidBanner = ref('')
+
+const pickerVisible = ref(false)
+const pickingRow = ref<Row | null>(null)
+const pickerKeyword = ref('')
+const pickerOptions = ref<PlayerOption[]>([])
+const pickerLoading = ref(false)
+const pickerSaving = ref(false)
 
 function errDetail(e: unknown, fallback: string): string {
   const resp = (e as { response?: { data?: { detail?: string } } })?.response
@@ -135,6 +143,86 @@ async function applyManualRange() {
   showTimeAdjust.value = false
 }
 
+function syncSummaryMethod(userId: number, method: SalaryPayMethod) {
+  if (!summary.value) return
+  const target = summary.value.rows.find((r) => r.user?.id === userId)
+  if (target) target.salary_pay_method = method
+}
+
+async function openPicker(row: Row) {
+  pickingRow.value = row
+  pickerKeyword.value = ''
+  pickerVisible.value = true
+  await searchPlayers()
+}
+
+async function searchPlayers() {
+  if (!token.value) return
+  pickerLoading.value = true
+  try {
+    pickerOptions.value = await quickSalaryApi.playerOptions(token.value, {
+      keyword: pickerKeyword.value,
+      limit: 20,
+    })
+  } catch (e) {
+    pickerOptions.value = []
+    if (isAuthError(e)) {
+      pickerVisible.value = false
+      invalidMessage.value = errDetail(e, '快捷发薪链接已失效，请前往看板重新获取。')
+    }
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+async function chooseWechat() {
+  const row = pickingRow.value
+  if (!row || !token.value) return
+  pickerSaving.value = true
+  try {
+    await quickSalaryApi.bind(token.value, row.user_id, null, 'wechat')
+    row.salary_pay_method = 'wechat'
+    row.salary_player_id = null
+    row.salary_player_game_id = null
+    syncSummaryMethod(row.user_id, 'wechat')
+    pickerVisible.value = false
+    ElMessage.success(`已把「${row.display_name}」设为微信转账`)
+  } catch (e) {
+    if (isAuthError(e)) {
+      pickerVisible.value = false
+      invalidMessage.value = errDetail(e, '快捷发薪链接已失效，请前往看板重新获取。')
+    } else {
+      ElMessage.error(errDetail(e, '设置失败'))
+    }
+  } finally {
+    pickerSaving.value = false
+  }
+}
+
+async function choosePlayer(player: PlayerOption) {
+  const row = pickingRow.value
+  if (!row || !token.value) return
+  pickerSaving.value = true
+  try {
+    await quickSalaryApi.bind(token.value, row.user_id, player.id, 'deposit')
+    row.salary_pay_method = 'deposit'
+    row.salary_player_id = player.id
+    row.salary_player_game_id = player.game_id
+    syncSummaryMethod(row.user_id, 'deposit')
+    pickerVisible.value = false
+    ElMessage.success(`已把「${row.display_name}」的到账账户设为 ${player.game_id}`)
+  } catch (e) {
+    if (isAuthError(e)) {
+      pickerVisible.value = false
+      invalidMessage.value = errDetail(e, '快捷发薪链接已失效，请前往看板重新获取。')
+    } else {
+      ElMessage.error(errDetail(e, '绑定失败'))
+    }
+  } finally {
+    pickerSaving.value = false
+  }
+}
+
 async function payAndCopy() {
   if (!selected.value.length) {
     ElMessage.warning('没有需要发放的店员')
@@ -142,7 +230,7 @@ async function payAndCopy() {
   }
   if (selectedUnbound.value.length) {
     ElMessage.warning(
-      `以下押金模式店员未绑定玩家账户，请先在电脑看板绑定：${selectedUnbound.value
+      `还有 ${selectedUnbound.value.length} 人未选择到账账户，请点对应行的「选择账户」：${selectedUnbound.value
         .map((r) => r.display_name)
         .join('、')}`,
     )
@@ -294,7 +382,7 @@ onMounted(() => {
           </div>
 
           <div v-else class="qs-list">
-            <label
+            <div
               v-for="row in rows"
               :key="row.user_id"
               class="qs-item"
@@ -312,14 +400,30 @@ onMounted(() => {
                   >
                     微信转账
                   </el-tag>
-                  <el-tag v-else size="small" effect="plain">
-                    押金 · {{ row.salary_player_game_id || '未绑定' }}
+                  <el-tag
+                    v-else-if="row.salary_player_game_id"
+                    size="small"
+                    effect="plain"
+                  >
+                    押金 · {{ row.salary_player_game_id }}
                   </el-tag>
-                  <span v-if="row.paid" class="qs-paid-label">已发</span>
+                  <el-tag v-else type="warning" size="small" effect="plain">
+                    未选账户
+                  </el-tag>
+                  <el-button
+                    v-if="!row.paid"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openPicker(row)"
+                  >
+                    {{ row.salary_pay_method === 'wechat' || row.salary_player_id ? '修改' : '选择账户' }}
+                  </el-button>
+                  <span v-else class="qs-paid-label">已发</span>
                 </div>
               </div>
               <div class="qs-item-amount">¥{{ formatCents(row.amount_cents) }}</div>
-            </label>
+            </div>
           </div>
 
           <div class="qs-action-box">
@@ -363,6 +467,40 @@ onMounted(() => {
         </div>
       </template>
     </div>
+
+    <el-dialog
+      v-model="pickerVisible"
+      :title="`选择到账账户${pickingRow ? ' · ' + pickingRow.display_name : ''}`"
+      width="92%"
+      style="max-width: 420px"
+    >
+      <div v-loading="pickerSaving">
+        <el-input
+          v-model="pickerKeyword"
+          placeholder="搜索游戏名绑定押金账户"
+          clearable
+          @input="searchPlayers"
+        />
+        <div class="qs-picker-wechat" @click="chooseWechat">
+          <span class="qs-picker-wechat-title">微信转账</span>
+          <span class="qs-picker-sub">线下微信发薪，不入玩家押金</span>
+        </div>
+        <div v-loading="pickerLoading" class="qs-picker-list">
+          <div
+            v-for="p in pickerOptions"
+            :key="p.id"
+            class="qs-picker-item"
+            @click="choosePlayer(p)"
+          >
+            <span class="qs-picker-name">{{ p.game_id }}</span>
+            <span class="qs-picker-sub">余 ¥{{ formatCents(p.balance_cents) }}</span>
+          </div>
+          <div v-if="!pickerLoading && !pickerOptions.length" class="qs-picker-empty">
+            没有匹配玩家
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -516,7 +654,6 @@ onMounted(() => {
   border-radius: 10px;
   border: 1px solid var(--app-border, #e5e0d5);
   background: var(--app-bg-subtle, #faf8f4);
-  cursor: pointer;
 }
 
 .qs-item.paid {
@@ -609,5 +746,60 @@ onMounted(() => {
 
 .qs-copy-grid :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.qs-picker-wechat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  cursor: pointer;
+}
+
+.qs-picker-wechat-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-color-success-dark-2);
+}
+
+.qs-picker-list {
+  margin-top: 10px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.qs-picker-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.qs-picker-item:hover,
+.qs-picker-item:active {
+  background: var(--app-bg-subtle, #f7f4ee);
+}
+
+.qs-picker-name {
+  font-size: 14px;
+  color: var(--app-text, #2c2822);
+}
+
+.qs-picker-sub {
+  font-size: 12px;
+  color: var(--app-text-muted, #7a7266);
+}
+
+.qs-picker-empty {
+  text-align: center;
+  padding: 16px 0;
+  font-size: 12px;
+  color: var(--app-text-muted, #7a7266);
 }
 </style>
