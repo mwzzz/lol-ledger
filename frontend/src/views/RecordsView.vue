@@ -18,10 +18,18 @@
         <button
           type="button"
           class="seg-btn"
-          :class="{ active: tab === 'sessions' }"
-          @click="switchTab('sessions')"
+          :class="{ active: tab === 'normal_sessions' }"
+          @click="switchTab('normal_sessions')"
         >
-          场次记录
+          茶水场次
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          :class="{ active: tab === 'settle_sessions' }"
+          @click="switchTab('settle_sessions')"
+        >
+          清包场次
         </button>
       </div>
 
@@ -58,6 +66,21 @@
         <el-option label="退押金" value="refund" />
         <el-option label="划押转出" value="transfer_out" />
         <el-option label="划押转入" value="transfer_in" />
+        <el-option label="清包胜方" value="settle_win" />
+        <el-option label="清包败方" value="settle_loss" />
+        <el-option label="撤回清包退回" value="settle_void_in" />
+        <el-option label="撤回清包扣回" value="settle_void_out" />
+      </el-select>
+
+      <el-select
+        v-if="tab === 'settle_sessions'"
+        v-model="settleType"
+        style="width: 150px"
+        @change="reload"
+      >
+        <el-option label="全部清包" value="all" />
+        <el-option label="清包扣茶" value="with_tea" />
+        <el-option label="纯清包（不扣茶）" value="skip_tea" />
       </el-select>
 
       <el-select
@@ -197,7 +220,7 @@
         </div>
     </template>
 
-    <template v-else>
+    <template v-else-if="tab === 'normal_sessions'">
         <div class="panel desktop-only">
           <el-table v-loading="loading" :data="sessions" :row-class-name="sessionRowClass">
             <el-table-column label="时间" width="140">
@@ -205,21 +228,10 @@
                 <span class="muted nowrap">{{ formatShort(row.played_at) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="场次名" min-width="210">
+            <el-table-column label="场次名" min-width="200">
               <template #default="{ row }">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
-                  <el-tag
-                    v-if="row.mode === 'settle' && row.skip_tea"
-                    type="warning"
-                    size="small"
-                    effect="plain"
-                  >
-                    纯清包 ¥{{ formatCents(row.settle_stake_cents) }} · 不扣茶
-                  </el-tag>
-                  <el-tag v-else-if="row.mode === 'settle'" type="success" size="small" effect="plain">
-                    清包 ¥{{ formatCents(row.settle_stake_cents) }}
-                  </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
                 </div>
                 <div v-if="row.voided" class="cell-sub">
@@ -253,7 +265,161 @@
             </el-table-column>
             <el-table-column label="玩家" min-width="260">
               <template #default="{ row }">
-                <div v-if="row.mode === 'settle'" class="settle-players-line">
+                <span class="muted players">
+                  {{ row.players.map((p: any) => p.game_id).join('、') }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="110" align="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.voidable"
+                  link
+                  type="warning"
+                  :disabled="submittingVoid || restoringId !== null"
+                  @click="openVoidDialog(row)"
+                >
+                  撤回
+                </el-button>
+                <el-button
+                  v-else-if="row.restorable"
+                  link
+                  type="primary"
+                  :loading="restoringId === row.id"
+                  :disabled="restoringId !== null || submittingVoid"
+                  @click="restoreSession(row)"
+                >
+                  恢复
+                </el-button>
+                <span v-else-if="row.voided" class="muted small">已撤回</span>
+                <span v-else-if="row.void_block_reason === 'salary_paid'" class="muted small">
+                  已发薪
+                </span>
+                <span v-else-if="row.void_block_reason === 'player_deleted'" class="muted small">
+                  含已删玩家
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="!loading && !sessions.length" class="empty-hint">暂无茶水场次记录</div>
+        </div>
+
+        <div class="mobile-only">
+          <div v-loading="loading" class="record-cards">
+            <div
+              v-for="row in sessions"
+              :key="row.id"
+              class="record-card"
+              :class="{ 'is-voided-card': row.voided }"
+            >
+              <div class="record-card-head">
+                <div class="session-title-cell">
+                  <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
+                  <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
+                </div>
+                <span class="mono">{{ row.player_count }} 人</span>
+              </div>
+              <div class="cell-sub">
+                茶水 ¥{{ formatCents(row.tea_fee_cents) }}/人<template v-if="row.has_custom_tea">（含专属价）</template> · 合计 ¥{{ formatCents(row.tea_total_cents) }}
+              </div>
+              <div class="record-card-meta">
+                <span>{{ formatShort(row.played_at) }}</span>
+                <span>操作人 {{ row.operator?.display_name || '-' }}</span>
+              </div>
+              <div class="record-card-players">{{ row.players.map((p) => p.game_id).join('、') }}</div>
+              <div v-if="row.voided" class="cell-sub">
+                {{ row.voided_by?.display_name || '-' }} 撤回于 {{ formatShort(row.voided_at) }}
+                <template v-if="row.void_note"> · {{ row.void_note }}</template>
+              </div>
+              <div
+                v-if="row.restorable || (!row.voided && row.voidable) || (!row.voided && row.void_block_reason === 'salary_paid')"
+                class="record-card-actions"
+              >
+                <el-button
+                  v-if="row.restorable"
+                  link
+                  type="primary"
+                  :loading="restoringId === row.id"
+                  :disabled="restoringId !== null || submittingVoid"
+                  @click="restoreSession(row)"
+                >
+                  恢复这一局
+                </el-button>
+                <el-button
+                  v-else-if="!row.voided && row.voidable"
+                  link
+                  type="warning"
+                  :disabled="submittingVoid || restoringId !== null"
+                  @click="openVoidDialog(row)"
+                >
+                  撤回这一局
+                </el-button>
+                <span v-else-if="!row.voided && row.void_block_reason === 'salary_paid'" class="muted small">
+                  已发薪（不可撤回）
+                </span>
+              </div>
+            </div>
+            <div v-if="!loading && !sessions.length" class="empty-hint">暂无茶水场次记录</div>
+          </div>
+        </div>
+    </template>
+
+    <template v-else>
+        <div class="panel desktop-only">
+          <el-table v-loading="loading" :data="sessions" :row-class-name="sessionRowClass">
+            <el-table-column label="时间" width="140">
+              <template #default="{ row }">
+                <span class="muted nowrap">{{ formatShort(row.played_at) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="场次名" min-width="215">
+              <template #default="{ row }">
+                <div class="session-title-cell">
+                  <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
+                  <el-tag
+                    v-if="row.skip_tea"
+                    type="warning"
+                    size="small"
+                    effect="plain"
+                  >
+                    纯清包 ¥{{ formatCents(row.settle_stake_cents) }} · 不扣茶
+                  </el-tag>
+                  <el-tag v-else type="success" size="small" effect="plain">
+                    清包 ¥{{ formatCents(row.settle_stake_cents) }}
+                  </el-tag>
+                  <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
+                </div>
+                <div v-if="row.voided" class="cell-sub">
+                  {{ row.voided_by?.display_name || '-' }} 撤回于 {{ formatShort(row.voided_at) }}
+                  <template v-if="row.void_note"> · {{ row.void_note }}</template>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="阵容 / 人数" width="132" align="right">
+              <template #default="{ row }">
+                <div class="cell-main mono">{{ settleLineupLabel(row) }}</div>
+                <div class="cell-sub">共 {{ row.player_count }} 人</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="茶水合计" width="112" align="right">
+              <template #default="{ row }">
+                <span v-if="row.skip_tea" class="muted small">不扣茶</span>
+                <template v-else>
+                  <span class="mono" :class="{ 'line-through muted': row.voided }">
+                    ¥{{ formatCents(row.tea_total_cents) }}
+                  </span>
+                  <div v-if="row.has_custom_tea" class="cell-sub">含专属价</div>
+                </template>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作人" width="100">
+              <template #default="{ row }">
+                <span class="muted">{{ row.operator?.display_name || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="胜负 / 发包名单" min-width="260">
+              <template #default="{ row }">
+                <div class="settle-players-line">
                   <span class="sp-win">
                     胜：{{
                       row.players
@@ -279,9 +445,6 @@
                     }}
                   </span>
                 </div>
-                <span v-else class="muted players">
-                  {{ row.players.map((p: any) => p.game_id).join('、') }}
-                </span>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="142" align="right">
@@ -330,7 +493,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <div v-if="!loading && !sessions.length" class="empty-hint">没有记录</div>
+          <div v-if="!loading && !sessions.length" class="empty-hint">暂无清包场次记录</div>
         </div>
 
         <div class="mobile-only">
@@ -345,28 +508,33 @@
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
                   <el-tag
-                    v-if="row.mode === 'settle' && row.skip_tea"
+                    v-if="row.skip_tea"
                     type="warning"
                     size="small"
                     effect="plain"
                   >
                     纯清包 ¥{{ formatCents(row.settle_stake_cents) }} · 不扣茶
                   </el-tag>
-                  <el-tag v-else-if="row.mode === 'settle'" type="success" size="small" effect="plain">
+                  <el-tag v-else type="success" size="small" effect="plain">
                     清包 ¥{{ formatCents(row.settle_stake_cents) }}
                   </el-tag>
                   <el-tag v-if="row.voided" type="info" size="small" effect="plain">已撤回</el-tag>
                 </div>
-                <span class="mono">{{ row.player_count }} 人</span>
+                <span class="mono">{{ settleLineupLabel(row) }}</span>
               </div>
               <div class="cell-sub">
-                茶水 ¥{{ formatCents(row.tea_fee_cents) }}/人<template v-if="row.has_custom_tea">（含专属价）</template> · 合计 ¥{{ formatCents(row.tea_total_cents) }}
+                <template v-if="row.skip_tea">
+                  不扣茶水 · 仅清包 ¥{{ formatCents(row.settle_stake_cents) }} · 共 {{ row.player_count }} 人
+                </template>
+                <template v-else>
+                  清包 ¥{{ formatCents(row.settle_stake_cents) }} · 茶水合计 ¥{{ formatCents(row.tea_total_cents) }}<template v-if="row.has_custom_tea">（含专属价）</template> · 共 {{ row.player_count }} 人
+                </template>
               </div>
               <div class="record-card-meta">
                 <span>{{ formatShort(row.played_at) }}</span>
                 <span>操作人 {{ row.operator?.display_name || '-' }}</span>
               </div>
-              <div v-if="row.mode === 'settle'" class="record-card-players settle-players-line">
+              <div class="record-card-players settle-players-line">
                 <span class="sp-win">
                   胜：{{
                     row.players
@@ -392,7 +560,6 @@
                   }}
                 </span>
               </div>
-              <div v-else class="record-card-players">{{ row.players.map((p) => p.game_id).join('、') }}</div>
               <div v-if="row.voided" class="cell-sub">
                 {{ row.voided_by?.display_name || '-' }} 撤回于 {{ formatShort(row.voided_at) }}
                 <template v-if="row.void_note"> · {{ row.void_note }}</template>
@@ -439,7 +606,7 @@
                 </span>
               </div>
             </div>
-            <div v-if="!loading && !sessions.length" class="empty-hint">没有记录</div>
+            <div v-if="!loading && !sessions.length" class="empty-hint">暂无清包场次记录</div>
           </div>
         </div>
     </template>
@@ -534,7 +701,8 @@ const auth = useAuthStore()
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
 const shortcuts = momentShortcuts()
-const tab = ref<'deposits' | 'sessions'>('deposits')
+const tab = ref<'deposits' | 'normal_sessions' | 'settle_sessions'>('deposits')
+const settleType = ref<'all' | 'with_tea' | 'skip_tea'>('all')
 const keyword = ref('')
 const dateRange = ref<[string, string] | null>(null)
 const reason = ref('')
@@ -613,8 +781,18 @@ async function load() {
       entries.value = data.items
       total.value = data.total
       await loadCashSummary()
+    } else if (tab.value === 'normal_sessions') {
+      const data = await recordApi.sessions({ ...common, mode: 'normal' })
+      sessions.value = data.items
+      total.value = data.total
+      cashSummary.value = null
     } else {
-      const data = await recordApi.sessions(common)
+      const data = await recordApi.sessions({
+        ...common,
+        mode: 'settle',
+        skip_tea:
+          settleType.value === 'all' ? undefined : settleType.value === 'skip_tea',
+      })
       sessions.value = data.items
       total.value = data.total
       cashSummary.value = null
@@ -716,7 +894,15 @@ async function restoreSession(row: SessionRow) {
   }
 }
 
-function switchTab(next: 'deposits' | 'sessions') {
+function settleLineupLabel(row: SessionRow): string {
+  const winCount = row.players.filter((p) => p.side === 'win').length
+  const lossCount = row.players.filter((p) => p.side === 'loss').length
+  const teaOnlyCount = row.players.filter((p) => !p.side).length
+  const base = `${winCount}V${lossCount}`
+  return teaOnlyCount > 0 ? `${base} + ${teaOnlyCount}发包` : base
+}
+
+function switchTab(next: 'deposits' | 'normal_sessions' | 'settle_sessions') {
   if (tab.value === next) return
   tab.value = next
   reload()
@@ -936,8 +1122,16 @@ onMounted(() => {
   color: var(--app-text-muted);
   font: inherit;
   font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+}
+
+@media (max-width: 560px) {
+  .seg-btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
 }
 
 .seg-btn:hover {

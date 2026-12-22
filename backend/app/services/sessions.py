@@ -1154,6 +1154,8 @@ def list_sessions(
     date_from: str | None = None,
     date_to: str | None = None,
     operator_id: int | None = None,
+    mode: str | None = None,
+    skip_tea: bool | None = None,
     page: int = 1,
     page_size: int = 20,
     actor_id: int | None = None,
@@ -1168,6 +1170,10 @@ def list_sessions(
         conditions.append(GameSession.voided_at.is_(None))
     if operator_id is not None:
         conditions.append(GameSession.operator_id == int(operator_id))
+    if mode in ("normal", "settle"):
+        conditions.append(GameSession.mode == mode)
+    if skip_tea is not None:
+        conditions.append(GameSession.skip_tea.is_(bool(skip_tea)))
     text = (keyword or "").strip()
     if text:
         like = f"%{text}%"

@@ -1259,3 +1259,94 @@ def test_settle_skip_tea_mode_math_stats_void_restore(
     for lp in players[3:6]:
         assert client.get(f"/api/v1/players/{lp['id']}", headers=admin_headers).json()["deposit_cents"] == 7000
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
+
+
+def test_records_sessions_filter_by_mode_and_skip_tea(
+    client, admin_headers, staff_headers
+) -> None:
+    """账本场次记录支持按 mode（normal / settle）与 skip_tea（true / false）互斥筛选。"""
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    players = _create_10_players(client, admin_headers, "筛选局")
+
+    # 1. 普通「开一局」（茶水场次）
+    s_normal = client.post(
+        "/api/v1/sessions",
+        json={"player_ids": [players[0]["id"], players[1]["id"]], "tea_fee_cents": 300, "name": "普通茶水局"},
+        headers=staff_headers,
+    )
+    assert s_normal.status_code == 201, s_normal.text
+    id_normal = s_normal.json()["id"]
+
+    # 2. 常规清包（清包扣茶）
+    s_settle_tea = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+            "name": "清包扣茶局",
+        },
+        headers=staff_headers,
+    )
+    assert s_settle_tea.status_code == 201, s_settle_tea.text
+    id_settle_tea = s_settle_tea.json()["id"]
+
+    # 3. 纯清包（不扣茶）
+    s_settle_skip = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:3]],
+            "loser_ids": [p["id"] for p in players[3:6]],
+            "skip_tea": True,
+            "name": "纯清包局",
+        },
+        headers=staff_headers,
+    )
+    assert s_settle_skip.status_code == 201, s_settle_skip.text
+    id_settle_skip = s_settle_skip.json()["id"]
+
+    # 不传筛选参数：返回全部 3 局
+    all_ids = {
+        r["id"]
+        for r in client.get("/api/v1/records/sessions", headers=staff_headers).json()["items"]
+    }
+    assert all_ids == {id_normal, id_settle_tea, id_settle_skip}
+
+    # mode=normal：仅返回普通茶水局
+    normal_ids = {
+        r["id"]
+        for r in client.get(
+            "/api/v1/records/sessions", params={"mode": "normal"}, headers=staff_headers
+        ).json()["items"]
+    }
+    assert normal_ids == {id_normal}
+
+    # mode=settle：返回全部 2 局清包
+    settle_ids = {
+        r["id"]
+        for r in client.get(
+            "/api/v1/records/sessions", params={"mode": "settle"}, headers=staff_headers
+        ).json()["items"]
+    }
+    assert settle_ids == {id_settle_tea, id_settle_skip}
+
+    # mode=settle&skip_tea=false：仅清包扣茶
+    with_tea_ids = {
+        r["id"]
+        for r in client.get(
+            "/api/v1/records/sessions",
+            params={"mode": "settle", "skip_tea": "false"},
+            headers=staff_headers,
+        ).json()["items"]
+    }
+    assert with_tea_ids == {id_settle_tea}
+
+    # mode=settle&skip_tea=true：仅纯清包
+    skip_tea_ids = {
+        r["id"]
+        for r in client.get(
+            "/api/v1/records/sessions",
+            params={"mode": "settle", "skip_tea": "true"},
+            headers=staff_headers,
+        ).json()["items"]
+    }
+    assert skip_tea_ids == {id_settle_skip}

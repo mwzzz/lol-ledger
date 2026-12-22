@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -55,6 +57,8 @@ def session_records(
     date_from: str | None = None,
     date_to: str | None = None,
     operator_id: int | None = None,
+    mode: Literal["normal", "settle"] | None = None,
+    skip_tea: bool | None = None,
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(get_current_user),
@@ -67,6 +71,8 @@ def session_records(
         date_from=date_from,
         date_to=date_to,
         operator_id=operator_id,
+        mode=mode,
+        skip_tea=skip_tea,
         page=page,
         page_size=page_size,
         actor_id=actor.id,
