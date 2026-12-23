@@ -17,7 +17,7 @@ export const PLAYER_TOKEN_KEY = 'lol_player_token'
 export const PLAYER_PROFILE_KEY = 'lol_player_profile'
 
 /**
- * 玩家端专用 axios 实例：令牌与店员端、查战绩端完全隔离；
+ * 玩家端专用 axios 实例：令牌与店员端完全隔离；
  * 401 只跳 /p/login，绝不串到店员端登录页。
  */
 export const playerHttp = axios.create({

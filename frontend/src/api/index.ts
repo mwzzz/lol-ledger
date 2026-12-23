@@ -53,10 +53,6 @@ import type {
   ToolListRow,
   ToolListsPayload,
   WorkbenchTable,
-  ZjAdminList,
-  ZjAdminUser,
-  ZjLogs,
-  ZjOverview,
 } from './types'
 
 type Query = Record<string, string | number | boolean | undefined | null>
@@ -487,24 +483,6 @@ export const platformApi = {
     http
       .post(`/platform/merchants/${id}/purge`, payload)
       .then((res) => res.data as MerchantPurgeResult),
-}
-
-export const zjAdminApi = {
-  users: () => http.get('/platform/zj/users').then((res) => res.data as ZjAdminList),
-  create: (payload: Record<string, unknown>) =>
-    http.post('/platform/zj/users', payload).then((res) => res.data as ZjAdminUser),
-  update: (id: number, payload: Record<string, unknown>) =>
-    http.patch(`/platform/zj/users/${id}`, payload).then((res) => res.data as ZjAdminUser),
-  grant: (id: number, delta: number, note = '') =>
-    http
-      .post(`/platform/zj/users/${id}/quota`, { delta, note })
-      .then((res) => res.data as { user: ZjAdminUser; overview: ZjOverview }),
-  resetPassword: (id: number, new_password: string) =>
-    http.post(`/platform/zj/users/${id}/password`, { new_password }),
-  logs: (id: number, limit = 50, offset = 0) =>
-    http
-      .get(`/platform/zj/users/${id}/logs`, { params: { limit, offset } })
-      .then((res) => res.data as ZjLogs),
 }
 
 export const aiApi = {

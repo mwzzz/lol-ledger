@@ -267,7 +267,7 @@ Authorization: Bearer <access_token>
 
 ## 玩家端与玩家墙（v24）
 
-玩家端采用独立 `typ=player` JWT（与店员端/查战绩端互斥），受门店 `player_portal_enabled` 开关控制；重置查询码、关闭开关或删除玩家后旧令牌立即失效：
+玩家端采用独立 `typ=player` JWT（与店员端互斥），受门店 `player_portal_enabled` 开关控制；重置查询码、关闭开关或删除玩家后旧令牌立即失效：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |

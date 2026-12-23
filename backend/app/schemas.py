@@ -268,46 +268,6 @@ class SettingsUpdateIn(BaseModel):
     website_url: str | None = Field(default=None, max_length=200)
 
 
-# ---------------- 查战绩（多用户版） ----------------
-
-
-class ZjLoginIn(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=1, max_length=128)
-
-
-class ZjBatchCreateIn(BaseModel):
-    """一次「开始查询」：名单 1~15 人，只扣 1 次额度。"""
-
-    area_id: int = Field(ge=1, le=999)
-    all_count: int = Field(default=60, ge=1, le=100)
-    # 上限由 settings.zj_batch_max_players 决定（默认 15），这里放宽以免报 422
-    players: list[str] = Field(min_length=1, max_length=50)
-
-
-class ZjQueryIn(BaseModel):
-    nickname: str = Field(min_length=3, max_length=80)
-
-
-class ZjUserCreateIn(BaseModel):
-    username: str = Field(min_length=3, max_length=32)
-    password: str = Field(min_length=8, max_length=128)
-    display_name: str = Field(default="", max_length=64)
-    note: str = Field(default="", max_length=200)
-    quota_total: int = Field(default=0, ge=0, le=100_000)
-
-
-class ZjUserUpdateIn(BaseModel):
-    display_name: str | None = Field(default=None, max_length=64)
-    note: str | None = Field(default=None, max_length=200)
-    is_active: bool | None = None
-
-
-class ZjQuotaGrantIn(BaseModel):
-    delta: int = Field(ge=-100_000, le=100_000)
-    note: str = Field(default="", max_length=200)
-
-
 # ---------------- 小工具：报名名单 ----------------
 
 

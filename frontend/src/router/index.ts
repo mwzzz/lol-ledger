@@ -3,7 +3,6 @@ import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
 import { usePlayerAuthStore } from '@/stores/playerAuth'
-import { useZjAuthStore } from '@/stores/zjAuth'
 import { isPlayerPortalHost, PLAYER_HOST_PATH } from '@/utils/playerDomain'
 
 const playerHost = isPlayerPortalHost()
@@ -47,24 +46,6 @@ const router = createRouter({
       name: 'player-portal',
       component: () => import('@/views/player/PlayerPortalView.vue'),
       meta: { playerPortal: true },
-    },
-    {
-      path: '/zj/login',
-      name: 'zj-login',
-      component: () => import('@/views/zj/ZjLoginView.vue'),
-      meta: { public: true, zj: true },
-    },
-    {
-      path: '/zj',
-      component: () => import('@/layouts/ZjLayout.vue'),
-      meta: { zj: true },
-      children: [
-        {
-          path: '',
-          name: 'zj-query',
-          component: () => import('@/views/zj/ZjQueryView.vue'),
-        },
-      ],
     },
     {
       path: '/',
@@ -176,26 +157,6 @@ router.beforeEach(async (to) => {
     }
     if (!playerAuth.isLoggedIn) {
       return { name: 'player-login' }
-    }
-    return true
-  }
-
-  // 查战绩有自己的账号体系，走独立分支，不能落到记账的登录/超管规则里
-  if (to.meta.zj) {
-    const zjAuth = useZjAuthStore()
-    if (to.name === 'zj-login') {
-      return zjAuth.isLoggedIn ? { name: 'zj-query' } : true
-    }
-    if (!zjAuth.isLoggedIn) {
-      return { name: 'zj-login', query: { redirect: to.fullPath } }
-    }
-    if (!zjAuth.user) {
-      try {
-        await zjAuth.fetchMe()
-      } catch {
-        zjAuth.clear()
-        return { name: 'zj-login', query: { redirect: to.fullPath } }
-      }
     }
     return true
   }

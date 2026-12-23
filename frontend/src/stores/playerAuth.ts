@@ -19,7 +19,7 @@ interface State {
   loading: boolean
 }
 
-/** 玩家端独立登录态，与 stores/auth.ts、stores/zjAuth.ts 完全隔离。 */
+/** 玩家端独立登录态，与 stores/auth.ts 完全隔离。 */
 export const usePlayerAuthStore = defineStore('playerAuth', {
   state: (): State => ({
     token: localStorage.getItem(PLAYER_TOKEN_KEY) || '',
