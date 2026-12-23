@@ -132,8 +132,26 @@ def test_match_lookup_enrich_settled_and_detail_matching(
                 "areaId": 1,
                 "areaName": "艾欧尼亚",
                 "gameMode": "CLASSIC",
-                "winners": [{"name": f"玩家{i}#1000{i}"} for i in range(5)],
-                "losers": [{"name": f"玩家{i}#1000{i}"} for i in range(5, 10)],
+                "winners": [
+                    {
+                        "name": f"玩家{i}#1000{i}",
+                        "isMvp": i == 0,
+                        "isSvp": False,
+                        "scoreNum": 12.0 if i == 0 else 8.0,
+                        "scoreInfo": "12/2/8" if i == 0 else "3/3/3",
+                    }
+                    for i in range(5)
+                ],
+                "losers": [
+                    {
+                        "name": f"玩家{i}#1000{i}",
+                        "isMvp": False,
+                        "isSvp": i == 5,
+                        "scoreNum": 9.5 if i == 5 else 5.0,
+                        "scoreInfo": "7/4/6" if i == 5 else "1/6/2",
+                    }
+                    for i in range(5, 10)
+                ],
                 "teamSummary": None,
             }
         raise AssertionError(path)
@@ -166,6 +184,12 @@ def test_match_lookup_enrich_settled_and_detail_matching(
     assert len(detail["winners"]) == 5
     assert len(detail["losers"]) == 5
     assert all(item["status"] == "matched" for item in detail["winners"])
+    assert detail["winners"][0]["is_mvp"] is True
+    assert detail["winners"][0]["score_num"] == 12.0
+    assert detail["winners"][0]["score_info"] == "12/2/8"
+    assert detail["losers"][0]["is_svp"] is True
+    assert detail["losers"][0]["score_num"] == 9.5
+    assert detail["losers"][0]["score_info"] == "7/4/6"
     assert any("已清包过" in w for w in detail["warnings"])
 
     # preview 返回 external_game_duplicate 警告但不拦截

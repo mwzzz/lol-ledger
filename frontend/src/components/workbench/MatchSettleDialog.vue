@@ -318,7 +318,14 @@
                 }"
               >
                 <div class="msd-slot-top">
-                  <span class="msd-raw" :title="slot.rawName">{{ slot.rawName || '手动添加' }}</span>
+                  <div class="msd-raw-wrap">
+                    <span class="msd-raw" :title="slotTooltip(slot)">{{ slot.rawName || '手动添加' }}</span>
+                    <span v-if="slot.isMvp" class="msd-badge is-mvp" :title="slotTooltip(slot)">MVP</span>
+                    <span v-else-if="slot.isSvp" class="msd-badge is-svp" :title="slotTooltip(slot)">SVP</span>
+                    <span v-if="slot.scoreNum !== null && slot.scoreNum !== undefined" class="msd-score">
+                      {{ slot.scoreNum }}
+                    </span>
+                  </div>
                   <div class="msd-slot-ops">
                     <el-button
                       v-if="!slot.playerId && slot.rawName"
@@ -410,7 +417,14 @@
                 }"
               >
                 <div class="msd-slot-top">
-                  <span class="msd-raw" :title="slot.rawName">{{ slot.rawName || '手动添加' }}</span>
+                  <div class="msd-raw-wrap">
+                    <span class="msd-raw" :title="slotTooltip(slot)">{{ slot.rawName || '手动添加' }}</span>
+                    <span v-if="slot.isMvp" class="msd-badge is-mvp" :title="slotTooltip(slot)">MVP</span>
+                    <span v-else-if="slot.isSvp" class="msd-badge is-svp" :title="slotTooltip(slot)">SVP</span>
+                    <span v-if="slot.scoreNum !== null && slot.scoreNum !== undefined" class="msd-score">
+                      {{ slot.scoreNum }}
+                    </span>
+                  </div>
                   <div class="msd-slot-ops">
                     <el-button
                       v-if="!slot.playerId && slot.rawName"
@@ -506,7 +520,14 @@
               }"
             >
               <div class="msd-slot-top">
-                <span class="msd-raw" :title="slot.rawName">{{ slot.rawName || '手动添加' }}</span>
+                <div class="msd-raw-wrap">
+                  <span class="msd-raw" :title="slotTooltip(slot)">{{ slot.rawName || '手动添加' }}</span>
+                  <span v-if="slot.isMvp" class="msd-badge is-mvp" :title="slotTooltip(slot)">MVP</span>
+                  <span v-else-if="slot.isSvp" class="msd-badge is-svp" :title="slotTooltip(slot)">SVP</span>
+                  <span v-if="slot.scoreNum !== null && slot.scoreNum !== undefined" class="msd-score">
+                    {{ slot.scoreNum }}
+                  </span>
+                </div>
                 <div class="msd-slot-ops">
                   <el-button
                     v-if="!slot.playerId && slot.rawName"
@@ -646,6 +667,10 @@ interface MatchSlot {
   selectedPlayer: AiPlayerRef | PlayerOption | null
   candidates: AiCandidate[]
   useManualSearch: boolean
+  isMvp?: boolean
+  isSvp?: boolean
+  scoreInfo?: string
+  scoreNum?: number | null
 }
 
 const app = useAppStore()
@@ -780,6 +805,15 @@ const settleButtonText = computed(() => {
   return t > 0 ? `预览并清包（${n}V${n} + ${t}发包）` : `预览并清包（${n}V${n}）`
 })
 
+function slotTooltip(slot: MatchSlot): string {
+  const parts: string[] = [slot.rawName || '手动添加']
+  if (slot.isMvp) parts.push('MVP')
+  else if (slot.isSvp) parts.push('SVP')
+  if (slot.scoreNum !== null && slot.scoreNum !== undefined) parts.push(`评分 ${slot.scoreNum}`)
+  if (slot.scoreInfo) parts.push(`KDA ${slot.scoreInfo}`)
+  return parts.join(' · ')
+}
+
 function buildSlot(item: AiPlayerItem): MatchSlot {
   const picked =
     item.status === 'matched' && item.matched_player ? item.matched_player : null
@@ -794,6 +828,10 @@ function buildSlot(item: AiPlayerItem): MatchSlot {
     selectedPlayer: picked,
     candidates: cands,
     useManualSearch: cands.length === 0,
+    isMvp: Boolean(item.is_mvp),
+    isSvp: Boolean(item.is_svp),
+    scoreInfo: item.score_info || '',
+    scoreNum: item.score_num ?? null,
   }
 }
 
@@ -1447,12 +1485,47 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+.msd-raw-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
 .msd-raw {
   font-weight: 600;
   font-size: 12.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.msd-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.3px;
+}
+
+.msd-badge.is-mvp {
+  color: #fff;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.msd-badge.is-svp {
+  color: #fff;
+  background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+}
+
+.msd-score {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--app-text-muted);
 }
 
 .msd-slot-ops {

@@ -202,6 +202,10 @@ export interface AiPlayerItem {
   team: number | null
   matched_player: AiPlayerRef | null
   candidates: AiCandidate[]
+  is_mvp?: boolean
+  is_svp?: boolean
+  score_info?: string
+  score_num?: number | null
 }
 
 export interface AiRecognizePayload {

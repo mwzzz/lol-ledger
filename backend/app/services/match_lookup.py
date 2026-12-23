@@ -267,19 +267,53 @@ def query_match_detail(
     if not raw_winners and not raw_losers:
         raise MatchLookupUpstreamError("该对局未返回 10 人结算名单，请改用战绩图或稍后重试")
 
-    winners_input = [
-        {"name": str(p.get("name") or "").strip(), "tag": None, "team": 1, "confidence": 1.0}
-        for p in raw_winners
-        if isinstance(p, dict) and str(p.get("name") or "").strip()
-    ]
-    losers_input = [
-        {"name": str(p.get("name") or "").strip(), "tag": None, "team": 2, "confidence": 1.0}
-        for p in raw_losers
-        if isinstance(p, dict) and str(p.get("name") or "").strip()
-    ]
+    winners_meta: list[dict] = []
+    winners_input: list[dict] = []
+    for p in raw_winners:
+        if not isinstance(p, dict):
+            continue
+        pname = str(p.get("name") or "").strip()
+        if not pname:
+            continue
+        winners_input.append(
+            {"name": pname, "tag": None, "team": 1, "confidence": 1.0}
+        )
+        winners_meta.append(
+            {
+                "is_mvp": bool(p.get("isMvp")),
+                "is_svp": bool(p.get("isSvp")),
+                "score_info": str(p.get("scoreInfo") or "").strip(),
+                "score_num": p.get("scoreNum"),
+            }
+        )
+
+    losers_meta: list[dict] = []
+    losers_input: list[dict] = []
+    for p in raw_losers:
+        if not isinstance(p, dict):
+            continue
+        pname = str(p.get("name") or "").strip()
+        if not pname:
+            continue
+        losers_input.append(
+            {"name": pname, "tag": None, "team": 2, "confidence": 1.0}
+        )
+        losers_meta.append(
+            {
+                "is_mvp": bool(p.get("isMvp")),
+                "is_svp": bool(p.get("isSvp")),
+                "score_info": str(p.get("scoreInfo") or "").strip(),
+                "score_num": p.get("scoreNum"),
+            }
+        )
 
     winner_items = match_players(session, actor, winners_input)
+    for item, meta in zip(winner_items, winners_meta):
+        item.update(meta)
+
     loser_items = match_players(session, actor, losers_input)
+    for item, meta in zip(loser_items, losers_meta):
+        item.update(meta)
 
     settled = _settled_map(session, actor.merchant_id, [clean_gid])
     settled_name = settled.get(clean_gid)
