@@ -18,7 +18,9 @@ from app.scope import scoped_get
 logger = logging.getLogger(__name__)
 
 SESSION_IMAGE_RETENTION_DAYS = 30
-MAX_SESSION_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MB（前端先压为 WebP ~120KB）
+NORMAL_IMAGE_RETENTION_DAYS = 14
+NORMAL_IMAGE_SUBDIR = "normal"
+MAX_SESSION_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MB（前端先压为 WebP：清包 ~120KB，开局 ~50KB）
 
 
 def _detect_image_type(data: bytes) -> tuple[str, str]:
@@ -63,17 +65,18 @@ def save_match_image(
     session_id: int,
     content: bytes,
 ) -> dict:
-    """首次为清包场次自动留存战绩图；已有图则拒绝替换，保证单据不可篡改。"""
+    """首次为场次自动留存图片（清包战绩图 / 茶水开局图）；已有图则拒绝替换，保证单据不可篡改。"""
     game = scoped_get(session, GameSession, session_id, actor.merchant_id, "找不到这个场次")
     if game.match_image_path:
-        raise AppError("该场次已留存战绩图，不支持替换")
+        raise AppError("该场次已留存图片，不支持替换")
     if not content:
-        raise AppError("请上传战绩图文件")
+        raise AppError("请上传图片文件")
     if len(content) > MAX_SESSION_IMAGE_BYTES:
-        raise AppError("战绩图压缩后不能超过 2MB")
+        raise AppError("图片压缩后不能超过 2MB")
 
     ext, mime = _detect_image_type(content)
-    rel_path = f"m{int(actor.merchant_id)}/s{int(game.id)}-{uuid4().hex[:12]}{ext}"
+    prefix = f"{NORMAL_IMAGE_SUBDIR}/" if game.mode == "normal" else ""
+    rel_path = f"{prefix}m{int(actor.merchant_id)}/s{int(game.id)}-{uuid4().hex[:12]}{ext}"
     target = _resolve_safe(rel_path)
     if target is None:
         raise AppError("战绩图保存路径异常")
@@ -93,30 +96,45 @@ def save_match_image(
 
 
 def read_match_image(game: GameSession) -> tuple[bytes, str]:
-    """读取场次战绩图二进制及 MIME；无图或已超 30 天被清理时明确报错 404。"""
+    """读取场次图片二进制及 MIME；无图或已超保留期被清理时明确报错 404。"""
+    is_normal = game.mode == "normal"
+    label = "开局图" if is_normal else "战绩图"
+    retention_days = NORMAL_IMAGE_RETENTION_DAYS if is_normal else SESSION_IMAGE_RETENTION_DAYS
     if not game.match_image_path:
-        raise NotFoundError("该场次没有留存战绩图")
+        raise NotFoundError(f"该场次没有留存{label}")
     target = _resolve_safe(game.match_image_path)
     if target is None or not target.is_file():
-        raise NotFoundError(
-            f"战绩图已超过 {SESSION_IMAGE_RETENTION_DAYS} 天保留期并自动清理"
-        )
+        raise NotFoundError(f"{label}已超过 {retention_days} 天保留期并自动清理")
     mime = game.match_image_mime or "image/webp"
     return target.read_bytes(), mime
 
 
-def cleanup_expired_images(days: int = SESSION_IMAGE_RETENTION_DAYS) -> int:
-    """删除修改时间超过指定天数的战绩图（days <= 0 表示全部清理，用于测试）。"""
+def cleanup_expired_images(
+    days: int = SESSION_IMAGE_RETENTION_DAYS,
+    normal_days: int = NORMAL_IMAGE_RETENTION_DAYS,
+) -> int:
+    """删除过期图片：茶水开局图（normal/ 子目录）默认 14 天，清包战绩图默认 30 天（days <= 0 全部清理）。"""
     root = session_image_root()
     if not root.exists():
         return 0
-    cutoff = time.time() - max(0, int(days)) * 86400
+    normal_root = (root / NORMAL_IMAGE_SUBDIR).resolve()
+    now_ts = time.time()
+    settle_cutoff = now_ts - max(0, int(days)) * 86400
+    normal_cutoff = now_ts - max(0, int(normal_days)) * 86400
     removed = 0
     for file_path in root.rglob("*"):
         if not file_path.is_file():
             continue
         try:
-            if days <= 0 or file_path.stat().st_mtime < cutoff:
+            resolved = file_path.resolve()
+            is_normal = False
+            try:
+                resolved.relative_to(normal_root)
+                is_normal = True
+            except ValueError:
+                is_normal = False
+            cutoff = normal_cutoff if is_normal else settle_cutoff
+            if (is_normal and normal_days <= 0) or (not is_normal and days <= 0) or file_path.stat().st_mtime < cutoff:
                 file_path.unlink(missing_ok=True)
                 removed += 1
         except OSError:

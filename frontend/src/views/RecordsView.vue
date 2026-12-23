@@ -223,12 +223,12 @@
     <template v-else-if="tab === 'normal_sessions'">
         <div class="panel desktop-only">
           <el-table v-loading="loading" :data="sessions" :row-class-name="sessionRowClass">
-            <el-table-column label="时间" width="140">
+            <el-table-column label="时间" width="128">
               <template #default="{ row }">
                 <span class="muted nowrap">{{ formatShort(row.played_at) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="场次名" min-width="200">
+            <el-table-column label="场次名" min-width="150">
               <template #default="{ row }">
                 <div class="session-title-cell">
                   <span class="cell-main" :class="{ 'line-through': row.voided }">{{ row.name }}</span>
@@ -240,38 +240,70 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="人数" width="80" align="right">
+            <el-table-column label="人数" width="64" align="right">
               <template #default="{ row }">
                 <span class="mono">{{ row.player_count }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="茶水/人" width="110" align="right">
+            <el-table-column label="茶水/人" width="88" align="right">
               <template #default="{ row }">
                 <span class="mono">¥{{ formatCents(row.tea_fee_cents) }}</span>
                 <div v-if="row.has_custom_tea" class="cell-sub">含专属价</div>
               </template>
             </el-table-column>
-            <el-table-column label="茶水合计" width="120" align="right">
+            <el-table-column label="茶水合计" width="96" align="right">
               <template #default="{ row }">
                 <span class="mono" :class="{ 'line-through muted': row.voided }">
                   ¥{{ formatCents(row.tea_total_cents) }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作人" width="100">
+            <el-table-column label="操作人" width="86">
               <template #default="{ row }">
                 <span class="muted">{{ row.operator?.display_name || '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="玩家" min-width="260">
+            <el-table-column label="玩家" min-width="320">
               <template #default="{ row }">
-                <span class="muted players">
-                  {{ row.players.map((p: any) => p.game_id).join('、') }}
-                </span>
+                <el-tooltip
+                  placement="top-start"
+                  :show-after="150"
+                  :disabled="isPlayersExpanded(row.id)"
+                  popper-class="players-tooltip-popper"
+                >
+                  <template #content>
+                    <div class="players-tooltip-content">
+                      {{ playersText(row) }}
+                    </div>
+                  </template>
+                  <div
+                    class="muted players-toggle"
+                    :class="{ 'is-expanded': isPlayersExpanded(row.id) }"
+                    :title="isPlayersExpanded(row.id) ? '点击收起名单' : '悬停看全部，点击展开/收起'"
+                    @click="togglePlayersExpanded(row.id)"
+                  >
+                    {{ playersText(row) }}
+                  </div>
+                </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" align="right">
+            <el-table-column label="操作" width="142" align="right">
               <template #default="{ row }">
+                <el-button
+                  v-if="row.has_match_image && !row.match_image_expired"
+                  link
+                  type="primary"
+                  @click="openMatchImage(row)"
+                >
+                  开局图
+                </el-button>
+                <span
+                  v-else-if="row.has_match_image && row.match_image_expired"
+                  class="muted small"
+                  title="开局图已超过 14 天保留期并自动清理"
+                >
+                  图已过期
+                </span>
                 <el-button
                   v-if="row.voidable"
                   link
@@ -332,9 +364,24 @@
                 <template v-if="row.void_note"> · {{ row.void_note }}</template>
               </div>
               <div
-                v-if="row.restorable || (!row.voided && row.voidable) || (!row.voided && row.void_block_reason === 'salary_paid')"
+                v-if="row.has_match_image || row.restorable || (!row.voided && row.voidable) || (!row.voided && row.void_block_reason === 'salary_paid')"
                 class="record-card-actions"
               >
+                <el-button
+                  v-if="row.has_match_image && !row.match_image_expired"
+                  link
+                  type="primary"
+                  @click="openMatchImage(row)"
+                >
+                  查看开局图
+                </el-button>
+                <span
+                  v-else-if="row.has_match_image && row.match_image_expired"
+                  class="muted small"
+                  title="开局图已超过 14 天保留期并自动清理"
+                >
+                  开局图已过期
+                </span>
                 <el-button
                   v-if="row.restorable"
                   link
@@ -666,13 +713,13 @@
 
     <el-dialog
       v-model="imageDialogOpen"
-      :title="`战绩图 · ${imageSessionTitle}`"
+      :title="`${imageDialogLabel} · ${imageSessionTitle}`"
       width="860px"
       class="match-image-dialog"
       @closed="releaseImagePreview"
     >
       <div v-loading="imageLoading" class="match-image-wrap">
-        <img v-if="imagePreviewUrl" :src="imagePreviewUrl" alt="场次战绩图" class="match-image-full" />
+        <img v-if="imagePreviewUrl" :src="imagePreviewUrl" :alt="`场次${imageDialogLabel}`" class="match-image-full" />
         <el-alert v-else-if="imageError" :title="imageError" type="info" show-icon :closable="false" />
       </div>
     </el-dialog>
@@ -720,10 +767,28 @@ const voidDialogOpen = ref(false)
 const voidTarget = ref<SessionRow | null>(null)
 const voidNote = ref('')
 const imageDialogOpen = ref(false)
+const imageDialogLabel = ref('战绩图')
 const imageSessionTitle = ref('')
 const imageLoading = ref(false)
 const imagePreviewUrl = ref('')
 const imageError = ref('')
+const expandedPlayerRowIds = ref<number[]>([])
+
+function playersText(row: SessionRow): string {
+  return (row.players || []).map((p) => p.game_id).join('、')
+}
+
+function isPlayersExpanded(id: number): boolean {
+  return expandedPlayerRowIds.value.includes(id)
+}
+
+function togglePlayersExpanded(id: number) {
+  if (expandedPlayerRowIds.value.includes(id)) {
+    expandedPlayerRowIds.value = expandedPlayerRowIds.value.filter((item) => item !== id)
+  } else {
+    expandedPlayerRowIds.value = [...expandedPlayerRowIds.value, id]
+  }
+}
 const submittingVoid = ref(false)
 const opDialogVisible = ref(false)
 const opTarget = ref<LedgerEntryRow | null>(null)
@@ -822,6 +887,7 @@ function releaseImagePreview() {
 
 async function openMatchImage(row: SessionRow) {
   releaseImagePreview()
+  imageDialogLabel.value = row.mode === 'normal' ? '开局图' : '战绩图'
   imageSessionTitle.value = row.name || `场次 #${row.id}`
   imageDialogOpen.value = true
   imageLoading.value = true
@@ -829,7 +895,7 @@ async function openMatchImage(row: SessionRow) {
     const blob = await sessionApi.fetchMatchImageBlob(row.id)
     imagePreviewUrl.value = URL.createObjectURL(blob)
   } catch (err: any) {
-    imageError.value = err?.response?.data?.detail || '战绩图暂时无法加载'
+    imageError.value = err?.response?.data?.detail || `${imageDialogLabel.value}暂时无法加载`
   } finally {
     imageLoading.value = false
   }
@@ -1095,6 +1161,34 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.players-toggle {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.players-toggle:hover {
+  color: var(--el-text-color-primary);
+}
+
+.players-toggle.is-expanded {
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+:global(.players-tooltip-popper) {
+  max-width: min(460px, 86vw);
+}
+
+.players-tooltip-content {
+  line-height: 1.55;
+  word-break: break-word;
 }
 
 .settle-players-line {

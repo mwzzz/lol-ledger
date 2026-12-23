@@ -771,6 +771,108 @@ def test_session_match_image_upload_portal_isolation_and_expiry(
     assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True
 
 
+def test_normal_session_lobby_image_14day_cleanup_and_portal_hidden(
+    client, admin_headers, staff_headers
+) -> None:
+    """茶水开局图存 normal/ 子目录、14 天自动清理（不影响 16 天清包图）、且不对玩家端开放。"""
+    import os
+    import time
+
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"player_portal_enabled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    players = _create_10_players(client, admin_headers, "开局图测")
+    for p in players:
+        client.post(
+            f"/api/v1/players/{p['id']}/deposits",
+            json={"amount_cents": 10000},
+            headers=admin_headers,
+        )
+
+    # 创建一个普通茶水场次和一个清包场次，分别上传图片
+    s_norm = client.post(
+        "/api/v1/sessions",
+        json={"tea_fee_cents": 300, "player_ids": [p["id"] for p in players[:5]]},
+        headers=staff_headers,
+    )
+    assert s_norm.status_code == 201, s_norm.text
+    norm_id = s_norm.json()["id"]
+
+    s_settle = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+        },
+        headers=staff_headers,
+    )
+    assert s_settle.status_code == 201, s_settle.text
+    settle_id = s_settle.json()["id"]
+
+    webp_bytes = b"RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00\x30\x01\x00\x9d\x01\x2a\x01\x00\x01\x00\x00\x00"
+    assert (
+        client.post(
+            f"/api/v1/sessions/{norm_id}/match-image",
+            files={"file": ("lobby.webp", webp_bytes, "image/webp")},
+            headers=staff_headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/sessions/{settle_id}/match-image",
+            files={"file": ("match.webp", webp_bytes, "image/webp")},
+            headers=staff_headers,
+        ).status_code
+        == 201
+    )
+
+    # 后台可读开局图
+    assert (
+        client.get(f"/api/v1/sessions/{norm_id}/match-image", headers=staff_headers).status_code
+        == 200
+    )
+
+    # 玩家端隐藏茶水开局图（列表 has_match_image=False，接口返回 404）
+    cred = client.post(
+        f"/api/v1/players/{players[0]['id']}/portal-credential", headers=admin_headers
+    ).json()
+    p_tok = client.post(
+        "/api/v1/player-portal/login/token", json={"token": cred["portal_token"]}
+    ).json()["access_token"]
+    p_headers = {"Authorization": f"Bearer {p_tok}"}
+    my_ledger = client.get("/api/v1/player-portal/me/ledger", headers=p_headers).json()
+    norm_entry = next(i for i in my_ledger["items"] if i.get("session_id") == norm_id)
+    assert norm_entry["has_match_image"] is False
+    assert (
+        client.get(
+            f"/api/v1/player-portal/me/sessions/{norm_id}/match-image", headers=p_headers
+        ).status_code
+        == 404
+    )
+
+    # 将两张图都改成 16 天前：执行默认 cleanup 后仅清理 normal 开局图，清包战绩图仍保留
+    root = session_images.session_image_root()
+    normal_files = list((root / "normal").rglob("*.webp"))
+    settle_files = [f for f in root.rglob("*.webp") if "normal" not in f.relative_to(root).parts]
+    assert len(normal_files) == 1
+    assert len(settle_files) == 1
+    old_ts = time.time() - 16 * 86400
+    os.utime(normal_files[0], (old_ts, old_ts))
+    os.utime(settle_files[0], (old_ts, old_ts))
+
+    removed = session_images.cleanup_expired_images()
+    assert removed == 1
+    assert not normal_files[0].exists()
+    assert settle_files[0].exists()
+
+
 def test_settle_flexible_counts_and_tea_only_void_restore(
     client, admin_headers, staff_headers
 ) -> None:

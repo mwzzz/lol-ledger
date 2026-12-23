@@ -277,9 +277,11 @@ def get_my_ledger(
         sess_obj = (
             sessions_map.get(int(r.session_id)) if r.session_id is not None else None
         )
-        has_img = bool(sess_obj and sess_obj.match_image_path)
+        is_settle = bool(sess_obj and sess_obj.mode == "settle")
+        has_img = bool(is_settle and sess_obj and sess_obj.match_image_path)
         img_expired = bool(
-            sess_obj
+            has_img
+            and sess_obj
             and sess_obj.match_image_path
             and not session_images.image_file_exists(sess_obj.match_image_path)
         )
@@ -319,6 +321,8 @@ def get_my_session_match_image(
     game = session.get(GameSession, int(session_id))
     if game is None or int(game.merchant_id) != int(player_actor.merchant_id):
         raise NotFoundError("找不到这个场次")
+    if game.mode != "settle":
+        raise NotFoundError("该场次没有可查看的战绩图")
     participated = session.scalar(
         select(SessionPlayer.id).where(
             SessionPlayer.session_id == int(game.id),

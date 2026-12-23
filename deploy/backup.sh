@@ -41,8 +41,11 @@ if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -print -quit
   echo "凭证备份完成：$VOUCHER_TARGET"
 fi
 
-# 场次战绩图仅做 30 天过期自动清理，不打进每日备份包，避免备份体积倍增
+# 场次图片仅做自动清理（茶水开局图 14 天，清包战绩图 30 天），不打进每日备份包，避免备份体积倍增
 SESSION_IMG_DIR="$APP_DIR/data/session_images"
+if [ -d "$SESSION_IMG_DIR/normal" ]; then
+  find "$SESSION_IMG_DIR/normal" -type f -mtime +14 -delete
+fi
 if [ -d "$SESSION_IMG_DIR" ]; then
-  find "$SESSION_IMG_DIR" -type f -mtime +"$KEEP_DAYS" -delete
+  find "$SESSION_IMG_DIR" -path "$SESSION_IMG_DIR/normal" -prune -o -type f -mtime +"$KEEP_DAYS" -delete
 fi

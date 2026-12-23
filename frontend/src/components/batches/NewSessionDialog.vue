@@ -111,6 +111,7 @@ import AiPlayerRecognition from '@/components/batches/AiPlayerRecognition.vue'
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import DepositDialog from '@/components/players/DepositDialog.vue'
 import { useAppStore } from '@/stores/app'
+import { compressLobbyImage } from '@/utils/imageCompress'
 import { formatCents } from '@/utils/money'
 import { nameKey } from '@/utils/names'
 
@@ -125,7 +126,10 @@ const emit = defineEmits<{
 
 type PreviewState = 'idle' | 'loading' | 'error' | 'safe' | 'negative'
 
-const aiRef = ref<{ syncPlayer: (player: PlayerRow) => void } | null>(null)
+const aiRef = ref<{
+  syncPlayer: (player: PlayerRow) => void
+  getSourceFile: () => File | null
+} | null>(null)
 const slotSelectRefs = ref<(({ updatePlayerOption: (player: PlayerRow) => void } | null))[]>([])
 const depositVisible = ref(false)
 const depositTarget = ref<PlayerRow | null>(null)
@@ -402,11 +406,20 @@ async function submit() {
   }
 
   saving.value = true
+  const lobbyFile = aiRef.value?.getSourceFile() || null
   try {
     const created = await sessionApi.create({
       tea_fee_cents: teaCents.value,
       player_ids: filledIds.value,
     })
+    if (lobbyFile) {
+      try {
+        const compressed = await compressLobbyImage(lobbyFile)
+        await sessionApi.uploadMatchImage(created.id, compressed)
+      } catch {
+        ElMessage.warning('场次已创建，但开局图留存失败')
+      }
+    }
     if (created.tea_free_removed?.length) {
       ElMessage.info(`已自动去掉免茶水玩家：${created.tea_free_removed.join('、')}`)
     }
