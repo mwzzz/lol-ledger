@@ -471,6 +471,7 @@ export interface OverviewPayload {
   dividend_rate_percent?: number
   dividend_fixed_cents?: number
   website_url?: string
+  settle_mode_enabled?: boolean
   today: OverviewTodayTotals
   today_operators: OperatorSummaryRow[]
   recent_records: LedgerEntryRow[]

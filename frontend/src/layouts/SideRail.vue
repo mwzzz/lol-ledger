@@ -71,10 +71,7 @@
             <el-dropdown-item disabled>
               <span class="acct-head">{{ auth.displayName }}（{{ auth.isAdmin ? '店长' : auth.isSuperadmin ? '开发者' : '店员' }}）</span>
             </el-dropdown-item>
-            <el-dropdown-item v-if="!auth.isSuperadmin" command="shortcut" divided>
-              快捷键设置
-            </el-dropdown-item>
-            <el-dropdown-item command="password" :divided="auth.isSuperadmin">修改密码</el-dropdown-item>
+            <el-dropdown-item command="password" divided>修改密码</el-dropdown-item>
             <el-dropdown-item command="logout">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>

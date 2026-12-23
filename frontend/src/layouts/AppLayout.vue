@@ -16,8 +16,15 @@
       @created="app.notifySessionCreated()"
     />
 
-    <!-- 全局快捷键设置弹窗 -->
-    <ShortcutDialog v-if="!auth.isSuperadmin" v-model="app.shortcutDialogVisible" />
+    <!-- 全局一键清包弹窗（战绩图 / 查战绩拉对局） -->
+    <MatchSettleDialog
+      v-if="!auth.isSuperadmin && app.settleModeEnabled"
+      v-model="app.matchSettleVisible"
+      :active-table-name="globalActiveTable?.name || ''"
+      :skip-tea="app.settleSkipTea"
+      :room-players="globalActiveTable?.players || []"
+      @settled="onGlobalMatchSettled"
+    />
 
     <!-- 全局更新日志抽屉 -->
     <el-drawer v-model="app.changelogVisible" title="更新日志" size="min(440px, 92vw)">
@@ -79,16 +86,16 @@ import { ElMessage } from 'element-plus'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { authApi } from '@/api'
+import { authApi, workbenchApi } from '@/api'
+import type { SessionRow, WorkbenchTable } from '@/api/types'
 import NewSessionDialog from '@/components/batches/NewSessionDialog.vue'
-import ShortcutDialog from '@/components/common/ShortcutDialog.vue'
+import MatchSettleDialog from '@/components/workbench/MatchSettleDialog.vue'
 import { CHANGELOG } from '@/data/changelog'
 import BottomNav from '@/layouts/BottomNav.vue'
 import PosHeader from '@/layouts/PosHeader.vue'
 import SideRail from '@/layouts/SideRail.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
-import { matchesShortcut } from '@/utils/shortcuts'
 
 const router = useRouter()
 const route = useRoute()
@@ -97,6 +104,62 @@ const auth = useAuthStore()
 
 const savingPwd = ref(false)
 const pwd = reactive({ old: '', next: '', confirm: '' })
+const globalActiveTable = ref<WorkbenchTable | null>(null)
+
+async function loadGlobalActiveTable() {
+  if (auth.isSuperadmin || !app.settleModeEnabled) {
+    globalActiveTable.value = null
+    return
+  }
+  try {
+    const list = await workbenchApi.tables()
+    if (!list.length) {
+      globalActiveTable.value = null
+      return
+    }
+    const key = `lol_settle_active_table_${auth.user?.username || 'default'}`
+    let preferredId: number | null = null
+    try {
+      const raw = localStorage.getItem(key)
+      const num = raw ? Number(raw) : NaN
+      if (Number.isInteger(num) && num > 0) preferredId = num
+    } catch {
+      // ignore
+    }
+    globalActiveTable.value =
+      (preferredId ? list.find((t) => t.id === preferredId) : null) || list[0]
+  } catch {
+    globalActiveTable.value = null
+  }
+}
+
+async function onGlobalMatchSettled(_session: SessionRow, syncPlayerIds?: number[]) {
+  const tbl = globalActiveTable.value
+  const canSync =
+    syncPlayerIds &&
+    (app.settleSkipTea
+      ? syncPlayerIds.length >= 2 && syncPlayerIds.length <= 10
+      : syncPlayerIds.length === 10)
+  if (canSync && tbl) {
+    try {
+      await workbenchApi.updateTable(tbl.id, { player_ids: syncPlayerIds })
+    } catch {
+      // 房间同步失败不影响已入账清包
+    }
+  }
+  app.notifySettleTableChanged()
+  app.notifySessionCreated()
+}
+
+watch(
+  () => app.matchSettleVisible,
+  (open) => {
+    if (open) {
+      app.loadSettleSkipTea()
+      void loadGlobalActiveTable()
+    }
+  },
+)
 
 watch(
   () => app.passwordDialogVisible,
@@ -152,12 +215,6 @@ function onGlobalKeydown(event: KeyboardEvent) {
 
   const editable = isEditableTarget(event.target)
 
-  if (matchesShortcut(event, app.openSessionShortcut, editable)) {
-    event.preventDefault()
-    app.openSessionDialog()
-    return
-  }
-
   if (editable) return
 
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -177,7 +234,7 @@ onMounted(() => {
     void auth.fetchMe().catch(() => {})
   }
   if (!auth.isSuperadmin) {
-    app.loadUserShortcuts()
+    app.loadSettleSkipTea()
     void app.refreshToday()
     void app.refreshMyShift()
   }

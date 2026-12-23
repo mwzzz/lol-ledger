@@ -302,11 +302,11 @@ import AiPlayerRecognition from '@/components/batches/AiPlayerRecognition.vue'
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import MatchSettleDialog from '@/components/workbench/MatchSettleDialog.vue'
 import SettleDialog from '@/components/workbench/SettleDialog.vue'
+import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatCents, formatChange } from '@/utils/money'
 
 const COLLAPSE_KEY = 'lol_settle_workbench_collapsed'
-const SKIP_TEA_PREFIX = 'lol_settle_skip_tea_'
 const ACTIVE_TABLE_PREFIX = 'lol_settle_active_table_'
 
 const props = defineProps<{
@@ -318,20 +318,11 @@ const emit = defineEmits<{
   (event: 'settled'): void
 }>()
 
+const app = useAppStore()
 const auth = useAuthStore()
-const skipTeaStorageKey = computed(
-  () => `${SKIP_TEA_PREFIX}${auth.user?.username || 'default'}`,
-)
 const activeTableStorageKey = computed(
   () => `${ACTIVE_TABLE_PREFIX}${auth.user?.username || 'default'}`,
 )
-function readSkipTeaPref(): boolean {
-  try {
-    return localStorage.getItem(skipTeaStorageKey.value) === '1'
-  } catch {
-    return false
-  }
-}
 function readActiveTablePref(): number | null {
   try {
     const raw = localStorage.getItem(activeTableStorageKey.value)
@@ -345,7 +336,14 @@ function readActiveTablePref(): number | null {
 
 const loading = ref(false)
 const savingTable = ref(false)
-const skipTea = ref(readSkipTeaPref())
+app.loadSettleSkipTea()
+const skipTea = computed({
+  get: () => app.settleSkipTea,
+  set: (val: boolean) => {
+    app.setSettleSkipTea(val)
+    reconcileWinners()
+  },
+})
 const tables = ref<WorkbenchTable[]>([])
 const activeTableId = ref<number | null>(readActiveTablePref())
 const winnerIds = ref<number[]>([])
@@ -400,14 +398,12 @@ const settleButtonLabel = computed(() => {
   return scaleLabel.value ? `一键清包（${scaleLabel.value}）` : '一键清包'
 })
 
-watch(skipTea, (val) => {
-  try {
-    localStorage.setItem(skipTeaStorageKey.value, val ? '1' : '0')
-  } catch {
-    // ignore
-  }
-  reconcileWinners()
-})
+watch(
+  () => app.settleTableTick,
+  () => {
+    void loadTables()
+  },
+)
 
 watch(activeTableId, (val) => {
   try {

@@ -59,7 +59,7 @@
           title="直达账本：查看我的茶水场次"
           @click="openMyRecords('normal_sessions')"
         >
-          <span>茶水场次</span>
+          <span>我的茶水场次</span>
         </button>
         <button
           type="button"
@@ -68,7 +68,7 @@
           title="直达账本：查看我的清包场次"
           @click="openMyRecords('settle_sessions')"
         >
-          <span>清包场次</span>
+          <span>我的清包场次</span>
         </button>
         <button type="button" class="hint-chip" @click="triggerSearch">
           <kbd class="pos-kbd">/</kbd>
@@ -82,18 +82,26 @@
         size="small"
         :icon="VideoPlay"
         class="open-session-btn"
-        :title="app.openSessionShortcut ? `开一局（快捷键 ${app.openSessionShortcut}）` : '开一局'"
         @click="app.openSessionDialog()"
       >
         <span>开一局</span>
-        <kbd
-          v-if="app.openSessionShortcut"
-          class="open-kbd desktop-only"
-          :title="`快捷键 ${app.openSessionShortcut} · 点击修改`"
-          @click.stop="app.shortcutDialogVisible = true"
-        >
-          {{ app.openSessionShortcut }}
-        </kbd>
+      </el-button>
+
+      <el-button
+        v-if="!auth.isSuperadmin && app.settleModeEnabled"
+        :type="app.settleSkipTea ? 'warning' : 'primary'"
+        :plain="!app.settleSkipTea"
+        size="small"
+        :icon="MagicStick"
+        class="open-session-btn"
+        :title="
+          app.settleSkipTea
+            ? '战绩图 / 查战绩一键清包（当前为纯清包·不扣茶模式）'
+            : '战绩图 / 查战绩一键清包'
+        "
+        @click="app.openMatchSettleDialog()"
+      >
+        <span>一键清包</span>
       </el-button>
 
       <div v-if="!auth.isSuperadmin" class="shift-zone">
@@ -199,7 +207,7 @@
 </template>
 
 <script setup lang="ts">
-import { AlarmClock, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { AlarmClock, MagicStick, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 

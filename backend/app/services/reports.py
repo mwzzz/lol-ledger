@@ -72,6 +72,7 @@ def overview(session: Session, merchant_id: int, *, is_admin: bool = True) -> di
         "deposit_low_cents": low,
         "deposit_high_cents": high,
         "website_url": options.website_url(session, merchant_id),
+        "settle_mode_enabled": options.settle_mode_enabled(session, merchant_id),
         "today": today_totals,
         "today_operators": today["rows"] if is_admin else [],
         "recent_records": recent["items"],

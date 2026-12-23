@@ -80,6 +80,10 @@ export const useAppStore = defineStore('app', {
     myShift: null as SummaryTotals | null,
     myShiftLoading: false,
     sessionDialogVisible: false,
+    matchSettleVisible: false,
+    settleModeEnabled: false,
+    settleSkipTea: false,
+    settleTableTick: 0,
     sessionTick: 0,
     playerTick: 0,
     websiteUrl: '',
@@ -124,6 +128,35 @@ export const useAppStore = defineStore('app', {
     },
     openSessionDialog() {
       this.sessionDialogVisible = true
+    },
+    openMatchSettleDialog() {
+      this.loadSettleSkipTea()
+      this.matchSettleVisible = true
+    },
+    loadSettleSkipTea() {
+      const auth = useAuthStore()
+      const key = `lol_settle_skip_tea_${auth.user?.username || 'default'}`
+      try {
+        this.settleSkipTea = localStorage.getItem(key) === '1'
+      } catch {
+        this.settleSkipTea = false
+      }
+    },
+    setSettleSkipTea(value: boolean) {
+      this.settleSkipTea = value
+      const auth = useAuthStore()
+      const key = `lol_settle_skip_tea_${auth.user?.username || 'default'}`
+      try {
+        localStorage.setItem(key, value ? '1' : '0')
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    notifySettleTableChanged() {
+      this.settleTableTick += 1
+    },
+    setSettleModeEnabled(enabled: boolean) {
+      this.settleModeEnabled = Boolean(enabled)
     },
     loadUserShortcuts() {
       const auth = useAuthStore()
@@ -203,6 +236,9 @@ export const useAppStore = defineStore('app', {
         const payload = await overviewApi.get()
         this.today = payload.today
         this.websiteUrl = (payload.website_url || '').trim()
+        if (typeof payload.settle_mode_enabled === 'boolean') {
+          this.settleModeEnabled = payload.settle_mode_enabled
+        }
       } catch {
         this.today = null
         this.todayError = true

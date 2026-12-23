@@ -610,6 +610,7 @@ async function loadSettings() {
   }
   form.website_url = (data.website_url || '').trim()
   app.setWebsiteUrl(form.website_url)
+  app.setSettleModeEnabled(Boolean(data.settle_mode_enabled))
 }
 
 async function saveSettings() {
@@ -664,6 +665,7 @@ async function saveSettings() {
       website_url: websiteUrl,
     })
     app.setWebsiteUrl(saved.website_url || '')
+    app.setSettleModeEnabled(Boolean(saved.settle_mode_enabled))
     ElMessage.success('设置已保存')
     await loadSettings()
   } finally {
