@@ -14,7 +14,8 @@ from app import db as dbmod
 from app.defaults import DEFAULT_ROSTER_TITLE
 from app.deps import Actor
 from app.errors import AppError, NotFoundError
-from app.models import Merchant, RosterConfig, RosterEntry
+from app.models import Merchant, RosterConfig, RosterEntry, User
+from app.serializers import user_brief
 from app.services.audit import write_audit
 from app.services.channel_finance import _detect_image_type
 from app.timeutil import now_text
@@ -29,7 +30,7 @@ _POSTER_EXT_MIME: dict[str, str] = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
-RESERVED_COLUMN_LABELS = {"序号", "游戏 id", "游戏id", "段位", "位置", "操作"}
+RESERVED_COLUMN_LABELS = {"序号", "游戏 id", "游戏id", "段位", "位置", "操作人", "操作"}
 
 _LP_RE = re.compile(r"(\d+)\s*分")
 _NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
@@ -85,10 +86,16 @@ def _clean_required(value: str | None, limit: int, field: str) -> str:
     return text
 
 
-def _entry_row(row: RosterEntry, valid_keys: set[str]) -> dict:
+def _entry_row(
+    row: RosterEntry,
+    valid_keys: set[str],
+    *,
+    users_map: dict[int, User] | None = None,
+    include_operator: bool = True,
+) -> dict:
     raw_extra = _parse_extra_values(row.extra_values)
     extra = {k: raw_extra.get(k, "") for k in valid_keys}
-    return {
+    data: dict = {
         "id": row.id,
         "sort_order": row.sort_order,
         "game_id": row.game_id,
@@ -97,6 +104,20 @@ def _entry_row(row: RosterEntry, valid_keys: set[str]) -> dict:
         "extra_values": extra,
         "updated_at": row.updated_at,
     }
+    if include_operator:
+        creator = (
+            users_map.get(int(row.created_by))
+            if (users_map is not None and row.created_by is not None)
+            else None
+        )
+        editor = (
+            users_map.get(int(row.updated_by))
+            if (users_map is not None and row.updated_by is not None)
+            else None
+        )
+        data["operator"] = user_brief(creator)
+        data["updated_by"] = user_brief(editor)
+    return data
 
 
 def _ensure_config(session: Session, merchant_id: int) -> RosterConfig:
@@ -136,7 +157,9 @@ def _poster_meta(merchant_id: int) -> tuple[bool, str]:
     return True, str(int(found[0].stat().st_mtime * 1000))
 
 
-def get_roster(session: Session, merchant_id: int) -> dict:
+def get_roster(
+    session: Session, merchant_id: int, *, include_operator: bool = True
+) -> dict:
     cfg = session.get(RosterConfig, merchant_id)
     title = cfg.title if cfg is not None else DEFAULT_ROSTER_TITLE
     columns = _parse_columns(cfg.extra_columns if cfg is not None else "[]")
@@ -146,11 +169,32 @@ def get_roster(session: Session, merchant_id: int) -> dict:
         .where(RosterEntry.merchant_id == merchant_id)
         .order_by(RosterEntry.sort_order, RosterEntry.id)
     ).all()
+    users_map: dict[int, User] = {}
+    if include_operator and rows:
+        user_ids = {
+            int(uid)
+            for row in rows
+            for uid in (row.created_by, row.updated_by)
+            if uid is not None
+        }
+        if user_ids:
+            users_map = {
+                int(u.id): u
+                for u in session.scalars(select(User).where(User.id.in_(user_ids)))
+            }
     has_poster, poster_ver = _poster_meta(merchant_id)
     return {
         "title": title,
         "extra_columns": columns,
-        "entries": [_entry_row(row, valid_keys) for row in rows],
+        "entries": [
+            _entry_row(
+                row,
+                valid_keys,
+                users_map=users_map,
+                include_operator=include_operator,
+            )
+            for row in rows
+        ],
         "has_poster": has_poster,
         "poster_version": poster_ver,
     }
@@ -344,6 +388,8 @@ def create_entry(
         rank_text=_clean_text(rank_text, 40, "段位"),
         role_text=_clean_text(role_text, 80, "位置"),
         extra_values=_dump_json(_sanitize_extra(extra_values, valid_keys)),
+        created_by=actor.id,
+        updated_by=actor.id,
         created_at=stamp,
         updated_at=stamp,
     )
@@ -359,7 +405,9 @@ def create_entry(
         detail=f"报名名单新增：{row.game_id or '（空行）'}",
         ip=ip,
     )
-    return _entry_row(row, valid_keys)
+    actor_user = session.get(User, actor.id)
+    users_map = {int(actor_user.id): actor_user} if actor_user is not None else {}
+    return _entry_row(row, valid_keys, users_map=users_map)
 
 
 def update_entry(
@@ -397,6 +445,7 @@ def update_entry(
         merged = {k: v for k, v in merged.items() if k in valid_keys and v}
         row.extra_values = _dump_json(merged)
 
+    row.updated_by = actor.id
     row.updated_at = now_text()
     session.flush()
     write_audit(
@@ -409,7 +458,13 @@ def update_entry(
         detail=f"报名名单更新：{row.game_id or f'#{row.id}'}",
         ip=ip,
     )
-    return _entry_row(row, valid_keys)
+    uids = {int(uid) for uid in (row.created_by, row.updated_by) if uid is not None}
+    users_map = (
+        {int(u.id): u for u in session.scalars(select(User).where(User.id.in_(uids)))}
+        if uids
+        else {}
+    )
+    return _entry_row(row, valid_keys, users_map=users_map)
 
 
 def delete_entry(
@@ -694,9 +749,9 @@ def get_poster_file(merchant_id: int) -> tuple[Path, str]:
 
 
 def get_public_roster(session: Session, merchant_name: str) -> dict:
-    """供官网赛事页公开展示的只读报名名单，仅读取指定商家的配置与全部列。"""
+    """供官网赛事页公开展示的只读报名名单，仅读取指定商家的配置与全部列（不暴露内部操作人）。"""
     merchant = _resolve_public_merchant(session, merchant_name)
-    data = get_roster(session, merchant.id)
+    data = get_roster(session, merchant.id, include_operator=False)
     cfg = session.get(RosterConfig, merchant.id)
     timestamps = [
         *(

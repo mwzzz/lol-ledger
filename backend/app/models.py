@@ -534,6 +534,12 @@ class RosterEntry(Base):
     rank_text: Mapped[str] = mapped_column(String(40), default="")
     role_text: Mapped[str] = mapped_column(String(80), default="")
     extra_values: Mapped[str] = mapped_column(Text, default="{}")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
 

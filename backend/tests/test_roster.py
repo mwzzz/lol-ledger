@@ -323,3 +323,56 @@ def test_roster_poster_upload_preview_public_and_delete(
     assert pub_after["has_custom_poster"] is False
     assert pub_after["poster_url"] is None
     assert client.get("/api/v1/public/roster/poster").status_code == 404
+
+
+def test_roster_tracks_operator_and_hides_in_public(
+    client, admin, admin_headers, staff, staff_headers, monkeypatch
+) -> None:
+    """报名名单记录添加人与最后编辑人，保留原添加人；禁止同名自定义列；公开接口不泄露内部店员。"""
+    from app.config import settings
+
+    monkeypatch.setattr(
+        settings, "public_roster_merchant_name", admin["merchant_name"]
+    )
+
+    # 禁止新增与内置列同名的「操作人」自定义列
+    bad_col = client.post(
+        f"{BASE}/columns",
+        json={"label": "操作人"},
+        headers=admin_headers,
+    )
+    assert bad_col.status_code == 400
+
+    # 店员新增一条记录，operator / updated_by 均为该店员
+    created = client.post(
+        f"{BASE}/entries",
+        json={"game_id": "追踪选手#100", "rank_text": "钻1", "role_text": "AD"},
+        headers=staff_headers,
+    )
+    assert created.status_code == 201, created.text
+    entry = created.json()
+    assert entry["operator"]["id"] == staff["id"]
+    assert entry["updated_by"]["id"] == staff["id"]
+
+    # 管理员编辑该行后，operator 仍保留原添加人（店员），updated_by 更新为管理员
+    updated = client.patch(
+        f"{BASE}/entries/{entry['id']}",
+        json={"rank_text": "大师100分"},
+        headers=admin_headers,
+    )
+    assert updated.status_code == 200, updated.text
+    u_data = updated.json()
+    assert u_data["operator"]["id"] == staff["id"]
+    assert u_data["updated_by"]["id"] == admin["id"]
+
+    # 列表接口返回完整 operator / updated_by
+    listed = client.get(BASE, headers=admin_headers).json()["entries"]
+    found = next(r for r in listed if r["id"] == entry["id"])
+    assert found["operator"]["id"] == staff["id"]
+    assert found["updated_by"]["id"] == admin["id"]
+
+    # 对外公开赛事页名单接口绝不暴露内部 operator / updated_by
+    pub = client.get("/api/v1/public/roster").json()["entries"]
+    pub_row = next(r for r in pub if r["id"] == entry["id"])
+    assert "operator" not in pub_row
+    assert "updated_by" not in pub_row

@@ -21,7 +21,7 @@
         class="search-input"
         clearable
         :prefix-icon="Search"
-        placeholder="搜索游戏ID / 段位 / 位置 / 自定义列..."
+        placeholder="搜索游戏ID / 段位 / 位置 / 操作人 / 自定义列..."
       />
 
       <el-button type="primary" :icon="Plus" :loading="addingRow" @click="addRow">
@@ -111,6 +111,7 @@
                   </span>
                 </div>
               </th>
+              <th class="col-op-h">操作人</th>
               <th class="col-act-h">操作</th>
             </tr>
           </thead>
@@ -158,6 +159,20 @@
                   @keydown.enter="blurTarget"
                 />
               </td>
+              <td class="col-op">
+                <el-tooltip
+                  v-if="row.updated_by && row.operator && row.updated_by.id !== row.operator.id"
+                  :content="`添加：${row.operator.display_name} · 最后编辑：${row.updated_by.display_name}`"
+                  placement="top"
+                >
+                  <span class="op-text">
+                    {{ row.operator.display_name }}<span class="op-edited">*</span>
+                  </span>
+                </el-tooltip>
+                <span v-else class="op-text" :title="row.operator?.display_name || ''">
+                  {{ row.operator?.display_name || '-' }}
+                </span>
+              </td>
               <td class="col-act">
                 <button
                   type="button"
@@ -169,7 +184,7 @@
               </td>
             </tr>
             <tr v-if="!loading && !filteredEntries.length">
-              <td :colspan="5 + extraColumns.length" class="empty-cell">
+              <td :colspan="6 + extraColumns.length" class="empty-cell">
                 {{ keyword.trim() ? '没有匹配的报名记录' : '还没有报名记录，点击上方「新增一行」开始登记' }}
               </td>
             </tr>
@@ -423,6 +438,8 @@ const filteredEntries = computed(() => {
       r.game_id || '',
       r.rank_text || '',
       r.role_text || '',
+      r.operator?.display_name || '',
+      r.operator?.username || '',
       ...extraColumns.value.map((c) => r.extra_values[c.key] || ''),
     ]
     return parts.join(' ').toLowerCase().includes(kw)
@@ -474,6 +491,8 @@ async function saveRowIfChanged(row: RosterEntry) {
     row.rank_text = normalized.rank_text
     row.role_text = normalized.role_text
     row.extra_values = normalized.extra_values
+    row.operator = normalized.operator
+    row.updated_by = normalized.updated_by
     row.updated_at = normalized.updated_at
     snapshots.set(row.id, rowFingerprint(row))
   } catch {
@@ -663,11 +682,17 @@ async function copyText() {
 
 function exportCsv() {
   const esc = (v: string) => `"${String(v || '').replace(/"/g, '""')}"`
-  const header = ['游戏ID', '段位', '位置', ...extraColumns.value.map((c) => c.label)]
+  const header = ['游戏ID', '段位', '位置', ...extraColumns.value.map((c) => c.label), '操作人']
     .map(esc)
     .join(',')
   const body = entries.value.map((r) =>
-    [r.game_id, r.rank_text, r.role_text, ...extraColumns.value.map((c) => r.extra_values[c.key] || '')]
+    [
+      r.game_id,
+      r.rank_text,
+      r.role_text,
+      ...extraColumns.value.map((c) => r.extra_values[c.key] || ''),
+      r.operator?.display_name || '',
+    ]
       .map(esc)
       .join(','),
   )
@@ -806,6 +831,29 @@ onBeforeUnmount(revokePosterPreview)
 
 .col-extra-h {
   min-width: 130px;
+}
+
+.col-op-h,
+.col-op {
+  width: 96px;
+  max-width: 112px;
+  white-space: nowrap;
+  color: var(--app-text-muted);
+  font-size: 12.5px;
+}
+
+.op-text {
+  display: inline-block;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.op-edited {
+  margin-left: 2px;
+  color: var(--el-color-primary);
+  font-weight: 600;
 }
 
 .col-act-h,

@@ -65,6 +65,8 @@ export interface RosterEntry {
   rank_text: string
   role_text: string
   extra_values: Record<string, string>
+  operator?: UserBrief | null
+  updated_by?: UserBrief | null
   updated_at: string
 }
 

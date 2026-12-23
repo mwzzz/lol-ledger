@@ -289,6 +289,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             continue
         if version < 19 and ("roster_configs" in statement or "roster_entries" in statement):
             continue
+        if version < 36 and "CREATE TABLE IF NOT EXISTS roster_entries" in statement:
+            statement = re.sub(
+                r"^\s*(created_by|updated_by)[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 7 and "queue_entries" in statement:
             continue
         if version < 9 and "zj_" in statement:
@@ -746,6 +750,11 @@ def test_upgrade_v9_adds_tool_lists(tmp_path) -> None:
             assert _table_exists(path, "tool_lists")
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            roster_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(roster_entries)").fetchall()
+            }
+            assert "created_by" in roster_cols
+            assert "updated_by" in roster_cols
             assert _table_exists(path, "channel_finance_configs")
             assert _table_exists(path, "channel_finance_entries")
             assert _table_exists(path, "channel_finance_vouchers")
@@ -1250,6 +1259,11 @@ def test_upgrade_v18_to_v19_seeds_jiguang_only(tmp_path) -> None:
             assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            roster_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(roster_entries)").fetchall()
+            }
+            assert "created_by" in roster_cols
+            assert "updated_by" in roster_cols
             assert _table_exists(path, "channel_finance_configs")
             assert _table_exists(path, "channel_finance_entries")
             assert _table_exists(path, "channel_finance_vouchers")
@@ -2141,6 +2155,74 @@ def test_upgrade_v34_to_v35_restores_default_deposit(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v35_to_v36_adds_roster_operator_and_backfills_from_audit(tmp_path) -> None:
+    """v35 → v36：roster_entries 新增 created_by / updated_by 并从历史 audit_logs 自动回填，幂等。"""
+    path = tmp_path / "v35.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(35)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'admin', 'h', '店长', 'admin', 1, 0, 1, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (2, 1, 'staff1', 'h', '小美', 'staff', 1, 0, 0, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO roster_entries (id, merchant_id, sort_order, game_id, rank_text, role_text, extra_values, created_at, updated_at)"
+            " VALUES (10, 1, 0, '选手A', '大师', '中单', '{}', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO roster_entries (id, merchant_id, sort_order, game_id, rank_text, role_text, extra_values, created_at, updated_at)"
+            " VALUES (11, 1, 1, '历史无审计', '翡翠', '打野', '{}', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO audit_logs (merchant_id, user_id, action, target_type, target_id, detail, ip, created_at)"
+            " VALUES (1, 2, 'roster_entry_create', 'roster_entry', '10', '新增', '', ?)",
+            (STAMP,),
+        )
+        conn.execute(
+            "INSERT INTO audit_logs (merchant_id, user_id, action, target_type, target_id, detail, ip, created_at)"
+            " VALUES (1, 1, 'roster_entry_update', 'roster_entry', '10', '编辑', '', ?)",
+            (STAMP,),
+        )
+        conn.execute("PRAGMA user_version = 35")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            rows = conn.execute(
+                "SELECT id, created_by, updated_by FROM roster_entries ORDER BY id"
+            ).fetchall()
+            assert rows == [(10, 2, 1), (11, None, None)]
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v36-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v36-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2195,6 +2277,11 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "tool_lists")
             assert _table_exists(path, "roster_configs")
             assert _table_exists(path, "roster_entries")
+            roster_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(roster_entries)").fetchall()
+            }
+            assert "created_by" in roster_cols
+            assert "updated_by" in roster_cols
             assert _table_exists(path, "channel_finance_configs")
             assert _table_exists(path, "channel_finance_entries")
             assert _table_exists(path, "channel_finance_vouchers")
