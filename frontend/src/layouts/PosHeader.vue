@@ -452,6 +452,10 @@ async function onMobileCommand(cmd: string) {
   flex: none;
 }
 
+.open-session-btn :deep(.el-icon + span) {
+  margin-left: 4px;
+}
+
 .open-kbd {
   display: inline-flex;
   align-items: center;

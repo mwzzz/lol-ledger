@@ -3,11 +3,38 @@
     <SideRail />
     <div class="pos-body">
       <PosHeader />
-      <main class="pos-main">
+      <main class="pos-main" :class="{ 'has-fab-dock': !auth.isSuperadmin }">
         <router-view />
       </main>
     </div>
     <BottomNav />
+
+    <!-- 桌面端右下角悬浮快捷操作（开一局 / 一键清包） -->
+    <div v-if="!auth.isSuperadmin" class="fab-dock desktop-only" role="group" aria-label="快捷操作">
+      <button
+        type="button"
+        class="fab-btn fab-open"
+        @click="app.openSessionDialog()"
+      >
+        <el-icon class="fab-icon"><VideoPlay /></el-icon>
+        <span>开一局</span>
+      </button>
+      <button
+        v-if="app.settleModeEnabled"
+        type="button"
+        class="fab-btn"
+        :class="app.settleSkipTea ? 'fab-settle-warn' : 'fab-settle'"
+        :title="
+          app.settleSkipTea
+            ? '战绩图 / 查战绩一键清包（当前为纯清包·不扣茶模式）'
+            : '战绩图 / 查战绩一键清包'
+        "
+        @click="app.openMatchSettleDialog()"
+      >
+        <el-icon class="fab-icon"><MagicStick /></el-icon>
+        <span>一键清包</span>
+      </button>
+    </div>
 
     <!-- 全局开一局弹窗 -->
     <NewSessionDialog
@@ -82,6 +109,7 @@
 </template>
 
 <script setup lang="ts">
+import { MagicStick, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -283,6 +311,97 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+@media (min-width: 769px) {
+  .pos-main.has-fab-dock {
+    padding-bottom: 84px;
+  }
+}
+
+.fab-dock {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-bg-panel-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 28px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.fab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.fab-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.16);
+}
+
+.fab-btn:active {
+  transform: translateY(0);
+}
+
+.fab-icon {
+  font-size: 17px;
+  flex: none;
+}
+
+.fab-open {
+  background: var(--app-primary);
+  color: #fff;
+}
+
+.fab-open:hover {
+  filter: brightness(1.06);
+}
+
+.fab-settle {
+  background: var(--el-color-primary-light-9, #e6f4f1);
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+}
+
+.fab-settle:hover {
+  background: var(--el-color-primary-light-8, #cce9e4);
+}
+
+.fab-settle-warn {
+  background: var(--el-color-warning, #e6a23c);
+  color: #fff;
+}
+
+.fab-settle-warn:hover {
+  filter: brightness(1.05);
+}
+
+@media (max-width: 768px) {
+  .fab-dock {
+    display: none;
+  }
 }
 
 .pwd-hint {
