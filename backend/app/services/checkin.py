@@ -798,3 +798,62 @@ def list_rewards(
         for r in rows
     ]
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def list_public_rewards(
+    session: Session,
+    merchant_name: str,
+    *,
+    limit: int = 30,
+) -> dict:
+    """供官网公开展示的签到领奖名单，仅返回脱敏后的游戏 ID、档位、金额与达成日期。"""
+    from app.services.roster import _resolve_public_merchant
+
+    merchant = _resolve_public_merchant(session, merchant_name)
+    cond = CheckinReward.merchant_id == merchant.id
+    total_count, total_reward_cents = session.execute(
+        select(
+            func.count(CheckinReward.id),
+            func.coalesce(func.sum(CheckinReward.reward_cents), 0),
+        ).where(cond)
+    ).one()
+    total_count = int(total_count or 0)
+    total_reward_cents = int(total_reward_cents or 0)
+    if total_count == 0:
+        return {
+            "merchant_name": merchant.name,
+            "total_count": 0,
+            "total_reward_cents": 0,
+            "items": [],
+        }
+
+    rows = list(
+        session.scalars(
+            select(CheckinReward)
+            .where(cond)
+            .order_by(desc(CheckinReward.achieved_on), desc(CheckinReward.id))
+            .limit(limit)
+        )
+    )
+    pids = {int(r.player_id) for r in rows}
+    game_id_map = {
+        int(pid): str(gid)
+        for pid, gid in session.execute(
+            select(Player.id, Player.game_id).where(Player.id.in_(pids))
+        ).all()
+    }
+    items = [
+        {
+            "game_id": game_id_map.get(int(r.player_id), f"#{r.player_id}"),
+            "milestone_days": int(r.milestone_days),
+            "reward_cents": int(r.reward_cents),
+            "achieved_on": r.achieved_on,
+        }
+        for r in rows
+    ]
+    return {
+        "merchant_name": merchant.name,
+        "total_count": total_count,
+        "total_reward_cents": total_reward_cents,
+        "items": items,
+    }

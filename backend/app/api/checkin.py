@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.deps import (
     Actor,
     client_ip,
@@ -17,6 +18,7 @@ from app.schemas import CheckinConfigUpdateIn
 from app.services import checkin as checkin_service
 
 router = APIRouter(prefix="/checkin", tags=["频道签到"])
+public_router = APIRouter(prefix="/public", tags=["公开接口"])
 
 
 @router.get("/overview")
@@ -66,4 +68,14 @@ def checkin_rewards(
         achieved_on=achieved_on,
         page=page,
         page_size=page_size,
+    )
+
+
+@public_router.get("/checkin-rewards")
+def public_checkin_rewards(
+    limit: int = Query(default=30, ge=1, le=100),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return checkin_service.list_public_rewards(
+        session, settings.public_roster_merchant_name, limit=limit
     )

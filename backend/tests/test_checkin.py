@@ -445,3 +445,95 @@ def test_checkin_excludes_custom_tea_and_tea_free_players(client, admin_headers)
             headers={"Authorization": f"Bearer {ptok}"},
         ).json()
         assert st == {"enabled": False}
+
+
+def test_public_checkin_rewards_endpoint_and_privacy(
+    client, admin_headers, monkeypatch
+) -> None:
+    from app.config import settings
+
+    # 未知商家返回 404
+    monkeypatch.setattr(settings, "public_roster_merchant_name", "不存在的门店")
+    assert client.get("/api/v1/public/checkin-rewards").status_code == 404
+
+    # 切回测试默认商家（极光电竞 / 商家列表首条）
+    me = client.get("/api/v1/auth/me", headers=admin_headers).json()
+    merchant_name = me["merchant"]["name"]
+    monkeypatch.setattr(settings, "public_roster_merchant_name", merchant_name)
+
+    # 初始为空，免登录可读
+    r0 = client.get("/api/v1/public/checkin-rewards")
+    assert r0.status_code == 200
+    d0 = r0.json()
+    assert d0["merchant_name"] == merchant_name
+    assert d0["total_count"] == 0
+    assert d0["total_reward_cents"] == 0
+    assert d0["items"] == []
+
+    # 配置签到并制造 1 条真实发奖记录
+    gz = create_user_direct(
+        "gz_pub_ck",
+        role="admin",
+        display_name="公开测试发薪",
+        can_pay_salary=True,
+    )
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={
+                "enabled": True,
+                "reward_operator_id": gz["id"],
+                "milestones": [
+                    {"days": 2, "reward_cents": 2800},
+                ],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    p = new_player(client, admin_headers, "榜一打卡王")
+    assert (
+        client.patch(
+            f"/api/v1/players/{p['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    from app import db as dbmod
+    from app.models import Player
+
+    with dbmod.write_session() as s:
+        pl = s.get(Player, p["id"])
+        assert pl is not None
+        pl.checkin_enrolled_on = "2026-12-01"
+        s.commit()
+
+    create_session(client, admin_headers, [p["id"]], tea=200, played_at="2026-12-01T12:00:00")
+    s2 = create_session(client, admin_headers, [p["id"]], tea=200, played_at="2026-12-02T12:00:00")
+    assert len(s2["checkin_rewards"]) == 1
+
+    # 免登录读取公开领奖名单，确认仅暴露脱敏字段
+    r1 = client.get("/api/v1/public/checkin-rewards")
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["total_count"] == 1
+    assert d1["total_reward_cents"] == 2800
+    assert len(d1["items"]) == 1
+    row = d1["items"][0]
+    assert row == {
+        "game_id": "榜一打卡王",
+        "milestone_days": 2,
+        "reward_cents": 2800,
+        "achieved_on": "2026-12-02",
+    }
+    for forbidden in (
+        "player_id",
+        "operator",
+        "operator_id",
+        "ledger_entry_id",
+        "channel_entry_id",
+        "trigger_session_id",
+    ):
+        assert forbidden not in row

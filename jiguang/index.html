@@ -354,6 +354,23 @@
   .tier .amt i{font-size:30px;vertical-align:-2px}
   .tier-total{margin-top:var(--s3);text-align:center;font-size:14px;font-weight:700;letter-spacing:.08em;color:var(--gold-lt)}
   .tier-total i{font-size:22px;vertical-align:-1px}
+  .cycle-notes{margin-top:var(--s3);padding:11px 14px;box-shadow:inset 0 0 0 1px var(--hair);background:rgba(var(--accent-rgb),.04);border-left:2px solid var(--gold-dp)}
+  .cycle-notes-title{font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.18em;color:var(--gold);margin-bottom:5px}
+  .cycle-notes p{margin:0;font-size:12.5px;line-height:1.7;color:var(--muted)}
+  .cycle-notes p+p{margin-top:2px}
+  .reward-list{margin:0;padding:0;list-style:none;max-height:290px;overflow-y:auto;padding-right:4px}
+  .reward-list::-webkit-scrollbar{width:4px}
+  .reward-list::-webkit-scrollbar-thumb{background:var(--line-2)}
+  .reward-row{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px dashed var(--hair);font-size:13px}
+  .reward-row:last-child{border-bottom:0;padding-bottom:0}
+  .reward-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text)}
+  .reward-tag{flex-shrink:0;font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--gold);padding:2px 6px;box-shadow:inset 0 0 0 1px var(--line-2);background:rgba(var(--accent-rgb),.07)}
+  .reward-amt{flex-shrink:0;min-width:44px;text-align:right;font-family:var(--mono);font-size:13.5px;font-weight:700;color:var(--mint)}
+  .reward-date{flex-shrink:0;min-width:42px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--dim)}
+  .reward-empty{padding:36px 14px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.8;border:1px dashed var(--line);background:rgba(var(--accent-rgb),.03)}
+  .reward-empty .ico{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.26em;color:var(--gold-dp);text-transform:uppercase;margin-bottom:8px}
+  .reward-empty strong{display:block;font-size:14.5px;color:var(--gold-lt);margin-bottom:4px;font-weight:700;letter-spacing:.04em}
+  .reward-sub{margin-top:12px;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--dim);text-align:center}
   .check-list{margin:0;padding:0;list-style:none}
   .check-list li{position:relative;padding:9px 0 9px 26px;font-size:13.5px;color:var(--text-2);line-height:1.8;border-bottom:1px dashed var(--hair)}
   .check-list li:last-child{border-bottom:0;padding-bottom:0}
@@ -659,20 +676,27 @@
           </div>
         </div>
         <div class="tier-total">一轮累计可领 <i>¥66</i>！</div>
+        <div class="cycle-notes">
+          <div class="cycle-notes-title">循环与说明</div>
+          <p>· 领满 20 天次日开启新一轮，断签清零重算；</p>
+          <p>· 仅计正常扣茶水对局（免茶/撤回不计），达标自动充入本人押金。</p>
+        </div>
       </div>
 
       <div class="card rule-card reveal">
         <div class="card-head">
           <span class="idx">A2</span>
-          <span class="ttl">Cycle &amp; Notes</span>
+          <span class="ttl">Reward Hall</span>
+          <span class="st" id="rewardStat">加载中…</span>
         </div>
-        <h3>循环与说明</h3>
-        <ul class="check-list">
-          <li>领满 20 天后，次日打卡自动开启新一轮，从第 1 天重新累计；</li>
-          <li>中途若某天未打卡（断签），连续天数清零重新计算；</li>
-          <li>达标后系统自动将奖励充入本人押金账户，无需手动找管理领取；</li>
-          <li>仅统计正常扣茶水对局（免茶水/撤回场次不计入）。</li>
-        </ul>
+        <h3>已领奖名单</h3>
+        <div id="rewardList">
+          <div class="reward-empty">
+            <span class="ico">SYNCING</span>
+            正在同步最新领奖记录…
+          </div>
+        </div>
+        <div class="reward-sub" id="rewardSub">达标自动发放 · 榜单实时同步</div>
       </div>
 
       <div class="card rule-card reveal">
@@ -954,11 +978,89 @@
     sync();
   }
 
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatRewardYuan(cents) {
+    var val = Number(cents || 0) / 100;
+    return Number.isInteger(val) ? "¥" + val : "¥" + val.toFixed(2);
+  }
+
+  function formatShortDate(day) {
+    var s = String(day || "");
+    var m = s.match(/^\d{4}-(\d{2}-\d{2})$/);
+    return m ? m[1] : s;
+  }
+
+  function initCheckinRewards() {
+    var box = $("rewardList");
+    var stat = $("rewardStat");
+    var sub = $("rewardSub");
+    if (!box) return;
+    fetch("/api/v1/public/checkin-rewards?limit=30", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var items = Array.isArray(data && data.items) ? data.items : [];
+        var totalCount = Number(data && data.total_count) || 0;
+        var totalCents = Number(data && data.total_reward_cents) || 0;
+        if (!items.length || totalCount === 0) {
+          if (stat) stat.innerHTML = '<i class="led"></i>虚位以待';
+          box.innerHTML =
+            '<div class="reward-empty">' +
+              '<span class="ico">NO REWARDS YET</span>' +
+              '<strong>暂无领奖记录，下一个就是你！</strong>' +
+              '找管理登记游戏 ID 即可开打累计，连签 10 天自动领 ¥28' +
+            '</div>';
+          if (sub) sub.textContent = "达标自动发放 · 榜单实时同步";
+          return;
+        }
+        if (stat) {
+          stat.innerHTML = '<i class="led"></i>已发 ' + esc(totalCount) + " 次 · " + esc(formatRewardYuan(totalCents));
+        }
+        var html = '<ul class="reward-list">';
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i] || {};
+          html +=
+            '<li class="reward-row">' +
+              '<span class="reward-name" title="' + esc(it.game_id) + '">' + esc(it.game_id) + "</span>" +
+              '<span class="reward-tag">' + esc(it.milestone_days) + "天</span>" +
+              '<span class="reward-amt">+' + esc(formatRewardYuan(it.reward_cents)) + "</span>" +
+              '<span class="reward-date">' + esc(formatShortDate(it.achieved_on)) + "</span>" +
+            "</li>";
+        }
+        html += "</ul>";
+        box.innerHTML = html;
+        if (sub) {
+          sub.textContent = totalCount > items.length
+            ? "展示最近 " + items.length + " 条 · 累计已发 " + totalCount + " 次"
+            : "达标自动发放 · 榜单实时同步";
+        }
+      })
+      .catch(function () {
+        if (stat) stat.textContent = "暂未同步";
+        box.innerHTML =
+          '<div class="reward-empty">' +
+            '<span class="ico">UNAVAILABLE</span>' +
+            '领奖名单暂时无法加载，请稍后刷新重试。' +
+          '</div>';
+      });
+  }
+
   function boot() {
     $("copyYY").addEventListener("click", copyYY);
     initTheme();
     initReveal();
     initMarquee();
+    initCheckinRewards();
   }
 
   if (document.readyState === "loading") {
