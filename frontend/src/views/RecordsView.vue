@@ -88,7 +88,7 @@
         placeholder="全部操作人"
         clearable
         style="width: 160px"
-        @change="reload"
+        @change="onOperatorChange"
       >
         <el-option v-for="op in operators" :key="op.id" :label="op.display_name" :value="op.id">
           {{ op.display_name }}
@@ -683,7 +683,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { recordApi, sessionApi } from '@/api'
 import type { LedgerEntryRow, OperatorCashSummary, OperatorOption, SessionRow } from '@/api/types'
@@ -695,6 +695,7 @@ import { formatFull, formatShort, momentShortcuts } from '@/utils/datetime'
 import { formatCents } from '@/utils/money'
 
 const route = useRoute()
+const router = useRouter()
 const app = useAppStore()
 const auth = useAuthStore()
 
@@ -902,11 +903,63 @@ function settleLineupLabel(row: SessionRow): string {
   return teaOnlyCount > 0 ? `${base} + ${teaOnlyCount}发包` : base
 }
 
+const VALID_SUB_TABS = new Set(['deposits', 'normal_sessions', 'settle_sessions'])
+
+function parseSubFromQuery(raw: unknown): 'deposits' | 'normal_sessions' | 'settle_sessions' | null {
+  return typeof raw === 'string' && VALID_SUB_TABS.has(raw)
+    ? (raw as 'deposits' | 'normal_sessions' | 'settle_sessions')
+    : null
+}
+
+function parseOperatorFromQuery(raw: unknown): number | '' {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  const num = Number(raw)
+  return Number.isInteger(num) && num > 0 ? num : ''
+}
+
+function syncQueryParams() {
+  const nextQuery: Record<string, any> = { ...route.query, sub: tab.value }
+  if (operatorId.value) {
+    nextQuery.operator_id = String(operatorId.value)
+  } else {
+    delete nextQuery.operator_id
+  }
+  const sameSub = route.query.sub === nextQuery.sub
+  const sameOp = (route.query.operator_id || undefined) === nextQuery.operator_id
+  if (!sameSub || !sameOp) {
+    void router.replace({ query: nextQuery })
+  }
+}
+
+function onOperatorChange() {
+  syncQueryParams()
+  reload()
+}
+
 function switchTab(next: 'deposits' | 'normal_sessions' | 'settle_sessions') {
   if (tab.value === next) return
   tab.value = next
+  syncQueryParams()
   reload()
 }
+
+watch(
+  () => [route.query.sub, route.query.operator_id],
+  ([subRaw, opRaw]) => {
+    const nextSub = parseSubFromQuery(subRaw)
+    const nextOp = parseOperatorFromQuery(opRaw)
+    let changed = false
+    if (nextSub && nextSub !== tab.value) {
+      tab.value = nextSub
+      changed = true
+    }
+    if (opRaw !== undefined && nextOp !== operatorId.value) {
+      operatorId.value = nextOp
+      changed = true
+    }
+    if (changed) reload()
+  },
+)
 
 watch(
   () => route.query.keyword,
@@ -920,6 +973,10 @@ watch(
 
 onMounted(() => {
   if (typeof route.query.keyword === 'string') keyword.value = route.query.keyword
+  const initSub = parseSubFromQuery(route.query.sub)
+  if (initSub) tab.value = initSub
+  const initOp = parseOperatorFromQuery(route.query.operator_id)
+  if (initOp) operatorId.value = initOp
   void loadOperators()
   load()
 })

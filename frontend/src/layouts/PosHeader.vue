@@ -52,6 +52,24 @@
 
     <div class="ph-right">
       <div v-if="!auth.isSuperadmin" class="shortcut-hints desktop-only">
+        <button
+          type="button"
+          class="hint-chip"
+          :class="{ 'is-active': isQuickRecordsActive('normal_sessions') }"
+          title="直达账本：查看我的茶水场次"
+          @click="openMyRecords('normal_sessions')"
+        >
+          <span>茶水场次</span>
+        </button>
+        <button
+          type="button"
+          class="hint-chip"
+          :class="{ 'is-active': isQuickRecordsActive('settle_sessions') }"
+          title="直达账本：查看我的清包场次"
+          @click="openMyRecords('settle_sessions')"
+        >
+          <span>清包场次</span>
+        </button>
         <button type="button" class="hint-chip" @click="triggerSearch">
           <kbd class="pos-kbd">/</kbd>
           <span>搜玩家</span>
@@ -200,6 +218,26 @@ const app = useAppStore()
 function onClockIn() {
   app.clockIn()
   ElMessage.success('已更新本班打卡时间')
+}
+
+function openMyRecords(sub: 'normal_sessions' | 'settle_sessions') {
+  const uid = auth.user?.id
+  void router.push({
+    name: 'reports',
+    query: {
+      tab: 'records',
+      sub,
+      ...(uid ? { operator_id: String(uid) } : {}),
+    },
+  })
+}
+
+function isQuickRecordsActive(sub: 'normal_sessions' | 'settle_sessions'): boolean {
+  if (route.name !== 'reports') return false
+  const tab = typeof route.query.tab === 'string' ? route.query.tab : 'records'
+  if (tab !== 'records') return false
+  const uid = auth.user?.id ? String(auth.user.id) : ''
+  return route.query.sub === sub && Boolean(uid) && route.query.operator_id === uid
 }
 
 function triggerSearch() {
@@ -390,6 +428,12 @@ async function onMobileCommand(cmd: string) {
 .hint-chip:hover {
   border-color: var(--app-border-strong);
   color: var(--app-text-main);
+}
+
+.hint-chip.is-active {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  background: var(--app-primary-soft, rgba(15, 118, 110, 0.08));
 }
 
 .open-session-btn {
