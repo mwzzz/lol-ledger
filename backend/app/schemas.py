@@ -233,6 +233,7 @@ class SettlePreviewIn(BaseModel):
     loser_ids: list[int] = []
     tea_only_ids: list[int] = []
     skip_tea: bool = False
+    external_game_id: str | None = Field(default=None, max_length=64)
 
 
 class SettleCreateIn(BaseModel):
@@ -240,9 +241,24 @@ class SettleCreateIn(BaseModel):
     loser_ids: list[int] = []
     tea_only_ids: list[int] = []
     skip_tea: bool = False
+    external_game_id: str | None = Field(default=None, max_length=64)
     name: str = Field(default="", max_length=64)
     played_at: str | None = None
     note: str = Field(default="", max_length=200)
+
+
+class MatchLookupListIn(BaseModel):
+    nickname: str = Field(min_length=1, max_length=80)
+    area_id: int = Field(default=1, ge=1, le=99)
+    all_count: int = Field(default=10, ge=1, le=50)
+    force_refresh: bool = False
+
+
+class MatchLookupDetailIn(BaseModel):
+    open_id: str = Field(min_length=1, max_length=200)
+    game_id: str = Field(min_length=1, max_length=64)
+    area_id: int = Field(default=1, ge=1, le=99)
+    force_refresh: bool = False
 
 
 class WorkbenchTableCreateIn(BaseModel):

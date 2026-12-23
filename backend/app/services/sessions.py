@@ -387,6 +387,29 @@ def _recent_duplicate_settle(
     return None
 
 
+def _existing_external_game_session(
+    session: Session,
+    merchant_id: int,
+    external_game_id: str | None,
+) -> str | None:
+    clean_gid = (external_game_id or "").strip()
+    if not clean_gid:
+        return None
+    row = session.scalars(
+        select(GameSession)
+        .where(
+            GameSession.merchant_id == merchant_id,
+            GameSession.external_game_id == clean_gid,
+            GameSession.voided_at.is_(None),
+        )
+        .order_by(GameSession.id.desc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    return row.name or f"#{row.id}"
+
+
 def preview_settle_session(
     session: Session,
     merchant_id: int,
@@ -395,6 +418,7 @@ def preview_settle_session(
     tea_only_ids: list[int] | None = None,
     *,
     skip_tea: bool = False,
+    external_game_id: str | None = None,
 ) -> dict:
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
         session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
@@ -455,6 +479,9 @@ def preview_settle_session(
     dup_name = _recent_duplicate_settle(
         session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
     )
+    ext_dup_name = _existing_external_game_session(
+        session, merchant_id, external_game_id
+    )
     return {
         "stake_cents": stake_cents,
         "tea_fee_cents": tea_fee_cents,
@@ -468,6 +495,8 @@ def preview_settle_session(
         "negative_players": [item["game_id"] for item in negative],
         "recent_duplicate": dup_name is not None,
         "duplicate_session_name": dup_name,
+        "external_game_duplicate": ext_dup_name is not None,
+        "external_game_duplicate_name": ext_dup_name,
     }
 
 
@@ -510,6 +539,7 @@ def create_settle_session(
     loser_ids: list[int],
     tea_only_ids: list[int] | None = None,
     skip_tea: bool = False,
+    external_game_id: str | None = None,
     name: str = "",
     played_at: str | None = None,
     note: str = "",
@@ -552,6 +582,7 @@ def create_settle_session(
     )
     title = clean_text(name, "场次名称", 64) or default_title
     note_text = clean_text(note, "备注", 200)
+    clean_ext_gid = (external_game_id or "").strip()[:64] or None
     stamp = now_text()
 
     game = GameSession(
@@ -562,6 +593,7 @@ def create_settle_session(
         mode="settle",
         settle_stake_cents=int(stake_cents),
         skip_tea=bool(skip_tea),
+        external_game_id=clean_ext_gid,
         note=note_text,
         operator_id=actor.id,
         player_count=len(plan_rows),

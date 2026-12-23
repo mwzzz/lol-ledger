@@ -36,6 +36,16 @@ class Settings(BaseSettings):
     # 官网赛事页公开只读报名名单默认关联商家（按 name + active + 非系统商家匹配）
     public_roster_merchant_name: str = "极光电竞"
 
+    # 同机 lol-helper 内部查询接口（复用单一 lzyumi 登录态与限速队列）
+    lol_helper_internal_url: str = "http://127.0.0.1:3000"
+    lol_helper_internal_key: str = ""
+
+    @property
+    def lol_helper_ready(self) -> bool:
+        return bool(
+            self.lol_helper_internal_url.strip() and self.lol_helper_internal_key.strip()
+        )
+
     @property
     def using_dev_secret(self) -> bool:
         return self.jwt_secret == DEV_SECRET

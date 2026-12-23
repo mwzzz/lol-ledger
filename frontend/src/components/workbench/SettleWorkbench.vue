@@ -285,6 +285,7 @@
       v-model="matchDialogOpen"
       :active-table-name="activeTable?.name || ''"
       :skip-tea="skipTea"
+      :room-players="activePlayers"
       @settled="onGlobalMatchSettled"
     />
   </section>

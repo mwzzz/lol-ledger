@@ -132,6 +132,7 @@ class GameSession(Base):
     skip_tea: Mapped[bool] = mapped_column(Boolean, default=False)
     match_image_path: Mapped[str | None] = mapped_column(String(200), nullable=True)
     match_image_mime: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    external_game_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     note: Mapped[str] = mapped_column(String(200), default="")
     operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     player_count: Mapped[int] = mapped_column(Integer, default=0)

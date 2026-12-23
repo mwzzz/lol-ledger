@@ -1,13 +1,23 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="skipTea ? '战绩图一键清包（纯清包 · 不扣茶水）' : '战绩图一键清包'"
+    :title="dialogTitle"
     width="940px"
     :close-on-click-modal="false"
     class="match-settle-dialog"
     @update:model-value="(val: boolean) => emit('update:modelValue', val)"
   >
     <div class="msd-body">
+      <div class="msd-mode-tabs">
+        <el-radio-group v-model="activeTab" size="small">
+          <el-radio-button value="upload">上传战绩图</el-radio-button>
+          <el-radio-button value="lookup">查战绩拉对局</el-radio-button>
+        </el-radio-group>
+        <span v-if="activeTab === 'lookup'" class="muted small">
+          无需玩家截图，输入 ID 拉取对局后自动填入 10 人胜负核对
+        </span>
+      </div>
+
       <el-alert
         v-if="skipTea"
         title="当前为「仅清包（不扣茶水）」模式：全员不扣任何茶水、不增加局数，发包玩家可直接点 × 移出，剩余胜负人数相等（1V1 ~ 5V5）即可清包；请确认已通过【开一局】扣过茶水！"
@@ -15,51 +25,242 @@
         show-icon
         :closable="false"
       />
-      <input
-        ref="fileInput"
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        hidden
-        @change="onInput"
-      />
 
-      <div
-        class="msd-dropzone"
-        :class="{ 'is-dragging': dragging, 'has-result': !!result }"
-        @click="pick"
-        @dragover.prevent="dragging = true"
-        @dragleave.prevent="dragging = false"
-        @drop.prevent="onDrop"
-      >
-        <div v-if="recognizing" class="msd-drop-inner">
-          <el-icon class="is-loading"><Loading /></el-icon>
-          <span>正在识别战绩图（胜方 / 败方 10 人）...</span>
-        </div>
-        <div v-else-if="previewUrl" class="msd-preview-bar">
-          <img :src="previewUrl" alt="战绩截图" class="msd-thumb" />
-          <div class="msd-preview-meta">
+      <!-- Tab 1：上传战绩图 -->
+      <template v-if="activeTab === 'upload'">
+        <input
+          ref="fileInput"
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          hidden
+          @change="onInput"
+        />
+
+        <div
+          class="msd-dropzone"
+          :class="{ 'is-dragging': dragging, 'has-result': !!result }"
+          @click="pick"
+          @dragover.prevent="dragging = true"
+          @dragleave.prevent="dragging = false"
+          @drop.prevent="onDrop"
+        >
+          <div v-if="recognizing" class="msd-drop-inner">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            <span>正在识别战绩图（胜方 / 败方 10 人）...</span>
+          </div>
+          <div v-else-if="previewUrl" class="msd-preview-bar">
+            <img :src="previewUrl" alt="战绩截图" class="msd-thumb" />
+            <div class="msd-preview-meta">
+              <div>
+                <b>{{ fileName || '剪贴板截图' }}</b>
+                <span v-if="result" class="muted"> · {{ result.elapsed_ms }}ms</span>
+              </div>
+              <div class="muted small">点击、拖拽新截图，或直接 Ctrl+V 粘贴即可重新识别</div>
+            </div>
+            <el-button size="small" @click.stop="pick">换图</el-button>
+          </div>
+          <div v-else class="msd-drop-inner">
+            <el-icon><MagicStick /></el-icon>
             <div>
-              <b>{{ fileName || '剪贴板截图' }}</b>
-              <span v-if="result" class="muted"> · {{ result.elapsed_ms }}ms</span>
+              <div><b>点击上传、拖拽或直接 Ctrl+V 粘贴</b> WeGame / 英雄联盟战绩结算截图</div>
+              <div class="muted small">
+                {{
+                  skipTea
+                    ? '自动区分「胜方」与「败方」；纯清包模式下可直接点 × 移出发包玩家，剩余胜负人数相等（1V1 ~ 5V5）即可'
+                    : '自动区分「胜方」与「败方」；发包玩家点「发包」标为只扣茶水，本局需满 10 人且胜负人数相等'
+                }}
+              </div>
             </div>
-            <div class="muted small">点击、拖拽新截图，或直接 Ctrl+V 粘贴即可重新识别</div>
           </div>
-          <el-button size="small" @click.stop="pick">换图</el-button>
         </div>
-        <div v-else class="msd-drop-inner">
-          <el-icon><MagicStick /></el-icon>
+      </template>
+
+      <!-- Tab 2：查战绩拉对局 -->
+      <template v-else>
+        <div v-if="loadedLookupLabel" class="msd-loaded-bar">
           <div>
-            <div><b>点击上传、拖拽或直接 Ctrl+V 粘贴</b> WeGame / 英雄联盟战绩结算截图</div>
-            <div class="muted small">
-              {{
-                skipTea
-                  ? '自动区分「胜方」与「败方」；纯清包模式下可直接点 × 移出发包玩家，剩余胜负人数相等（1V1 ~ 5V5）即可'
-                  : '自动区分「胜方」与「败方」；发包玩家点「发包」标为只扣茶水，本局需满 10 人且胜负人数相等'
-              }}
+            <b>已拉取对局：</b>{{ loadedLookupLabel }}
+            <span v-if="result" class="muted small"> · {{ result.elapsed_ms }}ms</span>
+          </div>
+          <el-button size="small" @click="clearLookupResult">换一场</el-button>
+        </div>
+
+        <div v-else class="msd-lookup-panel">
+          <el-alert
+            v-if="lookupStatus && !lookupStatus.enabled"
+            title="战绩查询服务尚未配置（需要后端配置 LOL_HELPER_INTERNAL_URL 与 LOL_HELPER_INTERNAL_KEY）。暂时可切回「上传战绩图」使用。"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <div class="msd-lookup-bar">
+            <el-input
+              v-model="lookupNickname"
+              placeholder="输入玩家游戏 ID（如 做我女友鸭#46403）"
+              clearable
+              style="flex: 1; min-width: 220px"
+              @keyup.enter="() => runLookupMatches(false)"
+            />
+            <el-select v-model="lookupAreaId" style="width: 126px" placeholder="大区">
+              <el-option
+                v-for="area in lookupAreas"
+                :key="area.id"
+                :value="area.id"
+                :label="area.name"
+              />
+            </el-select>
+            <el-select v-model="lookupCount" style="width: 96px">
+              <el-option :value="10" label="10 场" />
+              <el-option :value="20" label="20 场" />
+              <el-option :value="30" label="30 场" />
+              <el-option :value="50" label="50 场" />
+            </el-select>
+            <el-button
+              type="primary"
+              :loading="lookupLoading"
+              :disabled="!lookupNickname.trim() || (lookupStatus !== null && !lookupStatus.enabled)"
+              @click="() => runLookupMatches(false)"
+            >
+              查询
+            </el-button>
+            <el-button
+              v-if="lookupPayload"
+              :disabled="lookupLoading"
+              title="跳过缓存强制刷新"
+              @click="() => runLookupMatches(true)"
+            >
+              刷新
+            </el-button>
+          </div>
+
+          <div v-if="roomPlayers.length > 0" class="msd-room-chips">
+            <span class="muted small">当前房间快选：</span>
+            <button
+              v-for="p in roomPlayers"
+              :key="p.id"
+              type="button"
+              class="msd-room-chip"
+              :class="{ 'is-active': lookupNickname.trim() === p.game_id }"
+              @click="pickRoomPlayer(p.game_id)"
+            >
+              {{ p.game_id }}
+            </button>
+          </div>
+
+          <div v-if="lookupPayload" class="msd-lookup-meta">
+            <div class="msd-lookup-profile">
+              <img
+                v-if="lookupPayload.profile?.iconUrl"
+                :src="lookupPayload.profile.iconUrl"
+                class="msd-profile-icon"
+                alt=""
+              />
+              <b>{{ lookupPayload.profile?.name || lookupPayload.nickname }}</b>
+              <span v-if="lookupPayload.area_name" class="muted small">{{ lookupPayload.area_name }}</span>
+              <span v-if="lookupPayload.cached" class="muted small">· 缓存</span>
+            </div>
+            <el-switch
+              v-model="onlyCustomMode"
+              size="small"
+              active-text="仅新模式（排除重开）"
+              inactive-text="全部模式"
+            />
+          </div>
+
+          <el-alert
+            v-if="lookupPayload && lookupPayload.status === 'not_found_or_private'"
+            :title="lookupPayload.message || '未查到该玩家战绩或已隐藏战绩'"
+            type="warning"
+            show-icon
+            :closable="false"
+          />
+
+          <div v-else-if="lookupPayload && filteredMatches.length === 0" class="msd-lookup-empty">
+            <template v-if="onlyCustomMode && lookupPayload.matches.length > 0">
+              最近 {{ lookupPayload.matches.length }} 场里没有符合「新模式（五子登科 / 满载SUV，非重开）」的对局，
+              <el-button link type="primary" size="small" @click="onlyCustomMode = false">
+                点击显示全部模式
+              </el-button>
+            </template>
+            <template v-else>未查到对局记录</template>
+          </div>
+
+          <div v-else-if="filteredMatches.length > 0" v-loading="detailLoading" class="msd-match-list">
+            <div
+              v-for="m in filteredMatches"
+              :key="m.game_id || `${m.time_text}-${m.champion_id}`"
+              class="msd-match-row"
+              :class="{
+                'is-win': m.result === 'win' && !m.is_remake,
+                'is-loss': m.result === 'loss' && !m.is_remake,
+                'is-settled': m.settled,
+              }"
+            >
+              <img
+                v-if="m.champion_icon"
+                :src="m.champion_icon"
+                class="msd-champ-icon"
+                alt=""
+              />
+              <div class="msd-match-main">
+                <div class="msd-match-top">
+                  <el-tag
+                    v-if="m.is_remake"
+                    type="info"
+                    size="small"
+                    effect="plain"
+                  >
+                    重开局
+                  </el-tag>
+                  <el-tag
+                    v-else-if="m.result === 'win'"
+                    type="success"
+                    size="small"
+                    effect="dark"
+                  >
+                    胜 · {{ m.mode_label || '胜利' }}
+                  </el-tag>
+                  <el-tag
+                    v-else-if="m.result === 'loss'"
+                    type="danger"
+                    size="small"
+                    effect="dark"
+                  >
+                    败 · {{ m.mode_label || '失败' }}
+                  </el-tag>
+                  <el-tag v-else type="info" size="small" effect="plain">
+                    {{ m.mode_label || '未知' }}
+                  </el-tag>
+                  <span class="msd-match-time">{{ m.time_text }}</span>
+                  <span v-if="m.role_label" class="muted small">【{{ m.role_label }}】</span>
+                  <span v-if="m.duration_text" class="muted small">{{ m.duration_text }}</span>
+                  <span v-if="m.end_type" class="muted small">{{ m.end_type }}</span>
+                  <el-tag v-if="m.settled" type="warning" size="small" effect="dark">
+                    已清包{{ m.settled_session_name ? `：${m.settled_session_name}` : '' }}
+                  </el-tag>
+                </div>
+                <div class="msd-match-sub muted small">
+                  <span v-if="m.score !== null">评分 {{ m.score }}</span>
+                  <span v-if="m.kills !== null">{{ m.kills }}/{{ m.deaths }}/{{ m.assists }}</span>
+                  <span v-else-if="m.raw_text">{{ m.raw_text }}</span>
+                  <span v-if="!m.is_custom" class="msd-mode-hint">非新模式</span>
+                </div>
+              </div>
+              <el-button
+                size="small"
+                :type="m.settled ? 'warning' : 'primary'"
+                :plain="m.settled"
+                :disabled="!m.supports_detail || detailLoading || !lookupPayload?.open_id"
+                :loading="detailLoadingGameId === m.game_id"
+                @click="pickMatch(m)"
+              >
+                {{ m.settled ? '再次核对' : '拉取并核对' }}
+              </el-button>
             </div>
           </div>
         </div>
-      </div>
+      </template>
 
       <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" />
 
@@ -408,6 +609,8 @@
       :default-sync-to-table="Boolean(activeTableName)"
       :active-table-name="activeTableName"
       :match-image-file="sourceFile"
+      :external-game-id="externalGameId"
+      :default-note="defaultSettleNote"
       @settled="onSettleDone"
     />
   </el-dialog>
@@ -418,14 +621,18 @@ import { Loading, MagicStick } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
-import { aiApi, playerApi } from '@/api'
+import { aiApi, matchLookupApi, playerApi } from '@/api'
 import type {
   AiCandidate,
   AiMatchRecognizePayload,
   AiPlayerItem,
   AiPlayerRef,
+  MatchLookupItem,
+  MatchLookupListPayload,
+  MatchLookupStatus,
   PlayerOption,
   SessionRow,
+  WorkbenchPlayer,
 } from '@/api/types'
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import SettleDialog from '@/components/workbench/SettleDialog.vue'
@@ -448,10 +655,12 @@ const props = withDefaults(
     modelValue: boolean
     activeTableName?: string
     skipTea?: boolean
+    roomPlayers?: WorkbenchPlayer[]
   }>(),
   {
     activeTableName: '',
     skipTea: false,
+    roomPlayers: () => [],
   },
 )
 
@@ -463,6 +672,7 @@ const emit = defineEmits<{
 const MAX_BYTES = 5 * 1024 * 1024
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
+const activeTab = ref<'upload' | 'lookup'>('upload')
 const fileInput = ref<HTMLInputElement>()
 const recognizing = ref(false)
 const dragging = ref(false)
@@ -476,6 +686,38 @@ const losers = ref<MatchSlot[]>([])
 const teaOnly = ref<MatchSlot[]>([])
 const creatingKey = ref<string | null>(null)
 const settleConfirmOpen = ref(false)
+const externalGameId = ref<string | null>(null)
+const defaultSettleNote = ref('')
+const loadedLookupLabel = ref('')
+
+// 查战绩拉对局状态
+const lookupStatus = ref<MatchLookupStatus | null>(null)
+const lookupNickname = ref('')
+const lookupAreaId = ref(1)
+const lookupCount = ref(10)
+const onlyCustomMode = ref(true)
+const lookupLoading = ref(false)
+const lookupPayload = ref<MatchLookupListPayload | null>(null)
+const detailLoading = ref(false)
+const detailLoadingGameId = ref('')
+
+const dialogTitle = computed(() => {
+  const base = activeTab.value === 'lookup' ? '查战绩拉对局清包' : '战绩图一键清包'
+  return props.skipTea ? `${base}（纯清包 · 不扣茶水）` : base
+})
+
+const lookupAreas = computed(() =>
+  lookupStatus.value?.areas?.length
+    ? lookupStatus.value.areas
+    : [{ id: 1, name: '艾欧尼亚' }],
+)
+
+const filteredMatches = computed(() => {
+  const rows = lookupPayload.value?.matches || []
+  if (!onlyCustomMode.value) return rows
+  return rows.filter((m) => m.is_custom && !m.is_remake)
+})
+
 let seq = 0
 let controller: AbortController | null = null
 
@@ -661,6 +903,17 @@ function releasePreview() {
   previewUrl.value = ''
 }
 
+function clearLookupResult() {
+  result.value = null
+  winners.value = []
+  losers.value = []
+  teaOnly.value = []
+  errorText.value = ''
+  externalGameId.value = null
+  defaultSettleNote.value = ''
+  loadedLookupLabel.value = ''
+}
+
 function reset() {
   controller?.abort()
   recognizing.value = false
@@ -672,6 +925,97 @@ function reset() {
   winners.value = []
   losers.value = []
   teaOnly.value = []
+  externalGameId.value = null
+  defaultSettleNote.value = ''
+  loadedLookupLabel.value = ''
+  lookupLoading.value = false
+  detailLoading.value = false
+  detailLoadingGameId.value = ''
+}
+
+async function ensureLookupStatus() {
+  if (lookupStatus.value) return
+  try {
+    const st = await matchLookupApi.status()
+    lookupStatus.value = st
+    lookupAreaId.value = st.default_area_id || 1
+  } catch {
+    lookupStatus.value = {
+      enabled: false,
+      default_area_id: 1,
+      areas: [{ id: 1, name: '艾欧尼亚' }],
+    }
+  }
+}
+
+function pickRoomPlayer(gameId: string) {
+  lookupNickname.value = gameId
+  if (lookupStatus.value?.enabled) {
+    void runLookupMatches(false)
+  }
+}
+
+async function runLookupMatches(forceRefresh = false) {
+  const nick = lookupNickname.value.trim()
+  if (!nick || lookupLoading.value) return
+  lookupLoading.value = true
+  errorText.value = ''
+  clearLookupResult()
+  try {
+    const res = await matchLookupApi.matches({
+      nickname: nick,
+      area_id: lookupAreaId.value,
+      all_count: lookupCount.value,
+      force_refresh: forceRefresh,
+    })
+    lookupPayload.value = res
+    if (res.area_id) {
+      lookupAreaId.value = res.area_id
+    }
+  } catch (err: any) {
+    errorText.value = err?.response?.data?.detail || err?.message || '战绩查询失败，请稍后重试'
+  } finally {
+    lookupLoading.value = false
+  }
+}
+
+async function pickMatch(match: MatchLookupItem) {
+  const openId = lookupPayload.value?.open_id || ''
+  if (!openId || !match.game_id || detailLoading.value) return
+  detailLoading.value = true
+  detailLoadingGameId.value = match.game_id
+  errorText.value = ''
+  try {
+    const res = await matchLookupApi.detail({
+      open_id: openId,
+      game_id: match.game_id,
+      area_id: lookupPayload.value?.area_id || lookupAreaId.value,
+    })
+    releasePreview()
+    sourceFile.value = null
+    fileName.value = ''
+    result.value = {
+      model: 'match-lookup',
+      winners: res.winners,
+      losers: res.losers,
+      warnings: res.warnings,
+      elapsed_ms: res.elapsed_ms,
+    }
+    winners.value = res.winners.map(buildSlot)
+    losers.value = res.losers.map(buildSlot)
+    teaOnly.value = []
+    externalGameId.value = res.game_id
+    const timePart = match.time_text || ''
+    const durPart = match.duration_text ? ` · ${match.duration_text}` : ''
+    const modePart = match.mode_label ? `${match.mode_label} · ` : ''
+    loadedLookupLabel.value = `${modePart}${timePart}${durPart}`
+    defaultSettleNote.value = `战绩查询 ${timePart}${durPart}`.trim().slice(0, 200)
+  } catch (err: any) {
+    errorText.value = err?.response?.data?.detail || err?.message || '拉取对局 10 人名单失败'
+  } finally {
+    detailLoading.value = false
+    detailLoadingGameId.value = ''
+  }
 }
 
 function pick() {
@@ -694,7 +1038,7 @@ function onDrop(event: DragEvent) {
 }
 
 function onPaste(event: ClipboardEvent) {
-  if (!props.modelValue || settleConfirmOpen.value || recognizing.value) return
+  if (!props.modelValue || activeTab.value !== 'upload' || settleConfirmOpen.value || recognizing.value) return
   const file = Array.from(event.clipboardData?.files || []).find((item) =>
     item.type.startsWith('image/'),
   )
@@ -725,6 +1069,9 @@ async function recognize(file: File) {
   fileName.value = file.name
   errorText.value = ''
   result.value = null
+  externalGameId.value = null
+  defaultSettleNote.value = ''
+  loadedLookupLabel.value = ''
   recognizing.value = true
   try {
     const res = await aiApi.recognizeMatch(file, controller.signal)
@@ -746,11 +1093,21 @@ function onSettleDone(session: SessionRow, syncToTable: boolean) {
   emit('update:modelValue', false)
 }
 
+watch(activeTab, (tab) => {
+  errorText.value = ''
+  if (tab === 'lookup') {
+    void ensureLookupStatus()
+  }
+})
+
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
       window.addEventListener('paste', onPaste)
+      if (activeTab.value === 'lookup') {
+        void ensureLookupStatus()
+      }
     } else {
       window.removeEventListener('paste', onPaste)
       settleConfirmOpen.value = false
@@ -770,6 +1127,167 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.msd-mode-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.msd-loaded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid rgba(64, 158, 255, 0.45);
+  background: rgba(64, 158, 255, 0.08);
+  font-size: 13px;
+}
+
+.msd-lookup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-subtle);
+}
+
+.msd-lookup-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.msd-room-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.msd-room-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-bg-surface, #fff);
+  color: var(--app-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.msd-room-chip:hover,
+.msd-room-chip.is-active {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+  background: rgba(64, 158, 255, 0.08);
+}
+
+.msd-lookup-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.msd-lookup-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.msd-profile-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.msd-lookup-empty {
+  text-align: center;
+  padding: 20px 10px;
+  color: var(--app-text-muted);
+  font-size: 13px;
+}
+
+.msd-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.msd-match-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm, 8px);
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-surface, #fff);
+}
+
+.msd-match-row.is-win {
+  border-left: 3px solid var(--el-color-success);
+}
+
+.msd-match-row.is-loss {
+  border-left: 3px solid var(--el-color-danger);
+}
+
+.msd-match-row.is-settled {
+  border-color: rgba(230, 162, 60, 0.65);
+  background: rgba(230, 162, 60, 0.06);
+}
+
+.msd-champ-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex: none;
+}
+
+.msd-match-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.msd-match-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.msd-match-time {
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.msd-match-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.msd-mode-hint {
+  color: var(--app-text-muted);
+  font-style: italic;
 }
 
 .msd-dropzone {

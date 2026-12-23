@@ -17,6 +17,9 @@ import type {
   CheckinOverviewPayload,
   CheckinRewardRow,
   LedgerEntryRow,
+  MatchLookupDetailPayload,
+  MatchLookupListPayload,
+  MatchLookupStatus,
   MerchantPurgePreview,
   MerchantPurgeResult,
   OperatorCashSummary,
@@ -295,15 +298,23 @@ export const sessionApi = {
     loser_ids: number[],
     tea_only_ids: number[] = [],
     skip_tea = false,
+    external_game_id?: string | null,
   ) =>
     http
-      .post('/sessions/settle/preview', { winner_ids, loser_ids, tea_only_ids, skip_tea })
+      .post('/sessions/settle/preview', {
+        winner_ids,
+        loser_ids,
+        tea_only_ids,
+        skip_tea,
+        external_game_id: external_game_id || null,
+      })
       .then((res) => res.data as SettlePreviewPayload),
   createSettle: (payload: {
     winner_ids: number[]
     loser_ids: number[]
     tea_only_ids?: number[]
     skip_tea?: boolean
+    external_game_id?: string | null
     name?: string
     played_at?: string
     note?: string
@@ -501,6 +512,22 @@ export const aiApi = {
       .post('/ai/recognize-match', form, { signal })
       .then((res) => res.data as AiMatchRecognizePayload)
   },
+}
+
+export const matchLookupApi = {
+  status: () => http.get('/match-lookup/status').then((res) => res.data as MatchLookupStatus),
+  matches: (payload: {
+    nickname: string
+    area_id?: number
+    all_count?: number
+    force_refresh?: boolean
+  }) => http.post('/match-lookup/matches', payload).then((res) => res.data as MatchLookupListPayload),
+  detail: (payload: {
+    open_id: string
+    game_id: string
+    area_id?: number
+    force_refresh?: boolean
+  }) => http.post('/match-lookup/detail', payload).then((res) => res.data as MatchLookupDetailPayload),
 }
 
 export const workbenchApi = {

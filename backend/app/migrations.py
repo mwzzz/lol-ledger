@@ -78,7 +78,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -226,6 +226,14 @@ CREATE TABLE IF NOT EXISTS salary_payments (
     created_at      TEXT    NOT NULL
 )
 """
+
+SESSION_EXTERNAL_GAME_INDEX_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE INDEX IF NOT EXISTS ix_sessions_external_game
+        ON sessions(merchant_id, external_game_id)
+        WHERE external_game_id IS NOT NULL
+    """,
+)
 
 SALARY_QUICK_INDEX_STATEMENTS: tuple[str, ...] = (
     """
@@ -783,6 +791,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         skip_tea           INTEGER NOT NULL DEFAULT 0 CHECK (skip_tea IN (0, 1)),
         match_image_path   TEXT,
         match_image_mime   TEXT,
+        external_game_id   TEXT,
         note               TEXT    NOT NULL DEFAULT '',
         operator_id        INTEGER NOT NULL REFERENCES users(id),
         player_count       INTEGER NOT NULL DEFAULT 0,
@@ -1168,6 +1177,7 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
             + DIVIDEND_CLAIM_INDEX_STATEMENTS
             + SALARY_INDEX_STATEMENTS
             + SALARY_QUICK_INDEX_STATEMENTS
+            + SESSION_EXTERNAL_GAME_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
@@ -1235,6 +1245,7 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
             + DIVIDEND_CLAIM_INDEX_STATEMENTS
             + SALARY_INDEX_STATEMENTS
             + SALARY_QUICK_INDEX_STATEMENTS
+            + SESSION_EXTERNAL_GAME_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
@@ -2698,6 +2709,29 @@ def _upgrade_v35_to_v36(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v36_to_v37(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v36 → v37：sessions 增加可空列 external_game_id 及部分索引（战绩查询清包防重标记），非破坏。"""
+    backup = _backup(conn, db_path, "pre-v37")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "sessions", "external_game_id"):
+            conn.execute("ALTER TABLE sessions ADD COLUMN external_game_id TEXT")
+        for statement in SESSION_EXTERNAL_GAME_INDEX_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 37")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v36 → v37 迁移完成：sessions.external_game_id 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2780,6 +2814,8 @@ def ensure_schema() -> None:
             _upgrade_v34_to_v35(conn, path)
         if version < 36:
             _upgrade_v35_to_v36(conn, path)
+        if version < 37:
+            _upgrade_v36_to_v37(conn, path)
     finally:
         conn.close()
 

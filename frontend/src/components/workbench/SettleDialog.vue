@@ -23,6 +23,15 @@
           </div>
         </div>
 
+        <div v-if="preview.external_game_duplicate" class="sd-banner sd-banner-danger">
+          <el-icon><WarningFilled /></el-icon>
+          <div>
+            <b>该对局已清包过：</b>未撤回记录中已存在相同战绩局号
+            <span v-if="preview.external_game_duplicate_name">「{{ preview.external_game_duplicate_name }}」</span>
+            ，请确认是否真的需要再次结算！
+          </div>
+        </div>
+
         <div v-if="preview.recent_duplicate" class="sd-banner sd-banner-warn">
           <el-icon><WarningFilled /></el-icon>
           <div>
@@ -277,6 +286,8 @@ const props = withDefaults(
     defaultSyncToTable?: boolean
     activeTableName?: string
     matchImageFile?: File | null
+    externalGameId?: string | null
+    defaultNote?: string
   }>(),
   {
     teaOnlyIds: () => [],
@@ -285,6 +296,8 @@ const props = withDefaults(
     defaultSyncToTable: false,
     activeTableName: '',
     matchImageFile: null,
+    externalGameId: null,
+    defaultNote: '',
   },
 )
 
@@ -333,6 +346,7 @@ async function loadPreview() {
       props.loserIds,
       props.skipTea ? [] : props.teaOnlyIds,
       props.skipTea,
+      props.externalGameId || null,
     )
   } catch (err: any) {
     errorText.value = err?.response?.data?.detail || err?.message || '预览失败，请检查玩家状态'
@@ -346,7 +360,7 @@ watch(
   (open) => {
     if (open) {
       sessionName.value = ''
-      sessionNote.value = ''
+      sessionNote.value = props.defaultNote || ''
       syncToTable.value = Boolean(props.defaultSyncToTable)
       void loadPreview()
     }
@@ -355,8 +369,17 @@ watch(
 
 async function submitSettle() {
   if (!preview.value || saving.value) return
-  if (preview.value.negative_count > 0 || preview.value.recent_duplicate) {
+  if (
+    preview.value.negative_count > 0 ||
+    preview.value.recent_duplicate ||
+    preview.value.external_game_duplicate
+  ) {
     const warnings: string[] = []
+    if (preview.value.external_game_duplicate) {
+      warnings.push(
+        `• 该对局已清包过（${preview.value.external_game_duplicate_name || ''}），请确认不是重复结算！`,
+      )
+    }
     if (preview.value.recent_duplicate) {
       warnings.push(
         `• 最近 2 分钟内已有相同阵容与胜负的场次「${preview.value.duplicate_session_name || ''}」，请确认非重复清包。`,
@@ -391,6 +414,7 @@ async function submitSettle() {
       loser_ids: props.loserIds,
       tea_only_ids: props.skipTea ? [] : props.teaOnlyIds,
       skip_tea: props.skipTea,
+      external_game_id: props.externalGameId || null,
       name: sessionName.value.trim(),
       note: sessionNote.value.trim(),
     })

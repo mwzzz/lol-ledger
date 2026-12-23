@@ -168,6 +168,7 @@ def session_row(
             session.match_image_path
             and not session_images.image_file_exists(session.match_image_path)
         ),
+        "external_game_id": session.external_game_id or None,
         "note": session.note,
         "player_count": int(session.player_count),
         "operator": user_brief(session.operator),

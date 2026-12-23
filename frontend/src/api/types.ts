@@ -854,10 +854,79 @@ export interface SettlePreviewPayload {
   negative_players: string[]
   recent_duplicate: boolean
   duplicate_session_name: string | null
+  external_game_duplicate?: boolean
+  external_game_duplicate_name?: string | null
 }
 
 export interface AiMatchRecognizePayload {
   model: string
+  winners: AiPlayerItem[]
+  losers: AiPlayerItem[]
+  warnings: string[]
+  elapsed_ms: number
+}
+
+export interface MatchLookupArea {
+  id: number
+  name: string
+}
+
+export interface MatchLookupStatus {
+  enabled: boolean
+  default_area_id: number
+  areas: MatchLookupArea[]
+}
+
+export interface MatchLookupItem {
+  game_id: string
+  is_custom: boolean
+  is_remake: boolean
+  supports_detail: boolean
+  result: 'win' | 'loss' | null
+  mode_label: string
+  raw_mode_text: string
+  time_text: string
+  duration_text: string
+  role: string
+  role_label: string
+  end_type: string
+  champion_id: string
+  champion_icon: string
+  score: number | null
+  kills: number | null
+  deaths: number | null
+  assists: number | null
+  raw_text: string
+  settled: boolean
+  settled_session_name: string | null
+}
+
+export interface MatchLookupListPayload {
+  status: 'ok' | 'not_found_or_private' | string
+  nickname: string
+  open_id: string
+  area_id: number
+  area_name: string
+  message: string
+  cached: boolean
+  profile: {
+    name?: string
+    areaId?: number
+    areaName?: string
+    level?: number | null
+    iconUrl?: string
+    publicInfo?: string
+  } | null
+  matches: MatchLookupItem[]
+}
+
+export interface MatchLookupDetailPayload {
+  game_id: string
+  area_id: number
+  area_name: string
+  game_mode: string
+  already_settled: boolean
+  settled_session_name: string | null
   winners: AiPlayerItem[]
   losers: AiPlayerItem[]
   warnings: string[]

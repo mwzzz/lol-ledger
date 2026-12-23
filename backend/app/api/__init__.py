@@ -11,6 +11,7 @@ from app.api import (
     checkin,
     deposits,
     dividends,
+    match_lookup,
     overview,
     platform,
     player_portal,
@@ -48,5 +49,6 @@ api_router.include_router(tool_lists.router)
 api_router.include_router(roster.router)
 api_router.include_router(roster.public_router)
 api_router.include_router(workbench.router)
+api_router.include_router(match_lookup.router)
 api_router.include_router(settings_api.router)
 api_router.include_router(ai.router)
