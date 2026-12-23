@@ -307,6 +307,7 @@ import { formatCents, formatChange } from '@/utils/money'
 
 const COLLAPSE_KEY = 'lol_settle_workbench_collapsed'
 const SKIP_TEA_PREFIX = 'lol_settle_skip_tea_'
+const ACTIVE_TABLE_PREFIX = 'lol_settle_active_table_'
 
 const props = defineProps<{
   stakeCents: number
@@ -321,6 +322,9 @@ const auth = useAuthStore()
 const skipTeaStorageKey = computed(
   () => `${SKIP_TEA_PREFIX}${auth.user?.username || 'default'}`,
 )
+const activeTableStorageKey = computed(
+  () => `${ACTIVE_TABLE_PREFIX}${auth.user?.username || 'default'}`,
+)
 function readSkipTeaPref(): boolean {
   try {
     return localStorage.getItem(skipTeaStorageKey.value) === '1'
@@ -328,12 +332,22 @@ function readSkipTeaPref(): boolean {
     return false
   }
 }
+function readActiveTablePref(): number | null {
+  try {
+    const raw = localStorage.getItem(activeTableStorageKey.value)
+    if (!raw) return null
+    const id = Number(raw)
+    return Number.isInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
 
 const loading = ref(false)
 const savingTable = ref(false)
 const skipTea = ref(readSkipTeaPref())
 const tables = ref<WorkbenchTable[]>([])
-const activeTableId = ref<number | null>(null)
+const activeTableId = ref<number | null>(readActiveTablePref())
 const winnerIds = ref<number[]>([])
 const teaOnlyIds = ref<number[]>([])
 const searchPickId = ref<number | null>(null)
@@ -395,6 +409,18 @@ watch(skipTea, (val) => {
   reconcileWinners()
 })
 
+watch(activeTableId, (val) => {
+  try {
+    if (val && val > 0) {
+      localStorage.setItem(activeTableStorageKey.value, String(val))
+    } else {
+      localStorage.removeItem(activeTableStorageKey.value)
+    }
+  } catch {
+    // ignore
+  }
+})
+
 function toggleCollapsed() {
   collapsed.value = !collapsed.value
   try {
@@ -431,10 +457,12 @@ async function loadTables() {
   try {
     const list = await workbenchApi.tables()
     tables.value = list
-    if (!activeTableId.value || !list.some((t) => t.id === activeTableId.value)) {
+    const preferred = activeTableId.value ?? readActiveTablePref()
+    if (!preferred || !list.some((t) => t.id === preferred)) {
       activeTableId.value = list[0]?.id ?? null
       clearMarks()
     } else {
+      activeTableId.value = preferred
       reconcileWinners()
     }
   } finally {
