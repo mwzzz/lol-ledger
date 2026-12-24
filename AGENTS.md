@@ -24,7 +24,7 @@
 
 ## 技术栈与目录
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v37**
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL），schema 版本化迁移，当前 **v38**
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite
 - 目录：`backend/app`（`api/` 路由、`services/` 业务、`migrations.py` 建表与迁移）、`backend/tests`、`frontend/src`（`views/` 页面、`api/` 请求与类型）、`jiguang/`（极光电竞频道官网，纯静态单文件）、`deploy/`、`docs/`
 - 官网：`jiguang/index.html`（根路径）与 `jiguang/events.html`（`/events` 赛事页，配图 `jiguang/event-poster.jpg`），均为自包含静态页，服务 `jg.mwdec25.cn`；玩家自助查询在同域名 `/p`（旧根路径 `/?t=` 专属链接由 nginx 302 兼容）。本地 `npm run dev` 时 vite 中间件镜像该布局

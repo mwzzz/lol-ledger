@@ -1557,6 +1557,8 @@ def test_upgrade_v23_to_v24_adds_player_portal(tmp_path) -> None:
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
             assert _table_exists(path, "workbench_tables")
+            assert _table_exists(path, "player_groups")
+            assert _table_exists(path, "player_group_members")
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
@@ -1589,6 +1591,8 @@ def test_upgrade_v24_to_v25_adds_checkin_tables(tmp_path) -> None:
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
             assert _table_exists(path, "workbench_tables")
+            assert _table_exists(path, "player_groups")
+            assert _table_exists(path, "player_group_members")
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             conn.close()
@@ -1678,6 +1682,8 @@ def test_upgrade_v26_to_v27_adds_settle_mode_and_workbench(tmp_path) -> None:
             assert "settle_stake_cents" in sess_cols
             assert {"side", "settle_cents", "settle_ledger_id"} <= sp_cols
             assert _table_exists(path, "workbench_tables")
+            assert _table_exists(path, "player_groups")
+            assert _table_exists(path, "player_group_members")
             row = conn.execute(
                 "SELECT reason, amount_cents, deposit_after_cents FROM ledger WHERE id = 1"
             ).fetchone()
@@ -2283,6 +2289,47 @@ def test_upgrade_v36_to_v37_adds_external_game_id(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v37_to_v38_adds_player_groups(tmp_path) -> None:
+    """v37 → v38：新增 player_groups / player_group_members 两张表及索引，幂等。"""
+    path = tmp_path / "v37.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(37)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'admin', 'h', '店长', 'admin', 1, 0, 1, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 37")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "player_groups")
+        assert _table_exists(path, "player_group_members")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v38-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v38-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2332,6 +2379,8 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "checkin_configs")
             assert _table_exists(path, "checkin_rewards")
             assert _table_exists(path, "workbench_tables")
+            assert _table_exists(path, "player_groups")
+            assert _table_exists(path, "player_group_members")
             assert _table_exists(path, "dividend_settlements")
             assert _table_exists(path, "dividend_settlement_batches")
             assert _table_exists(path, "queue_entries")

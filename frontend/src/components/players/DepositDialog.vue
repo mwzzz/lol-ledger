@@ -170,12 +170,12 @@ const quickPresets = computed<QuickPreset[]>(() => {
     for (const c of campaigns.value) {
       map.set(c.threshold_cents, c.bonus_cents)
     }
-    const baseCents = [3000, 5000, 6000, 6600, 10000]
+    const baseCents = [3000, 3300, 5000, 6000, 6600, 10000]
     const merged = new Set<number>([...baseCents, ...campaigns.value.map((c) => c.threshold_cents)])
     return [...merged]
       .filter((c) => c > 0)
       .sort((a, b) => a - b)
-      .slice(0, 8)
+      .slice(0, 10)
       .map((cents) => {
         // 计算该金额命中的最高档赠金
         const matched = campaigns.value

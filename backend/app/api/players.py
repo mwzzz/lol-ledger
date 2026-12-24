@@ -14,6 +14,7 @@ from app.serializers import player_row
 from app.services import exports as export_service
 from app.services import imports as import_service
 from app.services import options
+from app.services import player_groups as group_service
 from app.services import players as player_service
 from app.services.imports import ImportValidationError
 from app.services.records import player_ledger
@@ -38,11 +39,15 @@ def list_players(
     blacklisted: bool | None = None,
     checkin_enrolled: bool | None = None,
     missing_account: bool | None = None,
+    group_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
+    include_ids: list[int] | None = None
+    if group_id is not None:
+        include_ids = group_service.group_player_ids(session, actor, group_id)
     return player_service.list_players(
         session,
         actor.merchant_id,
@@ -52,6 +57,7 @@ def list_players(
         blacklisted=blacklisted,
         checkin_enrolled=checkin_enrolled,
         missing_account=missing_account,
+        include_ids=include_ids,
         page=page,
         page_size=page_size,
     )

@@ -378,3 +378,16 @@ class CheckinConfigUpdateIn(BaseModel):
     start_date: str | None = Field(default=None, max_length=16)
     reward_operator_id: int | None = None
     milestones: list[CheckinMilestoneIn] | None = Field(default=None, min_length=1, max_length=10)
+
+
+# ---------------- 玩家自定义分组 ----------------
+
+
+class PlayerGroupCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=20)
+    player_ids: list[int] = Field(default_factory=list)
+
+
+class PlayerGroupUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=20)
+    player_ids: list[int] | None = None

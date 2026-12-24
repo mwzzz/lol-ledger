@@ -289,6 +289,7 @@ def list_players(
     blacklisted: bool | None = None,
     checkin_enrolled: bool | None = None,
     missing_account: bool | None = None,
+    include_ids: list[int] | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> dict:
@@ -298,9 +299,20 @@ def list_players(
     page = max(1, int(page))
     page_size = min(200, max(1, int(page_size)))
 
+    if include_ids is not None and not include_ids:
+        return {
+            "items": [],
+            "total": 0,
+            "deposit_sum_cents": 0,
+            "page": page,
+            "page_size": page_size,
+        }
+
     conditions = _filters(
         keyword, level, merchant_id, low, high, blacklisted, checkin_enrolled, missing_account
     )
+    if include_ids is not None:
+        conditions.append(Player.id.in_(include_ids))
     agg = session.execute(
         select(
             func.count(),

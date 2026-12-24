@@ -14,6 +14,7 @@ from app.api import (
     match_lookup,
     overview,
     platform,
+    player_groups,
     player_portal,
     players,
     queue,
@@ -34,6 +35,7 @@ api_router.include_router(platform.router)
 api_router.include_router(users.router)
 api_router.include_router(dividends.router)
 api_router.include_router(players.router)
+api_router.include_router(player_groups.router)
 api_router.include_router(player_portal.router)
 api_router.include_router(deposits.router)
 api_router.include_router(sessions.router)

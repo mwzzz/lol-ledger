@@ -32,6 +32,7 @@ import type {
   QueuePayload,
   QueueStatus,
   PlayerCommentsPayload,
+  PlayerGroup,
   PlayerImportResult,
   PlayerListPayload,
   PlayerOption,
@@ -128,6 +129,23 @@ export const playerApi = {
       blob: res.data as Blob,
       filename: filenameFromDisposition(res.headers['content-disposition']) || '玩家库.xlsx',
     })),
+}
+
+export const playerGroupApi = {
+  list: () => http.get('/player-groups').then((res) => res.data as PlayerGroup[]),
+  create: (name: string, player_ids: number[] = []) =>
+    http.post('/player-groups', { name, player_ids }).then((res) => res.data as PlayerGroup),
+  update: (id: number, payload: { name?: string; player_ids?: number[] }) =>
+    http.patch(`/player-groups/${id}`, payload).then((res) => res.data as PlayerGroup),
+  remove: (id: number) => http.delete(`/player-groups/${id}`),
+  addMember: (groupId: number, playerId: number) =>
+    http
+      .post(`/player-groups/${groupId}/members/${playerId}`)
+      .then((res) => res.data as PlayerGroup),
+  removeMember: (groupId: number, playerId: number) =>
+    http
+      .delete(`/player-groups/${groupId}/members/${playerId}`)
+      .then((res) => res.data as PlayerGroup),
 }
 
 export const moneyApi = {

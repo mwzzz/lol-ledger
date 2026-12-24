@@ -113,6 +113,29 @@
         </span>
       </div>
 
+      <!-- 自定义玩家分组快捷筛选条（按登录账号独立） -->
+      <div class="wb-group-bar">
+        <span class="wb-group-label">我的分组：</span>
+        <button
+          v-for="g in playerGroups"
+          :key="g.id"
+          type="button"
+          class="wb-group-chip"
+          :class="{ 'is-active': activeGroupId === g.id }"
+          @click="toggleGroupFilter(g.id)"
+        >
+          <span>{{ g.name }}</span>
+          <span class="wb-group-cnt">{{ g.count }}</span>
+        </button>
+        <button
+          type="button"
+          class="wb-group-chip is-manage"
+          @click="groupsDialogVisible = true"
+        >
+          {{ playerGroups.length ? '管理分组' : '+ 新建快捷分组' }}
+        </button>
+      </div>
+
       <div v-if="level === 'negative'" class="negative-summary">
         <span class="ns-dot"></span>
         <span>当前筛选共 <b>{{ total }}</b> 人欠费</span>
@@ -263,6 +286,17 @@
                     <el-dropdown-item command="blacklist" divided>
                       {{ row.is_blacklisted ? '移出黑名单' : '加入黑名单' }}
                     </el-dropdown-item>
+                    <el-dropdown-item
+                      v-for="(g, gIdx) in playerGroups"
+                      :key="g.id"
+                      :command="`group:${g.id}`"
+                      :divided="gIdx === 0"
+                    >
+                      {{ g.player_ids.includes(row.id) ? `移出「${g.name}」` : `加入「${g.name}」` }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="!playerGroups.length" command="group-manage" divided>
+                      新建玩家分组…
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="auth.isAdmin" command="delete">
                       删除玩家
                     </el-dropdown-item>
@@ -275,7 +309,7 @@
 
         <div v-else-if="!loading" class="empty-hint">
           {{
-            keyword || level || blacklisted || onlyCheckin || onlyMissingAccount
+            keyword || level || blacklisted || onlyCheckin || onlyMissingAccount || activeGroupId
               ? '没有匹配筛选条件的玩家'
               : '还没有玩家，点右上角「新增玩家」开始'
           }}
@@ -371,6 +405,17 @@
                   <el-dropdown-item command="blacklist" divided>
                     {{ row.is_blacklisted ? '移出黑名单' : '加入黑名单' }}
                   </el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="(g, gIdx) in playerGroups"
+                    :key="g.id"
+                    :command="`group:${g.id}`"
+                    :divided="gIdx === 0"
+                  >
+                    {{ g.player_ids.includes(row.id) ? `移出「${g.name}」` : `加入「${g.name}」` }}
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="!playerGroups.length" command="group-manage" divided>
+                    新建玩家分组…
+                  </el-dropdown-item>
                   <el-dropdown-item v-if="auth.isAdmin" command="delete">删除玩家</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -410,6 +455,12 @@
       @saved="onTransferSaved"
     />
     <PlayerLedgerDrawer v-model="ledgerVisible" :player="active" @changed="onSaved" />
+    <PlayerGroupsDialog
+      v-model="groupsDialogVisible"
+      :groups="playerGroups"
+      :initial-group-id="activeGroupId"
+      @changed="onGroupsChanged"
+    />
   </div>
 </template>
 
@@ -426,11 +477,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { moneyApi, overviewApi, playerApi, settingsApi } from '@/api'
-import type { PlayerRow } from '@/api/types'
+import { moneyApi, overviewApi, playerApi, playerGroupApi, settingsApi } from '@/api'
+import type { PlayerGroup, PlayerRow } from '@/api/types'
 import DepositBadge from '@/components/common/DepositBadge.vue'
 import DepositDialog from '@/components/players/DepositDialog.vue'
 import PlayerFormDialog from '@/components/players/PlayerFormDialog.vue'
+import PlayerGroupsDialog from '@/components/players/PlayerGroupsDialog.vue'
 import PlayerImportDialog from '@/components/players/PlayerImportDialog.vue'
 import PlayerLedgerDrawer from '@/components/players/PlayerLedgerDrawer.vue'
 import PlayerPortalCodeDialog from '@/components/PlayerPortalCodeDialog.vue'
@@ -475,6 +527,9 @@ const sort = ref('last_active_desc')
 const blacklisted = ref<'' | 'only' | 'normal'>('')
 const onlyCheckin = ref(false)
 const onlyMissingAccount = ref(route.query.missing_account === '1')
+const playerGroups = ref<PlayerGroup[]>([])
+const activeGroupId = ref<number | null>(null)
+const groupsDialogVisible = ref(false)
 const loading = ref(false)
 
 const totalDeposit = ref(0)
@@ -518,6 +573,50 @@ function toggleOnlyMissingAccount() {
   reload()
 }
 
+function toggleGroupFilter(groupId: number) {
+  activeGroupId.value = activeGroupId.value === groupId ? null : groupId
+  reload()
+}
+
+async function loadGroups() {
+  try {
+    const list = await playerGroupApi.list()
+    playerGroups.value = list
+    if (activeGroupId.value && !list.some((g) => g.id === activeGroupId.value)) {
+      activeGroupId.value = null
+      reload()
+    }
+  } catch {
+    playerGroups.value = []
+  }
+}
+
+function onGroupsChanged(next: PlayerGroup[]) {
+  playerGroups.value = next
+  if (activeGroupId.value && !next.some((g) => g.id === activeGroupId.value)) {
+    activeGroupId.value = null
+    reload()
+  } else if (activeGroupId.value) {
+    void load()
+  }
+}
+
+async function toggleGroupMember(groupId: number, row: PlayerRow) {
+  const grp = playerGroups.value.find((g) => g.id === groupId)
+  if (!grp) return
+  const exists = grp.player_ids.includes(row.id)
+  const updated = exists
+    ? await playerGroupApi.removeMember(groupId, row.id)
+    : await playerGroupApi.addMember(groupId, row.id)
+  playerGroups.value = playerGroups.value.map((g) => (g.id === updated.id ? updated : g))
+  ElMessage.success(
+    exists ? `已将「${row.game_id}」移出「${grp.name}」` : `已将「${row.game_id}」加入「${grp.name}」`,
+  )
+  if (activeGroupId.value === groupId) {
+    void load()
+  }
+}
+
 function clearKeyword() {
   if (!keyword.value) return
   keyword.value = ''
@@ -541,6 +640,7 @@ async function load() {
             : undefined,
       checkin_enrolled: onlyCheckin.value ? true : undefined,
       missing_account: onlyMissingAccount.value ? true : undefined,
+      group_id: activeGroupId.value || undefined,
       page: page.value,
       page_size: pageSize.value,
     })
@@ -642,6 +742,8 @@ function onMoreCommand(cmd: string, row: PlayerRow) {
   else if (cmd === 'bonus') openDeposit(row, 'bonus')
   else if (cmd === 'delete-bonus') void deleteBonus(row)
   else if (cmd === 'blacklist') void toggleBlacklist(row)
+  else if (cmd === 'group-manage') groupsDialogVisible.value = true
+  else if (cmd.startsWith('group:')) void toggleGroupMember(Number(cmd.slice(6)), row)
   else if (cmd === 'delete') void remove(row)
 }
 
@@ -839,7 +941,7 @@ watch(
 )
 
 onMounted(async () => {
-  await Promise.all([load(), loadSummary(), loadTeaCents()])
+  await Promise.all([load(), loadSummary(), loadTeaCents(), loadGroups()])
   handleQueryAction()
 })
 </script>
@@ -859,6 +961,69 @@ onMounted(async () => {
   padding: 20px 24px 48px;
   display: flex;
   flex-direction: column;
+}
+
+.wb-group-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.wb-group-label {
+  font-size: 12px;
+  color: var(--app-text-muted);
+  flex: none;
+}
+
+.wb-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-panel);
+  color: var(--app-text-main);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.wb-group-chip:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+}
+
+.wb-group-chip.is-active {
+  background: var(--app-primary);
+  border-color: var(--app-primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.wb-group-chip.is-active .wb-group-cnt {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.wb-group-cnt {
+  font-size: 11px;
+  color: var(--app-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-group-chip.is-manage {
+  border-style: dashed;
+  color: var(--app-text-muted);
+  background: transparent;
+}
+
+.wb-group-chip.is-manage:hover {
+  color: var(--app-primary);
+  border-color: var(--app-primary);
 }
 
 .wb-head {

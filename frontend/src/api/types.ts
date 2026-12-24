@@ -956,3 +956,22 @@ export interface AccountMaintenanceSummary {
   period_filled_count: number
   rows: AccountMaintenanceRow[]
 }
+
+// ---------------- 玩家自定义快捷筛选分组（v38） ----------------
+
+export interface PlayerGroupMember {
+  id: number
+  game_id: string
+  account: string
+}
+
+export interface PlayerGroup {
+  id: number
+  name: string
+  sort_order: number
+  player_ids: number[]
+  players: PlayerGroupMember[]
+  count: number
+  created_at: string
+  updated_at: string
+}
