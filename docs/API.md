@@ -32,7 +32,8 @@ Authorization: Bearer <access_token>
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/ai/status` | `{enabled, model}`；未配置 Key 时 enabled=false |
-| POST | `/ai/recognize-players` | `multipart/form-data`，字段 `file`；jpg/png/webp/gif，≤5MB |
+| POST | `/ai/recognize-players` | `multipart/form-data`，字段 `file`；jpg/png/webp/gif，≤5MB，识别开局房间图（最多 10 人） |
+| POST | `/ai/recognize-match` | `multipart/form-data`，字段 `file`；jpg/png/webp/gif，≤5MB，识别结算战绩图胜负阵营（兼容败方在上与 `...` 截断前缀匹配） |
 
 返回：
 
@@ -62,6 +63,16 @@ Authorization: Bearer <access_token>
 - 每用户 10 次/分钟；超时 25 秒；未配置或模型异常时返回 503/504/502，前端降级为手动选人
 - 模糊候选阈值 0.72，最多 3 个；相似度 ≥0.8 直接按匹配返回；`名字#tag` 会兼容匹配
 
+## 战绩查询代理（v37，需登录）
+
+调用同机 `lol-helper` 内部接口（需门店开启 `settle_mode_enabled` 且服务端配置 `LOL_HELPER_INTERNAL_URL` / `LOL_HELPER_INTERNAL_KEY`）：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/match-lookup/status` | `{enabled, default_area_id, areas}` |
+| POST | `/match-lookup/matches` | `{nickname, area_id?, all_count?, force_refresh?}` 拉取近期对局并标记 `settled`（依据 `sessions.external_game_id`） |
+| POST | `/match-lookup/detail` | `{open_id, game_id, area_id?, force_refresh?}` 拉取 10 人胜败名单（含 MVP/SVP/评分），自动匹配本店玩家库并预警是否已清包 |
+
 ## 平台（仅开发者账号）
 
 开发者账号（`is_superadmin = 1`）挂在隐藏的「平台管理」系统商家下，只能管商家和账号，不读门店经营数据。
@@ -76,7 +87,7 @@ Authorization: Bearer <access_token>
 | POST | `/platform/merchants/{id}/purge` | `{confirm_name, note?}`，清空该店玩家/场次/流水/分红结算（旧版班次、交接残留一并清理）；`confirm_name` 必须与商家名完全一致，删除前自动整库备份，写审计 |
 | GET | `/platform/merchants/{id}/users` | 指定商家的账号（不含开发者账号） |
 | POST | `/platform/merchants/{id}/users` | `{username, password, display_name?, role}`，商家停用时拒绝 |
-| PATCH | `/platform/users/{id}` | 改显示名 / 角色 / 启停 / 定向权限 `can_edit_ledger_operator`；最后一个启用的管理员不能降级或停用 |
+| PATCH | `/platform/users/{user_id}` | 改显示名 / 角色 / 启停 / 定向权限 `can_edit_ledger_operator`、`can_pay_salary`、`hide_in_dashboard`；最后一个启用的管理员不能降级或停用 |
 | POST | `/platform/users/{id}/password` | 重置密码；目标为开发者账号时 404 |
 
 ## 账号（仅管理员）
@@ -89,12 +100,13 @@ Authorization: Bearer <access_token>
 | POST | `/users` | `{username, password, display_name, role, dividend_rate_percent?}`，自动归属当前商家 |
 | PATCH | `/users/{id}` | 改显示名 / 角色 / 启停 / 个人分红比例 `dividend_rate_percent`（传 `null` 恢复跟随默认）；别家账号 404 |
 | POST | `/users/{id}/password` | 重置密码；别家账号 404 |
+| DELETE | `/users/{id}` | **（v41，本地未提交）** 删除已停用非本人非保管人账号：动态扫描外键，零引用物理删除（`mode: "deleted"`），有历史引用则软删除写 `deleted_at` 并清空 `salary_quick_token`（`mode: "archived"`），保留历史流水与操作人名称 |
 
 ## 玩家
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/players` | `keyword, level(negative/low/warn/safe), sort, blacklisted(true/false), page, page_size`（`negative` 按现金押金 < 0 过滤）；返回含 `deposit_sum_cents`（当前筛选全部匹配玩家的现金押金合计） |
+| GET | `/players` | `keyword, level(negative/low/warn/safe), sort, blacklisted(true/false), checkin_enrolled(true/false), missing_account(true/false), group_id, page, page_size`（`negative` 按现金押金 < 0 过滤）；返回含 `deposit_sum_cents`（当前筛选全部匹配玩家的现金押金合计） |
 | GET | `/players/options` | `keyword, exclude_ids=1,2, limit`，给下拉框用，返回含 `is_blacklisted`、`deposit_cents`、`bonus_cents`、`balance_cents` |
 | POST | `/players` | `{game_id, account?, remark?, is_blacklisted?, custom_tea_cents?}`；`custom_tea_cents` 仅管理员可设（≥0 整数分），店员传入返回 403 |
 | POST | `/players/import` | `multipart/form-data`，字段 `file`；仅 `.xls/.xlsx`，第一列玩家 id，第二列押金（元，可空）；导入不触发充值活动 |
@@ -108,6 +120,17 @@ Authorization: Bearer <access_token>
 | GET | `/players/deleted/{id}/ledger` | 回收站玩家只读流水，分页；仅管理员 |
 | POST | `/players/deleted/{id}/restore` | 从回收站恢复玩家（同名冲突返回 400）；仅管理员 |
 | DELETE | `/players/deleted/{id}` | 回收站再次删除：无历史关联的空玩家物理删除（`mode: "deleted"`），有历史关联的标记 `purged_at` 永久隐藏（`mode: "archived"`，保留底层账本外键）；仅管理员 |
+
+### 玩家自定义快捷分组（v38，按账号独立）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/player-groups` | 获取当前账号自己的分组与成员列表（每账号最多 20 组） |
+| POST | `/player-groups` | `{name, player_ids?}` 新建分组 |
+| PATCH | `/player-groups/{group_id}` | `{name?, player_ids?}` 重命名或整体更新成员 |
+| DELETE | `/player-groups/{group_id}` | 删除分组（级联删除成员关系） |
+| POST | `/player-groups/{group_id}/members/{player_id}` | 添加玩家到分组 |
+| DELETE | `/player-groups/{group_id}/members/{player_id}` | 从分组移出玩家 |
 
 `account` 字段现在用于存段位（常玩位置），例如「钻石II / 中单、打野」；前端表单、玩家列表和 AI 识别结果都按「段位」展示。
 
@@ -148,26 +171,40 @@ Authorization: Bearer <access_token>
 | GET | `/sessions` | `keyword, date_from, date_to, page, page_size`；仅返回未撤回场次，每行带 `voidable`、`void_block_reason` |
 | POST | `/sessions/preview` | `{player_ids, tea_fee_cents}` → 每人扣前/扣后/是否变负 |
 | POST | `/sessions` | `{name?, played_at?, note?, tea_fee_cents, player_ids}` |
+| POST | `/sessions/settle/preview` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, tea_fee_cents?}` 预览清包扣费、±本金、欠费与 120 秒重复预警 |
+| POST | `/sessions/settle` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, external_game_id?, played_at?, note?, name?}` 一次性执行对称清包（`skip_tea=false` 必满 10 人可混打发包；`skip_tea=true` 灵活偶数不扣茶不加局数） |
+| POST | `/sessions/{id}/match-image` | `multipart/form-data` 上传首次场次图片（压缩后 ≤2MB，仅支持一次写入禁止替换；清包战绩图 30 天 / 开局图 14 天清理） |
+| GET | `/sessions/{id}/match-image` | 鉴权读取场次战绩图或开局图 |
 | GET | `/sessions/{id}` | 场次详情，含每人扣费与撤回状态 `voided`/`voided_at`/`voided_by`/`void_note`/`voidable`/`void_block_reason`/`restorable` |
 | POST | `/sessions/{id}/void` | `{note?}`，撤回未发薪的一局（开这局的本人或门店管理员）。软标记该场 `voided_at`/`voided_by`/`void_note`，并为每位参与者写一条正向 `session_void` 红冲流水把原扣现金/赠金原路退回、局数 −1；不删除任何历史流水、不影响操作人差额。护栏：未重复撤回、所在时段未落入操作人未撤销发薪区间、参与玩家未被删除，否则 400；非本人非管理员 403；跨商家 404 |
 | POST | `/sessions/{id}/restore` | `{note?}`，**仅门店管理员**恢复已撤回场次。清除 `voided_at`/`voided_by`/`void_note`，按原每人茶水为每位参与者重扣茶水（新写 `normal_deduct` 流水并更新 `session_players.ledger_id`）、局数 +1，保留原操作人与开局时间，写审计 `restore_session`。护栏与撤回对称（须已撤回、未落入原操作人未撤销发薪区间、参与玩家未删除），否则 400；非管理员 403；跨商家 404 |
 
 规则：1~10 人、自动去重、默认每人扣本局茶水（若玩家设有 `custom_tea_cents` 专属茶水则固定按专属金额扣，含 0 元）、允许扣成负数、整局一个事务；`tea_total_cents` 为每位参与者实扣茶水合计。常用名单「免茶水」分类里的玩家优先被自动排除（按游戏 id，忽略 `#后缀` 和大小写）；黑名单玩家不能开局，返回 400。
 
+### 记账清包工作台（v27，全店共享）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/workbench/tables` | 获取本店全部房间与房内玩家（含段位位置） |
+| POST | `/workbench/tables` | 新建房间 |
+| PATCH | `/workbench/tables/{table_id}` | 改名或更新房内玩家 ID（最多 10 人，不影响 `players` 表） |
+| DELETE | `/workbench/tables/{table_id}` | 删除房间 |
+
 ## 记录与总览
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/records/deposits` | `keyword, player_id, session_id, operator_id, reason, date_from, date_to, sort, page, page_size` |
-| GET | `/records/sessions` | 场次记录，支持 `operator_id` |
+| GET | `/records/sessions` | 场次记录，支持 `operator_id, mode(normal\|settle), skip_tea(true\|false)` |
 | GET | `/records/operators` | 本店操作人（含已停用），供筛选下拉 |
 | GET | `/records/operator-summary` | `operator_id, date_from, date_to`；返回收押金、退押金、差额、笔数，划转不计入 |
 | GET | `/records/transfers/{group_id}` | 一笔划转的两条流水 |
-| GET | `/overview` | 现金押金合计、赠金合计、在用玩家、低押金人数、今日统计、最近 10 条；非管理员会剔除 `today_operators`、`dividend_*` 与 `today.dividend_cents` |
+| GET | `/overview` | 现金押金合计、赠金合计、在用玩家、低押金人数、今日统计、最近 10 条、`settle_mode_enabled`、`website_url`；非管理员剔除 `today_operators`、`dividend_*` 与 `today.dividend_cents` |
 | GET | `/reconcile` | 对账，仅管理员；同时校验现金押金和赠金两条恒等式 |
 | GET | `/settings` | 读设置；管理员返回含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents`，店员仅返回基础门店与押金线设置（隐藏所有分红配置） |
-| PATCH | `/settings` | 改设置，仅管理员；`dividend_rate_percent` 0~100；`dividend_mode` 为 `percent`/`fixed`；`dividend_fixed_cents` 0~1000000，`fixed` 模式下必须大于 0 |
+| PATCH | `/settings` | 改设置，仅管理员；含 `dividend_*`、`player_portal_enabled`、`settle_mode_enabled`、`settle_stake_cents`、`website_url` |
 | GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例，非管理员仅返回本人一行、本人汇总与本人实际生效 `dividend_rate_percent`（隐藏其他人数据、默认/自定义标识与全店默认比例） |
+| GET | `/summary/account-maintenance` | 按操作人统计玩家段位位置（`account`）维护数量（v28） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |
 | POST | `/settings/recharge-campaigns` | 新增档位 `{threshold_cents, bonus_cents}`，仅管理员 |
 | PATCH | `/settings/recharge-campaigns/{id}` | 修改档位，仅管理员 |
@@ -212,7 +249,13 @@ Authorization: Bearer <access_token>
 | POST | `/tools/roster/entries` | `{game_id?, rank_text?, role_text?, extra_values?}` 新增一行 |
 | PATCH | `/tools/roster/entries/{id}` | 行内编辑更新（支持更新固定三列和 `extra_values`） |
 | DELETE | `/tools/roster/entries/{id}` | 删除一行并重排 `sort_order` |
+| DELETE | `/tools/roster/entries` | 一键清空本店报名名单 |
 | POST | `/tools/roster/sort` | `{by}` 按段位（`by="rank"`）或任意自定义列（`by=col_key`，数字优先按数值降序）排序并落库同步全店 |
+| POST | `/tools/roster/poster` | 上传自定义赛事海报（≤8MB，JPG/PNG/WEBP/GIF，存 `data/roster_posters/`） |
+| DELETE | `/tools/roster/poster` | 删除自定义赛事海报 |
+| GET | `/tools/roster/poster` | 读取自定义赛事海报 |
+| GET | `/public/roster` | 官网公开只读报名名单（关联 `PUBLIC_ROSTER_MERCHANT_NAME`，隐藏内部操作人字段） |
+| GET | `/public/roster/poster` | 官网公开只读赛事海报 |
 
 ## 时间参数（重要）
 
@@ -251,6 +294,12 @@ Authorization: Bearer <access_token>
 | POST | `/salary/pay` | `{date_from, date_to, user_ids, note?}`，逐人 `add_deposit`（`apply_campaign=False`）并写 `salary_payments`（需 `can_pay_salary` 管理员权限）；每人每「工资日」只允许一条未冲销记录（DB 唯一索引），重复发返回 400；整批同事务 |
 | GET | `/salary/records` | `page, page_size, status(all\|live\|voided), user_id, date_from, date_to`（门店管理员可用）；按发薪批次倒序分页返回历史记录（含每批明细 `lines`、经办人 `paid_by`、撤销信息与当前筛选汇总 `summary`） |
 | POST | `/salary/void` | `{batch_id, note?}`（门店管理员可用），按批次逐笔退押金并置 `voided_at`；受退押金规则限制（余额不足或有赠金则失败），任一失败整批回滚 |
+| GET | `/salary/quick-link` | 获取当前管理员的免登快捷发薪链接状态（需 `can_pay_salary`） |
+| POST | `/salary/quick-link` | 生成或重置免登快捷发薪链接（需 `can_pay_salary`；重置后旧链接立即失效） |
+| GET | `/salary/quick/bootstrap` | 快捷页初始化（请求头 `X-Salary-Token` 鉴权）：续接区间、交接线索与待发薪名单 |
+| POST | `/salary/quick/pay` | 快捷页一键发薪并返回工资单正文（请求头 `X-Salary-Token` 鉴权） |
+| GET | `/salary/quick/players` | 快捷页搜索本店玩家供绑定到账账户（请求头 `X-Salary-Token` 鉴权） |
+| POST | `/salary/quick/bind` | 快捷页切换/绑定店员发薪方式或玩家账户（请求头 `X-Salary-Token` 鉴权） |
 
 工资日 = 区间开始日（`date_from` 的 `YYYY-MM-DD`）。发薪操作（`preview/next-window/bind/pay`）需管理员且开通 `can_pay_salary`（超管在 `/platform/users/{id}` 授权）；`/salary/records` 与 `/salary/void` 对所有门店管理员开放；店员与超管返回 403。
 
@@ -280,6 +329,7 @@ Authorization: Bearer <access_token>
 | POST | `/player-portal/login/code` | `{game_id, code}` 通过游戏 ID + 6 位查询码登录（含 IP 失败频控） |
 | GET | `/player-portal/me` | 获取当前登录玩家本人的余额（现金+赠金）与局数（不含内部备注/黑名单/专属茶水） |
 | GET | `/player-portal/me/ledger?page&page_size` | 分页获取当前登录玩家本人的押金与扣茶水流水 |
+| GET | `/player-portal/me/sessions/{session_id}/match-image` | 获取本人参与场次的战绩图/开局图（非本人参与返回 403/404） |
 | GET | `/player-portal/wall?q` | 获取本店未删除非黑名单玩家 ID 热度墙（按评论数降序，返回 `max_comment_count`） |
 | GET | `/player-portal/wall/{target_player_id}/comments` | 获取指定玩家的主评论与单层楼中楼回复（匿名评论隐藏真实作者） |
 | POST | `/player-portal/wall/{target_player_id}/comments` | `{content, is_anonymous?, parent_id?, reply_to_player_id?}` 发表评论或楼中楼回复（≤200 字，每分钟最多 3 条） |
@@ -297,7 +347,18 @@ Authorization: Bearer <access_token>
 | GET | `/checkin/overview?q` | 店员/管理员查看活动配置、可选发奖账号、汇总统计（含已报名人数）、已报名玩家进度榜与今日达标播报列表 `today_rewards` |
 | PUT | `/checkin/config` | 仅门店管理员更新 `{enabled?, reward_operator_id?, milestones?}` |
 | GET | `/checkin/rewards?achieved_on&page&page_size` | 店员/管理员分页查看历史自动发奖记录，支持按 `achieved_on (YYYY-MM-DD)` 筛选单日播报 |
+| GET | `/public/checkin-rewards` | 官网 A2 公开签到领奖名单（不含 `player_id` 与押金余额） |
 | GET | `/player-portal/me/checkin` | 玩家端获取本人签到状态（未报名返回 `enrolled: false` 引导态；已报名返回连续天数、今日状态、下一档提示与个人领奖记录） |
+
+## 荣誉榜（v40）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/honors/overview?period&date_from&date_to&sort&tier&q` | 店员/管理员查看本店荣誉榜（含配置、五档计数、正式榜与定级中）；`period`: `season\|all\|month\|week\|30d\|custom`，`sort`: `score\|net_wins\|win_rate` |
+| PUT | `/honors/config` | 仅门店管理员更新 `{enabled?, public_enabled?, score_name?, base_score?, win_delta?, loss_delta?, floor_enabled?, min_score?, min_games?, unicorn_min?, top_min?, middle_min?, low_min?, season_start_date?}` |
+| GET | `/player-portal/me/honor?period` | 玩家端获取本人荣誉榜状态（排位分、名次、定级进度、胜负与徽章；不含 `player_id` 与押金信息） |
+| GET | `/player-portal/honors?period&sort&tier&q` | 玩家端获取本店荣誉榜（受 `enabled` 控制，不含 `player_id` 与押金信息） |
+| GET | `/public/honors?period&sort&tier&q` | 官网公开荣誉榜（受 `enabled` 与 `public_enabled` 双开关控制；展示完整游戏 ID 与五档徽章，不含 `player_id` 与任何敏感字段） |
 
 ## 约定
 
