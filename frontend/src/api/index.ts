@@ -16,6 +16,7 @@ import type {
   CheckinMilestone,
   CheckinOverviewPayload,
   CheckinRewardRow,
+  DeletedPlayerRow,
   LedgerEntryRow,
   MatchLookupDetailPayload,
   MatchLookupListPayload,
@@ -40,6 +41,7 @@ import type {
   PlayerRow,
   PlayerWallPayload,
   PreviewPayload,
+  PurgePlayerResult,
   RechargeCampaign,
   ReconcilePayload,
   RosterEntry,
@@ -117,6 +119,18 @@ export const playerApi = {
   update: (id: number, payload: Record<string, unknown>) =>
     http.patch(`/players/${id}`, payload).then((res) => res.data as PlayerRow),
   remove: (id: number) => http.delete(`/players/${id}`),
+  listDeleted: (params: Query) =>
+    http.get('/players/deleted', { params }).then((res) => res.data as Paged<DeletedPlayerRow>),
+  deletedDetail: (id: number) =>
+    http.get(`/players/deleted/${id}`).then((res) => res.data as PlayerRow),
+  deletedLedger: (id: number, params: Query) =>
+    http
+      .get(`/players/deleted/${id}/ledger`, { params })
+      .then((res) => res.data as Paged<LedgerEntryRow>),
+  restoreDeleted: (id: number) =>
+    http.post(`/players/deleted/${id}/restore`).then((res) => res.data as PlayerRow),
+  purgeDeleted: (id: number) =>
+    http.delete(`/players/deleted/${id}`).then((res) => res.data as PurgePlayerResult),
   importFile: (file: File) => {
     const form = new FormData()
     form.append('file', file)

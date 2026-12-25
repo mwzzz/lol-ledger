@@ -1,8 +1,9 @@
 <template>
   <el-drawer
     :model-value="modelValue"
-    :title="player ? `${player.game_id} 的流水` : '押金流水'"
+    :title="player ? `${player.game_id} 的流水${deletedMode ? '（已删除）' : ''}` : '押金流水'"
     size="660px"
+    append-to-body
     @update:model-value="close"
   >
     <div v-if="player" class="summary">
@@ -54,7 +55,7 @@
           <span class="muted">{{ row.operator?.display_name || '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="108" align="right">
+      <el-table-column v-if="!deletedMode" label="操作" width="108" align="right">
         <template #default="{ row }">
           <template v-if="canEditOperator(row)">
             <el-button
@@ -125,6 +126,7 @@ const auth = useAuthStore()
 const props = defineProps<{
   modelValue: boolean
   player: PlayerRow | null
+  deletedMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -181,7 +183,9 @@ watch(
 async function refreshDetail() {
   if (!props.player) return
   try {
-    const detail = await playerApi.get(props.player.id)
+    const detail = props.deletedMode
+      ? await playerApi.deletedDetail(props.player.id)
+      : await playerApi.get(props.player.id)
     totalIn.value = detail.total_in_cents || 0
     totalOut.value = detail.total_out_cents || 0
     bonusIn.value = detail.bonus_in_cents || 0
@@ -229,10 +233,15 @@ async function load() {
   if (!props.player) return
   loading.value = true
   try {
-    const data = await playerApi.ledger(props.player.id, {
-      page: page.value,
-      page_size: pageSize,
-    })
+    const data = props.deletedMode
+      ? await playerApi.deletedLedger(props.player.id, {
+          page: page.value,
+          page_size: pageSize,
+        })
+      : await playerApi.ledger(props.player.id, {
+          page: page.value,
+          page_size: pageSize,
+        })
     rows.value = data.items
     total.value = data.total
   } finally {

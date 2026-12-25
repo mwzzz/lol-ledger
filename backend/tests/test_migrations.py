@@ -320,6 +320,13 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"^\s*skip_tea[^\n]*\n", "", statement, flags=re.MULTILINE
             )
+        if version < 39 and "CREATE TABLE IF NOT EXISTS players" in statement:
+            statement = re.sub(
+                r"^\s*purged_at[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+            statement = re.sub(
+                r"(deleted_at\s+TEXT),\s*\n(\s*\))", r"\1\n\2", statement
+            )
         if version < 28 and "CREATE TABLE IF NOT EXISTS players" in statement:
             statement = re.sub(
                 r"^\s*account_updated_(by|at)[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -2326,6 +2333,56 @@ def test_upgrade_v37_to_v38_adds_player_groups(tmp_path) -> None:
         assert len(list((tmp_path / "backups").glob("pre-v38-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v38-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v38_to_v39_adds_player_purged_at(tmp_path) -> None:
+    """v38 → v39：players 新增可空列 purged_at，保留既有玩家数据且幂等。"""
+    path = tmp_path / "v38.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(38)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'admin', 'h', '店长', 'admin', 1, 0, 1, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, creator_id, created_at, updated_at, deleted_at)"
+            " VALUES (1, 1, '老玩家', 1, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 38")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()}
+            assert "purged_at" in cols
+            row = conn.execute(
+                "SELECT game_id, deleted_at, purged_at FROM players WHERE id = 1"
+            ).fetchone()
+            assert row == ("老玩家", STAMP, None)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v39-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v39-*.db"))) == 1
     finally:
         dbmod.dispose()
 

@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
 from app.errors import AppError, ForbiddenError, NotFoundError
-from app.models import LedgerEntry, Player, User
+from app.models import (
+    CheckinReward,
+    LedgerEntry,
+    Player,
+    PlayerComment,
+    PlayerCommentLike,
+    PlayerGroupMember,
+    SalaryPayment,
+    SessionPlayer,
+    User,
+)
 from app.serializers import player_option, player_row
 from app.scope import scoped_get
 from app.services import options
@@ -234,6 +244,212 @@ def soft_delete_player(
     )
 
 
+def get_deleted_player(session: Session, player_id: int, merchant_id: int) -> Player:
+    """按 id + 商家取回收站中的玩家（已软删除且未彻底移出）。"""
+    player = scoped_get(session, Player, player_id, merchant_id, "找不到已删除的玩家")
+    if player.deleted_at is None or player.purged_at is not None:
+        raise NotFoundError("找不到已删除的玩家")
+    return player
+
+
+def _referenced_player_ids(session: Session, player_ids: list[int]) -> set[int]:
+    """返回仍被历史账本/场次/工资/评论/签到引用的 player_id 集合（无 ON DELETE CASCADE）。"""
+    if not player_ids:
+        return set()
+    ids_set = set(player_ids)
+    found: set[int] = set()
+
+    def _collect(stmt) -> None:
+        for val in session.scalars(stmt):
+            if val is not None:
+                found.add(int(val))
+
+    _collect(select(LedgerEntry.player_id).where(LedgerEntry.player_id.in_(ids_set)).distinct())
+    _collect(
+        select(LedgerEntry.counterparty_player_id)
+        .where(LedgerEntry.counterparty_player_id.in_(ids_set))
+        .distinct()
+    )
+    _collect(select(SessionPlayer.player_id).where(SessionPlayer.player_id.in_(ids_set)).distinct())
+    _collect(select(SalaryPayment.player_id).where(SalaryPayment.player_id.in_(ids_set)).distinct())
+    _collect(select(User.salary_player_id).where(User.salary_player_id.in_(ids_set)).distinct())
+    _collect(select(CheckinReward.player_id).where(CheckinReward.player_id.in_(ids_set)).distinct())
+    _collect(
+        select(PlayerCommentLike.player_id).where(PlayerCommentLike.player_id.in_(ids_set)).distinct()
+    )
+    for col in (
+        PlayerComment.target_player_id,
+        PlayerComment.author_player_id,
+        PlayerComment.reply_to_player_id,
+        PlayerComment.deleted_by_player_id,
+    ):
+        _collect(select(col).where(col.in_(ids_set)).distinct())
+    return found
+
+
+def list_deleted_players(
+    session: Session,
+    merchant_id: int,
+    *,
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """回收站列表：仅返回已软删除且未彻底移出的本店玩家，按删除时间倒序。"""
+    low, high = options.thresholds(session, merchant_id)
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+
+    conditions = [
+        Player.merchant_id == merchant_id,
+        Player.deleted_at.is_not(None),
+        Player.purged_at.is_(None),
+    ]
+    text = (keyword or "").strip()
+    if text:
+        like = f"%{text}%"
+        conditions.append(
+            or_(
+                Player.game_id.like(like),
+                Player.account.like(like),
+                Player.nickname.like(like),
+                Player.remark.like(like),
+            )
+        )
+
+    total = int(session.scalar(select(func.count()).select_from(Player).where(*conditions)) or 0)
+    if total == 0:
+        return {"items": [], "total": 0, "page": page, "page_size": page_size}
+
+    rows = list(
+        session.scalars(
+            select(Player)
+            .where(*conditions)
+            .order_by(Player.deleted_at.desc(), Player.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    refs = _referenced_player_ids(session, [int(p.id) for p in rows])
+    items = []
+    for player in rows:
+        data = player_row(player, low_cents=low, high_cents=high)
+        data["deleted_at"] = player.deleted_at
+        data["has_history"] = int(player.id) in refs
+        items.append(data)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def restore_player(
+    session: Session,
+    actor: Actor,
+    player_id: int,
+    *,
+    ip: str = "",
+) -> Player:
+    """从回收站恢复玩家。同名冲突直接拦截；若原报名签到但现处免茶/专属茶水则自动退签。"""
+    if not actor.is_admin:
+        raise ForbiddenError("只有管理员可以恢复已删除的玩家")
+    merchant_id = actor.merchant_id
+    player = get_deleted_player(session, player_id, merchant_id)
+    clash = session.scalar(
+        select(Player.id).where(
+            Player.merchant_id == merchant_id,
+            Player.game_id == player.game_id,
+            Player.deleted_at.is_(None),
+            Player.id != player.id,
+        )
+    )
+    if clash is not None:
+        raise AppError("请先修改或删除当前同名玩家后再恢复")
+
+    player.deleted_at = None
+    auto_unenrolled = False
+    if player.checkin_enrolled and (
+        player.custom_tea_cents is not None
+        or base_name(player.game_id) in tea_free_name_keys(session, merchant_id)
+    ):
+        player.checkin_enrolled = False
+        player.checkin_enrolled_on = None
+        auto_unenrolled = True
+    player.updated_at = now_text()
+    detail = f"恢复玩家 {player.game_id}"
+    if auto_unenrolled:
+        detail += "（因免茶水/专属茶水已自动取消签到资格）"
+    write_audit(
+        session,
+        merchant_id=merchant_id,
+        user_id=actor.id,
+        action="restore_player",
+        target_type="player",
+        target_id=player.id,
+        detail=detail,
+        ip=ip,
+    )
+    return player
+
+
+def purge_deleted_player(
+    session: Session,
+    actor: Actor,
+    player_id: int,
+    *,
+    ip: str = "",
+) -> dict:
+    """回收站再次删除：无历史关联的空玩家物理 DELETE；有关联的标记 purged_at 彻底隐藏以保护外键。"""
+    if not actor.is_admin:
+        raise ForbiddenError("只有管理员可以彻底删除玩家")
+    merchant_id = actor.merchant_id
+    player = get_deleted_player(session, player_id, merchant_id)
+    if int(player.deposit_cents) != 0 or int(player.bonus_cents) != 0:
+        raise AppError("押金或赠金不为 0，不能彻底删除")
+
+    game_id = player.game_id
+    pid = int(player.id)
+    has_history = pid in _referenced_player_ids(session, [pid])
+
+    if not has_history:
+        session.execute(
+            delete(PlayerGroupMember).where(PlayerGroupMember.player_id == pid)
+        )
+        session.delete(player)
+        session.flush()
+        write_audit(
+            session,
+            merchant_id=merchant_id,
+            user_id=actor.id,
+            action="purge_player",
+            target_type="player",
+            target_id=pid,
+            detail=f"永久删除空玩家 {game_id}",
+            ip=ip,
+        )
+        return {"id": pid, "game_id": game_id, "mode": "deleted"}
+
+    stamp = now_text()
+    player.purged_at = stamp
+    player.updated_at = stamp
+    player.portal_token = None
+    player.portal_code = None
+    player.checkin_enrolled = False
+    player.checkin_enrolled_on = None
+    session.execute(
+        delete(PlayerGroupMember).where(PlayerGroupMember.player_id == pid)
+    )
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=merchant_id,
+        user_id=actor.id,
+        action="purge_player",
+        target_type="player",
+        target_id=pid,
+        detail=f"彻底移出回收站 {game_id}（保留历史账本）",
+        ip=ip,
+    )
+    return {"id": pid, "game_id": game_id, "mode": "archived"}
+
+
 def _filters(
     keyword: str,
     level: str | None,
@@ -400,9 +616,19 @@ def list_options(
     return [player_option(player) for player in session.scalars(stmt)]
 
 
-def player_detail(session: Session, merchant_id: int, player_id: int) -> dict:
+def player_detail(
+    session: Session,
+    merchant_id: int,
+    player_id: int,
+    *,
+    include_deleted: bool = False,
+) -> dict:
     low, high = options.thresholds(session, merchant_id)
-    player = get_player(session, player_id, merchant_id)
+    player = (
+        get_deleted_player(session, player_id, merchant_id)
+        if include_deleted
+        else get_player(session, player_id, merchant_id)
+    )
     entries = list(
         session.scalars(
             select(LedgerEntry)

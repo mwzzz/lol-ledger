@@ -157,6 +157,17 @@ export interface PlayerListPayload extends Paged<PlayerRow> {
   deposit_sum_cents: number
 }
 
+export interface DeletedPlayerRow extends PlayerRow {
+  deleted_at: string
+  has_history: boolean
+}
+
+export interface PurgePlayerResult {
+  id: number
+  game_id: string
+  mode: 'deleted' | 'archived'
+}
+
 export interface PlayerOption {
   id: number
   game_id: string

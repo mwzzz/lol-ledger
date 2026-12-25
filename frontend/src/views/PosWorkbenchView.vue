@@ -27,6 +27,14 @@
         </div>
 
         <div class="wb-actions">
+          <el-button
+            v-if="auth.isAdmin"
+            size="small"
+            :icon="Delete"
+            @click="deletedVisible = true"
+          >
+            回收站
+          </el-button>
           <el-button size="small" :icon="Upload" @click="importVisible = true">导入</el-button>
           <el-button size="small" :icon="Download" :loading="exporting" @click="exportPlayers">
             导出
@@ -455,6 +463,11 @@
       @saved="onTransferSaved"
     />
     <PlayerLedgerDrawer v-model="ledgerVisible" :player="active" @changed="onSaved" />
+    <DeletedPlayersDialog
+      v-if="auth.isAdmin"
+      v-model="deletedVisible"
+      @restored="onSaved"
+    />
     <PlayerGroupsDialog
       v-model="groupsDialogVisible"
       :groups="playerGroups"
@@ -466,6 +479,7 @@
 
 <script setup lang="ts">
 import {
+  Delete,
   Download,
   MoreFilled,
   Plus,
@@ -480,6 +494,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { moneyApi, overviewApi, playerApi, playerGroupApi, settingsApi } from '@/api'
 import type { PlayerGroup, PlayerRow } from '@/api/types'
 import DepositBadge from '@/components/common/DepositBadge.vue'
+import DeletedPlayersDialog from '@/components/players/DeletedPlayersDialog.vue'
 import DepositDialog from '@/components/players/DepositDialog.vue'
 import PlayerFormDialog from '@/components/players/PlayerFormDialog.vue'
 import PlayerGroupsDialog from '@/components/players/PlayerGroupsDialog.vue'
@@ -550,6 +565,7 @@ const exporting = ref(false)
 const depositVisible = ref(false)
 const transferVisible = ref(false)
 const ledgerVisible = ref(false)
+const deletedVisible = ref(false)
 const portalCodeVisible = ref(false)
 const editing = ref<PlayerRow | null>(null)
 const active = ref<PlayerRow | null>(null)

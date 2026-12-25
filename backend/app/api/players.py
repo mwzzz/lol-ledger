@@ -122,6 +122,78 @@ def export_players(
     )
 
 
+@router.get("/deleted")
+def list_deleted_players(
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return player_service.list_deleted_players(
+        session,
+        actor.merchant_id,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/deleted/{player_id}")
+def get_deleted_player_detail(
+    player_id: int,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return player_service.player_detail(
+        session, actor.merchant_id, player_id, include_deleted=True
+    )
+
+
+@router.get("/deleted/{player_id}/ledger")
+def get_deleted_player_ledger(
+    player_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return player_ledger(
+        session,
+        player_id,
+        actor.merchant_id,
+        page=page,
+        page_size=page_size,
+        include_deleted=True,
+    )
+
+
+@router.post("/deleted/{player_id}/restore")
+def restore_deleted_player(
+    player_id: int,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    player = player_service.restore_player(
+        session, actor, player_id, ip=client_ip(request)
+    )
+    low, high = options.thresholds(session, actor.merchant_id)
+    return player_row(player, low_cents=low, high_cents=high)
+
+
+@router.delete("/deleted/{player_id}")
+def purge_deleted_player(
+    player_id: int,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return player_service.purge_deleted_player(
+        session, actor, player_id, ip=client_ip(request)
+    )
+
+
 @router.get("/{player_id}")
 def get_player(
     player_id: int,

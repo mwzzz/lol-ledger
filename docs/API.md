@@ -103,6 +103,11 @@ Authorization: Bearer <access_token>
 | PATCH | `/players/{id}` | 改游戏名 / 段位 / 备注 / 黑名单标记 `is_blacklisted` / 专属茶水 `custom_tea_cents`（传 `null` 恢复跟随默认，仅管理员可改，店员传该字段返回 403） |
 | DELETE | `/players/{id}` | 软删除，现金押金和赠金都必须为 0，仅管理员 |
 | GET | `/players/{id}/ledger` | 个人流水，分页 |
+| GET | `/players/deleted` | 回收站列表（`keyword, page, page_size`），返回含 `deleted_at`、`has_history`；仅管理员 |
+| GET | `/players/deleted/{id}` | 回收站玩家详情（含累计充值/支出/赠金）；仅管理员 |
+| GET | `/players/deleted/{id}/ledger` | 回收站玩家只读流水，分页；仅管理员 |
+| POST | `/players/deleted/{id}/restore` | 从回收站恢复玩家（同名冲突返回 400）；仅管理员 |
+| DELETE | `/players/deleted/{id}` | 回收站再次删除：无历史关联的空玩家物理删除（`mode: "deleted"`），有历史关联的标记 `purged_at` 永久隐藏（`mode: "archived"`，保留底层账本外键）；仅管理员 |
 
 `account` 字段现在用于存段位（常玩位置），例如「钻石II / 中单、打野」；前端表单、玩家列表和 AI 识别结果都按「段位」展示。
 

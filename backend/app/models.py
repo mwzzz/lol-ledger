@@ -83,6 +83,7 @@ class Player(Base):
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
     deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    purged_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     creator: Mapped[User | None] = relationship(User, foreign_keys=[creator_id], lazy="joined")
 

@@ -42,7 +42,8 @@ v32 引入纯清包（不扣茶水）开关：sessions 增加 skip_tea（0/1，�
 v33 发工资支持「微信转账」方式：users 增加 salary_pay_method（'deposit'/'wechat'，默认 'deposit'）；salary_payments 的 player_id 改为可空，新增 pay_method（默认 'deposit'）与 paid_by（可空，回填历史押金流水操作人）。重建 salary_payments 时完整保留历史记录与 ID，非破坏。
 v34 默认发薪方式改为微信转账，并支持微信免登快捷发薪链接：users 新增可空唯一列 salary_quick_token，users.salary_pay_method 默认改为 'wechat'，存量未绑定押金账户的账号自动回填为 'wechat'（已绑定账户保持不变）。仅加列/加索引/回填，非破坏。
 v35 默认发薪方式回调为加押金：users.salary_pay_method 默认改回 'deposit'，将未绑定押金账户且当前为 'wechat' 的存量账号回调为 'deposit'（已绑定账户保持不变）。仅更新默认值与回填，非破坏。
-v36 报名名单增加操作人追踪：roster_entries 新增可空列 created_by / updated_by（REFERENCES users(id)），迁移时从历史 audit_logs 自动回填添加人与最后编辑人。仅加列与回填，非破坏。
+v38 引入按账号独立的玩家自定义分组表：player_groups / player_group_members。
+v39 玩家库回收站支持彻底移出：players 新增可空列 purged_at，用于有历史账本外键的已删除玩家从回收站隐藏且不可恢复，同时保护历史账本与对账完整。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -78,7 +79,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -781,7 +782,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         creator_id    INTEGER NOT NULL REFERENCES users(id),
         created_at    TEXT    NOT NULL,
         updated_at    TEXT    NOT NULL,
-        deleted_at    TEXT
+        deleted_at    TEXT,
+        purged_at     TEXT
     )
     """,
     """
@@ -2791,6 +2793,27 @@ def _upgrade_v37_to_v38(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v38_to_v39(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v38 → v39：players 新增可空列 purged_at（回收站彻底移出标记），非破坏。"""
+    backup = _backup(conn, db_path, "pre-v39")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "players", "purged_at"):
+            conn.execute("ALTER TABLE players ADD COLUMN purged_at TEXT")
+        conn.execute("PRAGMA user_version = 39")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v38 → v39 迁移完成：players.purged_at 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2877,6 +2900,8 @@ def ensure_schema() -> None:
             _upgrade_v36_to_v37(conn, path)
         if version < 38:
             _upgrade_v37_to_v38(conn, path)
+        if version < 39:
+            _upgrade_v38_to_v39(conn, path)
     finally:
         conn.close()
 

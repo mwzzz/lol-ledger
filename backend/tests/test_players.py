@@ -417,3 +417,131 @@ def test_custom_tea_fee_admin_only_and_staff_safe_edit(
     )
     assert cleared.status_code == 200
     assert cleared.json()["custom_tea_cents"] is None
+
+
+def test_deleted_players_recycle_bin_ledger_restore_and_purge(
+    client, admin_headers, staff_headers
+) -> None:
+    """回收站：仅管理员可见；查已删除流水；恢复拦截同名与自动退签；再次删除分物理删除与归档移出。"""
+    from app import db as dbmod
+    from app.models import LedgerEntry, Player
+    from tests.test_sessions import create_session
+
+    # 1. 创建 3 名玩家：有历史流水(p_hist)、无任何历史空号(p_empty)、报名签到后加入免茶水(p_ck)
+    p_hist = new_player(client, admin_headers, "老顾客A", remark="有流水")
+    p_empty = new_player(client, admin_headers, "误建空号B")
+    p_ck = new_player(client, admin_headers, "免茶签到C")
+
+    # p_hist 充值 1000 分并退押 800 分（加中间开局扣 200 分，余额回 0，有历史流水与场次外键）
+    assert (
+        client.post(
+            f"/api/v1/players/{p_hist['id']}/deposits",
+            json={"amount_cents": 1000},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+    create_session(client, admin_headers, [p_hist["id"]], tea=200)
+    assert (
+        client.post(
+            f"/api/v1/players/{p_hist['id']}/refunds",
+            json={"amount_cents": 800},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # p_ck 先报名签到，再软删除，再加入免茶水名单，测试恢复时自动退签
+    assert (
+        client.patch(
+            f"/api/v1/players/{p_ck['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 软删除 3 人
+    for pid in (p_hist["id"], p_empty["id"], p_ck["id"]):
+        assert client.delete(f"/api/v1/players/{pid}", headers=admin_headers).status_code == 204
+
+    lists = client.get("/api/v1/tools/name-lists", headers=admin_headers).json()["lists"]
+    exempt_list = next(item for item in lists if item["name"] == "免茶水")
+    assert (
+        client.post(
+            f"/api/v1/tools/name-lists/{exempt_list['id']}/items",
+            json={"content": "免茶签到C"},
+            headers=admin_headers,
+        ).status_code
+        == 201
+    )
+
+    # 2. 店员不可访问回收站全部接口（403）
+    assert client.get("/api/v1/players/deleted", headers=staff_headers).status_code == 403
+    assert client.get(f"/api/v1/players/deleted/{p_hist['id']}", headers=staff_headers).status_code == 403
+    assert client.get(f"/api/v1/players/deleted/{p_hist['id']}/ledger", headers=staff_headers).status_code == 403
+    assert client.post(f"/api/v1/players/deleted/{p_hist['id']}/restore", headers=staff_headers).status_code == 403
+    assert client.delete(f"/api/v1/players/deleted/{p_empty['id']}", headers=staff_headers).status_code == 403
+
+    # 3. 管理员查看回收站列表与 has_history 标记、关键词搜索
+    trash = client.get("/api/v1/players/deleted", headers=admin_headers)
+    assert trash.status_code == 200
+    by_id = {item["id"]: item for item in trash.json()["items"]}
+    assert set(by_id) == {p_hist["id"], p_empty["id"], p_ck["id"]}
+    assert by_id[p_hist["id"]]["has_history"] is True
+    assert by_id[p_empty["id"]]["has_history"] is False
+    assert by_id[p_hist["id"]]["deleted_at"]
+
+    kw = client.get("/api/v1/players/deleted", params={"keyword": "空号"}, headers=admin_headers).json()
+    assert [i["id"] for i in kw["items"]] == [p_empty["id"]]
+
+    # 4. 管理员可查看已删除玩家详情与只读流水，常规 /players/{id}/ledger 仍返回 404
+    assert client.get(f"/api/v1/players/{p_hist['id']}/ledger", headers=admin_headers).status_code == 404
+    dd = client.get(f"/api/v1/players/deleted/{p_hist['id']}", headers=admin_headers)
+    assert dd.status_code == 200
+    assert dd.json()["total_in_cents"] == 1000
+    assert dd.json()["total_out_cents"] == 1000
+    dl = client.get(f"/api/v1/players/deleted/{p_hist['id']}/ledger", headers=admin_headers)
+    assert dl.status_code == 200
+    assert dl.json()["total"] == 3
+
+    # 5. 同名冲突时禁止恢复，删除同名新玩家后恢复成功并自动退签
+    dup = new_player(client, admin_headers, "免茶签到C")
+    clash = client.post(f"/api/v1/players/deleted/{p_ck['id']}/restore", headers=admin_headers)
+    assert clash.status_code == 400
+    assert "请先修改或删除当前同名玩家后再恢复" in clash.json()["detail"]
+
+    assert client.delete(f"/api/v1/players/{dup['id']}", headers=admin_headers).status_code == 204
+    restored = client.post(f"/api/v1/players/deleted/{p_ck['id']}/restore", headers=admin_headers)
+    assert restored.status_code == 200
+    assert restored.json()["id"] == p_ck["id"]
+    assert restored.json()["checkin_enrolled"] is False
+    assert restored.json()["checkin_enrolled_on"] is None
+
+    # 6. 再次删除空账号 -> 真 DELETE 物理删除
+    purge_empty = client.delete(f"/api/v1/players/deleted/{p_empty['id']}", headers=admin_headers)
+    assert purge_empty.status_code == 200
+    assert purge_empty.json()["mode"] == "deleted"
+    with dbmod.read_session() as s:
+        assert s.get(Player, p_empty["id"]) is None
+
+    # 7. 再次删除有历史记录的玩家 -> 写 purged_at 从回收站彻底隐藏，底层记录与账本外键完好
+    purge_hist = client.delete(f"/api/v1/players/deleted/{p_hist['id']}", headers=admin_headers)
+    assert purge_hist.status_code == 200
+    assert purge_hist.json()["mode"] == "archived"
+    assert client.get(f"/api/v1/players/deleted/{p_hist['id']}", headers=admin_headers).status_code == 404
+    assert client.post(f"/api/v1/players/deleted/{p_hist['id']}/restore", headers=admin_headers).status_code == 404
+    with dbmod.read_session() as s:
+        pl = s.get(Player, p_hist["id"])
+        assert pl is not None
+        assert pl.deleted_at is not None
+        assert pl.purged_at is not None
+        ledger_cnt = len(
+            list(s.query(LedgerEntry).filter(LedgerEntry.player_id == p_hist["id"]).all())
+        )
+        assert ledger_cnt == 3
+
+    # 8. 全程对账通过
+    rec = client.get("/api/v1/reconcile", headers=admin_headers)
+    assert rec.status_code == 200
+    assert rec.json()["ok"] is True

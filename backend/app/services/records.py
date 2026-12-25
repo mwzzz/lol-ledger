@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, aliased
 from app.errors import AppError, NotFoundError
 from app.models import GameSession, LedgerEntry, Player, User
 from app.serializers import entry_payload, entry_row, user_brief
-from app.services.players import get_player
+from app.services.players import get_deleted_player, get_player
 from app.services.sessions import list_sessions
 from app.timeutil import bound_end_text, bound_start_text
 
@@ -274,8 +274,12 @@ def player_ledger(
     page: int = 1,
     page_size: int = 20,
     summary_operator_viewer_id: int | None = None,
+    include_deleted: bool = False,
 ) -> dict:
-    get_player(session, player_id, merchant_id)
+    if include_deleted:
+        get_deleted_player(session, player_id, merchant_id)
+    else:
+        get_player(session, player_id, merchant_id)
     return list_deposit_records(
         session,
         merchant_id,
