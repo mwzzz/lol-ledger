@@ -26,6 +26,7 @@ from app.schemas import (
     PlayerPortalTokenLoginIn,
 )
 from app.services import checkin as checkin_service
+from app.services import honors as honors_service
 from app.services import player_portal as portal_service
 
 router = APIRouter(tags=["玩家端"])
@@ -99,6 +100,36 @@ def player_my_checkin(
 ) -> dict:
     return checkin_service.get_player_status(
         session, player_actor.merchant_id, player_actor.id
+    )
+
+
+@router.get("/player-portal/me/honor")
+def player_my_honor(
+    period: str = Query(default="season", max_length=16),
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return honors_service.get_player_status(
+        session, player_actor.merchant_id, player_actor.id, period=period
+    )
+
+
+@router.get("/player-portal/honors")
+def player_honors(
+    period: str = Query(default="season", max_length=16),
+    sort: str = Query(default="score", max_length=16),
+    tier: str = Query(default="", max_length=16),
+    q: str = Query(default="", max_length=64),
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return honors_service.get_portal_board(
+        session,
+        player_actor.merchant_id,
+        period=period,
+        sort_by=sort,
+        tier=tier,
+        q=q,
     )
 
 

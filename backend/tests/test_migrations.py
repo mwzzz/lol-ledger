@@ -327,6 +327,15 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"(deleted_at\s+TEXT),\s*\n(\s*\))", r"\1\n\2", statement
             )
+        if version < 40 and "honor_configs" in statement:
+            continue
+        if version < 41 and "CREATE TABLE IF NOT EXISTS users" in statement:
+            statement = re.sub(
+                r"^\s*deleted_at[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+            statement = re.sub(
+                r"(updated_at\s+TEXT\s+NOT NULL),\s*\n(\s*\))", r"\1\n\2", statement
+            )
         if version < 28 and "CREATE TABLE IF NOT EXISTS players" in statement:
             statement = re.sub(
                 r"^\s*account_updated_(by|at)[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -2383,6 +2392,86 @@ def test_upgrade_v38_to_v39_adds_player_purged_at(tmp_path) -> None:
         assert len(list((tmp_path / "backups").glob("pre-v39-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v39-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v39_to_v40_adds_honor_configs(tmp_path) -> None:
+    """v39 → v40：新增 honor_configs 表，幂等且保留既有数据。"""
+    path = tmp_path / "v39.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(39)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 39")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "honor_configs")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v40-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v40-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_upgrade_v40_to_v41_adds_user_deleted_at(tmp_path) -> None:
+    """v40 → v41：users 新增可空列 deleted_at，幂等且保留既有数据。"""
+    path = tmp_path / "v40.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(40)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'old_staff', 'h', '老店员', 'staff', 0, 0, 0, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 40")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            assert "deleted_at" in cols
+            row = conn.execute(
+                "SELECT username, deleted_at FROM users WHERE id = 1"
+            ).fetchone()
+            assert row == ("old_staff", None)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v41-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v41-*.db"))) == 1
     finally:
         dbmod.dispose()
 

@@ -7,7 +7,7 @@ import threading
 import time
 from collections import deque
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
@@ -65,9 +65,14 @@ def active_merchant(session: Session, merchant_id: int) -> Merchant:
 
 
 def get_user_in_merchant(session: Session, user_id: int, merchant_id: int) -> User:
-    """按 id + 商家取账号。别家的账号、开发者账号一律当作不存在。"""
+    """按 id + 商家取账号。别家的账号、开发者账号、已删除账号一律当作不存在。"""
     user = session.get(User, user_id)
-    if user is None or user.merchant_id != merchant_id or user.is_superadmin:
+    if (
+        user is None
+        or user.merchant_id != merchant_id
+        or user.is_superadmin
+        or user.deleted_at is not None
+    ):
         raise NotFoundError("找不到这个账号")
     return user
 
@@ -79,7 +84,7 @@ def authenticate(session: Session, username: str, password: str, ip: str = "") -
     if user is None or not verify_password(password, user.password_hash):
         _note_failure(name)
         raise AuthError("用户名或密码错误")
-    if not user.is_active:
+    if not user.is_active or user.deleted_at is not None:
         raise AuthError("账号已停用")
 
     merchant = session.get(Merchant, user.merchant_id)
@@ -147,11 +152,15 @@ def user_row(
 
 
 def list_users(session: Session, merchant_id: int) -> list[User]:
-    """本店账号。开发者账号不出现在任何门店的账号列表里。"""
+    """本店未删除账号。开发者账号不出现在任何门店的账号列表里。"""
     return list(
         session.scalars(
             select(User)
-            .where(User.merchant_id == merchant_id, User.is_superadmin.is_(False))
+            .where(
+                User.merchant_id == merchant_id,
+                User.is_superadmin.is_(False),
+                User.deleted_at.is_(None),
+            )
             .order_by(User.is_active.desc(), User.id.asc())
         )
     )
@@ -278,6 +287,85 @@ def update_user(
         ip=ip,
     )
     return user
+
+
+def _user_has_references(session: Session, user_id: int) -> bool:
+    """动态扫描所有引用 users(id) 的外键列，判断是否能安全物理删除。"""
+    tables = [
+        row[0]
+        for row in session.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        ).all()
+    ]
+    for table in tables:
+        safe_table = table.replace('"', '""')
+        fks = session.execute(text(f'PRAGMA foreign_key_list("{safe_table}")')).all()
+        for fk in fks:
+            # fk: (id, seq, table, from, to, on_update, on_delete, match)
+            if fk[2] == "users":
+                safe_col = str(fk[3]).replace('"', '""')
+                found = session.execute(
+                    text(f'SELECT 1 FROM "{safe_table}" WHERE "{safe_col}" = :uid LIMIT 1'),
+                    {"uid": user_id},
+                ).first()
+                if found is not None:
+                    return True
+    return False
+
+
+def delete_user(
+    session: Session,
+    actor: Actor,
+    user_id: int,
+    ip: str = "",
+) -> dict:
+    """删除已停用账号：无历史引用则物理删除，有历史引用则软删除归档隐藏并保留历史记录。"""
+    if not actor.is_admin:
+        raise ForbiddenError("只有管理员可以删除账号")
+    user = get_user_in_merchant(session, user_id, actor.merchant_id)
+    if user.id == actor.id:
+        raise AppError("不能删除自己")
+    if user.is_active:
+        raise AppError("请先停用该账号后再删除")
+    if custody.is_holder(session, user.merchant_id, user.id):
+        raise AppError("该账号正在保管现金，先完成交班再删除")
+
+    uid = int(user.id)
+    uname = user.username
+    has_refs = _user_has_references(session, uid)
+
+    if not has_refs:
+        write_audit(
+            session,
+            merchant_id=actor.merchant_id,
+            user_id=actor.id,
+            action="delete_user",
+            target_type="user",
+            target_id=uid,
+            detail=f"彻底删除已停用账号 {uname}（无历史记录）",
+            ip=ip,
+        )
+        session.delete(user)
+        session.flush()
+        return {"id": uid, "username": uname, "mode": "deleted"}
+
+    stamp = now_text()
+    user.is_active = False
+    user.deleted_at = stamp
+    user.salary_quick_token = None
+    user.updated_at = stamp
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="delete_user",
+        target_type="user",
+        target_id=uid,
+        detail=f"归档删除已停用账号 {uname}（保留历史流水与操作人记录）",
+        ip=ip,
+    )
+    return {"id": uid, "username": uname, "mode": "archived"}
 
 
 def reset_password(

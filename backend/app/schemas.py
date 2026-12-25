@@ -391,3 +391,23 @@ class PlayerGroupCreateIn(BaseModel):
 class PlayerGroupUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=20)
     player_ids: list[int] | None = None
+
+
+# ---------------- 荣誉榜 ----------------
+
+
+class HonorConfigUpdateIn(BaseModel):
+    enabled: bool | None = None
+    public_enabled: bool | None = None
+    score_name: str | None = Field(default=None, max_length=16)
+    base_score: int | None = Field(default=None, ge=-10000, le=100000)
+    win_delta: int | None = Field(default=None, ge=1, le=500)
+    loss_delta: int | None = Field(default=None, ge=0, le=500)
+    floor_enabled: bool | None = None
+    min_score: int | None = Field(default=None, ge=-10000, le=100000)
+    min_games: int | None = Field(default=None, ge=1, le=100)
+    unicorn_min: int | None = Field(default=None, ge=-10000, le=100000)
+    top_min: int | None = Field(default=None, ge=-10000, le=100000)
+    middle_min: int | None = Field(default=None, ge=-10000, le=100000)
+    low_min: int | None = Field(default=None, ge=-10000, le=100000)
+    season_start_date: str | None = Field(default=None, max_length=16)

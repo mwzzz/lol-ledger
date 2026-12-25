@@ -44,6 +44,8 @@ v34 默认发薪方式改为微信转账，并支持微信免登快捷发薪链�
 v35 默认发薪方式回调为加押金：users.salary_pay_method 默认改回 'deposit'，将未绑定押金账户且当前为 'wechat' 的存量账号回调为 'deposit'（已绑定账户保持不变）。仅更新默认值与回填，非破坏。
 v38 引入按账号独立的玩家自定义分组表：player_groups / player_group_members。
 v39 玩家库回收站支持彻底移出：players 新增可空列 purged_at，用于有历史账本外键的已删除玩家从回收站隐藏且不可恢复，同时保护历史账本与对账完整。仅加列、非破坏。
+v40 引入荣誉榜配置表 honor_configs：每商家一行，支持开关、官网公开开关、自定义分数名、固定加减分参数、定级场次、5 档马匹阈值与赛季起算日；积分与胜负由现有 sessions/session_players 动态重算。仅加表、非破坏。
+v41 支持删除已停用账号：users 新增可空列 deleted_at，用于有历史外键引用的已停用账号从账号管理列表归档隐藏（零引用账号可直接物理删除），完整保留历史流水与操作人名称。仅加列、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -79,7 +81,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 41
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -722,6 +724,31 @@ WORKBENCH_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 荣誉榜（v40）：按商家存储配置；胜负与排位分由有效清包场次动态回放重算
+HONOR_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS honor_configs (
+        merchant_id       INTEGER PRIMARY KEY REFERENCES merchants(id),
+        enabled           INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        public_enabled    INTEGER NOT NULL DEFAULT 0 CHECK (public_enabled IN (0, 1)),
+        score_name        TEXT    NOT NULL DEFAULT '',
+        base_score        INTEGER NOT NULL DEFAULT 1000,
+        win_delta         INTEGER NOT NULL DEFAULT 25 CHECK (win_delta > 0),
+        loss_delta        INTEGER NOT NULL DEFAULT 20 CHECK (loss_delta >= 0),
+        floor_enabled     INTEGER NOT NULL DEFAULT 1 CHECK (floor_enabled IN (0, 1)),
+        min_score         INTEGER NOT NULL DEFAULT 0,
+        min_games         INTEGER NOT NULL DEFAULT 5 CHECK (min_games >= 1),
+        unicorn_min       INTEGER NOT NULL DEFAULT 1250,
+        top_min           INTEGER NOT NULL DEFAULT 1100,
+        middle_min        INTEGER NOT NULL DEFAULT 950,
+        low_min           INTEGER NOT NULL DEFAULT 850,
+        season_start_date TEXT    NOT NULL DEFAULT '',
+        updated_by        INTEGER REFERENCES users(id),
+        updated_at        TEXT    NOT NULL DEFAULT ''
+    )
+    """,
+)
+
 TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS merchants (
@@ -757,7 +784,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         password_changed_at TEXT    NOT NULL,
         last_login_at       TEXT,
         created_at          TEXT    NOT NULL,
-        updated_at          TEXT    NOT NULL
+        updated_at          TEXT    NOT NULL,
+        deleted_at          TEXT
     )
     """,
     """
@@ -889,6 +917,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *PLAYER_PORTAL_STATEMENTS,
     *CHECKIN_STATEMENTS,
     *WORKBENCH_STATEMENTS,
+    *HONOR_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -2814,6 +2843,48 @@ def _upgrade_v38_to_v39(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v39_to_v40(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v39 → v40：新增荣誉榜配置表 honor_configs，非破坏。"""
+    backup = _backup(conn, db_path, "pre-v40")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for statement in HONOR_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 40")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v39 → v40 迁移完成：honor_configs 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _upgrade_v40_to_v41(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v40 → v41：users 新增可空列 deleted_at（已停用账号归档隐藏），非破坏。"""
+    backup = _backup(conn, db_path, "pre-v41")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "users", "deleted_at"):
+            conn.execute("ALTER TABLE users ADD COLUMN deleted_at TEXT")
+        conn.execute("PRAGMA user_version = 41")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v40 → v41 迁移完成：users.deleted_at 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2902,6 +2973,10 @@ def ensure_schema() -> None:
             _upgrade_v37_to_v38(conn, path)
         if version < 39:
             _upgrade_v38_to_v39(conn, path)
+        if version < 40:
+            _upgrade_v39_to_v40(conn, path)
+        if version < 41:
+            _upgrade_v40_to_v41(conn, path)
     finally:
         conn.close()
 

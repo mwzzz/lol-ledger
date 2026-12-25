@@ -3,14 +3,19 @@
     <SideRail />
     <div class="pos-body">
       <PosHeader />
-      <main class="pos-main" :class="{ 'has-fab-dock': !auth.isSuperadmin }">
+      <main class="pos-main" :class="{ 'has-fab-dock': !auth.isSuperadmin && !fabDockHidden }">
         <router-view />
       </main>
     </div>
     <BottomNav />
 
     <!-- 桌面端右下角悬浮快捷操作（开一局 / 一键清包） -->
-    <div v-if="!auth.isSuperadmin" class="fab-dock desktop-only" role="group" aria-label="快捷操作">
+    <div
+      v-if="!auth.isSuperadmin && !fabDockHidden"
+      class="fab-dock desktop-only"
+      role="group"
+      aria-label="快捷操作"
+    >
       <button
         type="button"
         class="fab-btn fab-open"
@@ -33,6 +38,15 @@
       >
         <el-icon class="fab-icon"><MagicStick /></el-icon>
         <span>一键清包</span>
+      </button>
+      <button
+        type="button"
+        class="fab-close"
+        title="暂时关闭（刷新页面或重新登录后恢复显示）"
+        aria-label="关闭快捷操作悬浮栏"
+        @click="fabDockHidden = true"
+      >
+        <el-icon><Close /></el-icon>
       </button>
     </div>
 
@@ -109,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import { MagicStick, VideoPlay } from '@element-plus/icons-vue'
+import { Close, MagicStick, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -131,6 +145,7 @@ const app = useAppStore()
 const auth = useAuthStore()
 
 const savingPwd = ref(false)
+const fabDockHidden = ref(false)
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const globalActiveTable = ref<WorkbenchTable | null>(null)
 
@@ -284,6 +299,7 @@ watch(
 watch(
   () => auth.user?.id,
   () => {
+    fabDockHidden.value = false
     if (!auth.isSuperadmin && auth.user) {
       app.loadUserShortcuts()
       void app.refreshMyShift()
@@ -396,6 +412,40 @@ watch(
 
 .fab-settle-warn:hover {
   filter: brightness(1.05);
+}
+
+.fab-close {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-bg-panel);
+  color: var(--app-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.78;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.fab-dock:hover .fab-close,
+.fab-close:hover,
+.fab-close:focus-visible {
+  opacity: 1;
+}
+
+.fab-close:hover {
+  color: #fff;
+  background: var(--el-color-danger, #f56c6c);
+  border-color: var(--el-color-danger, #f56c6c);
+  transform: scale(1.06);
 }
 
 @media (max-width: 768px) {

@@ -1,10 +1,14 @@
 import axios from 'axios'
 
 import type {
+  HonorBoardPayload,
+  HonorPeriod,
+  HonorSort,
   Paged,
   PlayerCheckinStatus,
   PlayerCommentItem,
   PlayerCommentsPayload,
+  PlayerHonorStatus,
   PlayerPortalLedgerItem,
   PlayerPortalLoginResult,
   PlayerPortalProfile,
@@ -82,6 +86,12 @@ export const playerPortalApi = {
       .then((res) => res.data as Blob),
   myCheckin: () =>
     playerHttp.get('/me/checkin').then((res) => res.data as PlayerCheckinStatus),
+  myHonor: (period: HonorPeriod = 'season') =>
+    playerHttp
+      .get('/me/honor', { params: { period } })
+      .then((res) => res.data as PlayerHonorStatus),
+  honors: (params: { period?: HonorPeriod; sort?: HonorSort; tier?: string; q?: string } = {}) =>
+    playerHttp.get('/honors', { params }).then((res) => res.data as HonorBoardPayload),
   wall: (q = '') =>
     playerHttp
       .get('/wall', { params: q ? { q } : {} })

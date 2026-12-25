@@ -81,3 +81,13 @@ def reset_password(
     user_service.reset_password(
         session, actor, user_id, payload.new_password, client_ip(request)
     )
+
+
+@router.delete("/{user_id}")
+def delete_user(
+    user_id: int,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return user_service.delete_user(session, actor, user_id, client_ip(request))

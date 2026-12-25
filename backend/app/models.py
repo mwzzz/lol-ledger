@@ -51,6 +51,7 @@ class User(Base):
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
+    deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     @property
     def is_admin(self) -> bool:
@@ -631,3 +632,31 @@ class PlayerGroupMember(Base):
         ForeignKey("players.id", ondelete="CASCADE")
     )
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class HonorConfig(Base):
+    """荣誉榜配置（每商家一行，胜负与积分由有效清包局动态计算）。"""
+
+    __tablename__ = "honor_configs"
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchants.id"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    public_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    score_name: Mapped[str] = mapped_column(String(32), default="")
+    base_score: Mapped[int] = mapped_column(Integer, default=1000)
+    win_delta: Mapped[int] = mapped_column(Integer, default=25)
+    loss_delta: Mapped[int] = mapped_column(Integer, default=20)
+    floor_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    min_score: Mapped[int] = mapped_column(Integer, default=0)
+    min_games: Mapped[int] = mapped_column(Integer, default=5)
+    unicorn_min: Mapped[int] = mapped_column(Integer, default=1250)
+    top_min: Mapped[int] = mapped_column(Integer, default=1100)
+    middle_min: Mapped[int] = mapped_column(Integer, default=950)
+    low_min: Mapped[int] = mapped_column(Integer, default=850)
+    season_start_date: Mapped[str] = mapped_column(String(16), default="")
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    updated_at: Mapped[str] = mapped_column(String(40), default="")

@@ -266,7 +266,11 @@ def list_users(session: Session, actor: Actor, merchant_id: int) -> list[User]:
     return list(
         session.scalars(
             select(User)
-            .where(User.merchant_id == merchant_id, User.is_superadmin.is_(False))
+            .where(
+                User.merchant_id == merchant_id,
+                User.is_superadmin.is_(False),
+                User.deleted_at.is_(None),
+            )
             .order_by(User.is_active.desc(), User.id.asc())
         )
     )

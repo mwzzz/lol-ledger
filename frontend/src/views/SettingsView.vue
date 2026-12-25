@@ -278,11 +278,19 @@
                 <span class="muted">{{ row.last_login_at ? formatShort(row.last_login_at) : '从未登录' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="240" align="right">
+            <el-table-column label="操作" width="290" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openRateDialog(row)">改分红</el-button>
                 <el-button link type="primary" @click="startEditName(row)">改显示名</el-button>
                 <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
+                <el-button
+                  v-if="!row.is_active && row.id !== auth.user?.id"
+                  link
+                  type="danger"
+                  @click="removeAccount(row)"
+                >
+                  删除
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -345,6 +353,15 @@
                 <el-button size="small" @click="openRateDialog(row)">改分红</el-button>
                 <el-button size="small" @click="startEditName(row)">改显示名</el-button>
                 <el-button size="small" @click="openReset(row)">重置密码</el-button>
+                <el-button
+                  v-if="!row.is_active && row.id !== auth.user?.id"
+                  size="small"
+                  type="danger"
+                  plain
+                  @click="removeAccount(row)"
+                >
+                  删除
+                </el-button>
               </div>
             </div>
             <div v-if="!accountLoading && !accounts.length" class="empty-hint">还没有账号</div>
@@ -850,6 +867,25 @@ async function toggleActive(row: AccountRow, value: boolean) {
   } finally {
     await loadAccounts()
   }
+}
+
+async function removeAccount(row: AccountRow) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除已停用账号「${row.display_name || row.username}（${row.username}）」？无历史记录将彻底删除；有历史流水或场次的账号将归档隐藏（历史记录与操作人名称完整保留），且无法再登录。`,
+      '删除账号',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  const res = await accountApi.remove(row.id)
+  ElMessage.success(
+    res.mode === 'deleted'
+      ? `账号 ${row.username} 已彻底删除`
+      : `账号 ${row.username} 已归档隐藏（历史记录完整保留）`,
+  )
+  await loadAccounts()
 }
 
 function openReset(row: AccountRow) {

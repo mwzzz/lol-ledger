@@ -235,3 +235,61 @@ def test_disabled_accounts_sorted_after_active(
             headers=superadmin_headers,
         ).json()
     ] == expected_re_enabled
+
+
+def test_delete_inactive_user_physical_and_archive(
+    client, admin_headers, staff_headers, admin, staff
+) -> None:
+    # 店员不可删除账号
+    assert client.delete(f"/api/v1/users/{staff['id']}", headers=staff_headers).status_code == 403
+    # 不能删自己
+    assert client.delete(f"/api/v1/users/{admin['id']}", headers=admin_headers).status_code == 400
+    # 启用中的账号不能删，必须先停用
+    assert client.delete(f"/api/v1/users/{staff['id']}", headers=admin_headers).status_code == 400
+
+    # 1) 零历史引用账号：物理删除
+    fresh = client.post(
+        "/api/v1/users",
+        json={"username": "temp_idle", "password": DEFAULT_PASSWORD, "display_name": "闲置号", "role": "staff"},
+        headers=admin_headers,
+    )
+    assert fresh.status_code == 201
+    fresh_id = fresh.json()["id"]
+    assert (
+        client.patch(f"/api/v1/users/{fresh_id}", json={"is_active": False}, headers=admin_headers).status_code
+        == 200
+    )
+    del_res = client.delete(f"/api/v1/users/{fresh_id}", headers=admin_headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["mode"] == "deleted"
+    assert fresh_id not in [u["id"] for u in client.get("/api/v1/users", headers=admin_headers).json()]
+
+    # 2) 有历史业务引用的账号：归档隐藏并保留历史记录
+    from tests.test_players import new_player
+
+    p = new_player(client, staff_headers, "历史关联玩家")
+    assert (
+        client.patch(
+            f"/api/v1/users/{staff['id']}", json={"is_active": False}, headers=admin_headers
+        ).status_code
+        == 200
+    )
+    arch_res = client.delete(f"/api/v1/users/{staff['id']}", headers=admin_headers)
+    assert arch_res.status_code == 200
+    assert arch_res.json()["mode"] == "archived"
+
+    # 不再出现在账号管理列表，也不能再登录或重复删除
+    assert staff["id"] not in [u["id"] for u in client.get("/api/v1/users", headers=admin_headers).json()]
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"username": staff["username"], "password": DEFAULT_PASSWORD},
+        ).status_code
+        == 401
+    )
+    assert client.delete(f"/api/v1/users/{staff['id']}", headers=admin_headers).status_code == 404
+
+    # 历史玩家创建人仍正常显示原操作人姓名
+    player_row = client.get(f"/api/v1/players/{p['id']}", headers=admin_headers).json()
+    assert player_row["creator"]["id"] == staff["id"]
+    assert player_row["creator"]["display_name"]

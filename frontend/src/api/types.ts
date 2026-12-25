@@ -986,3 +986,100 @@ export interface PlayerGroup {
   created_at: string
   updated_at: string
 }
+
+// ---------------- 荣誉榜（v40） ----------------
+
+export type HonorTierKey = 'unicorn' | 'top' | 'middle' | 'low' | 'niuma' | 'unranked'
+export type HonorPeriod = 'season' | 'all' | 'month' | 'week' | '30d' | 'custom'
+export type HonorSort = 'score' | 'net_wins' | 'win_rate'
+
+export interface HonorTierMeta {
+  key: HonorTierKey
+  label: string
+  icon: string
+  color: string
+  min_score: number | null
+  max_score: number | null
+  range_text: string
+}
+
+export interface HonorConfig {
+  enabled: boolean
+  public_enabled: boolean
+  score_name: string
+  score_name_custom?: string
+  base_score: number
+  win_delta: number
+  loss_delta: number
+  floor_enabled: boolean
+  min_score: number
+  min_games: number
+  unicorn_min?: number
+  top_min?: number
+  middle_min?: number
+  low_min?: number
+  season_start_date: string
+  updated_by?: UserBrief | null
+  updated_at?: string | null
+}
+
+export interface HonorRow {
+  rank: number | null
+  player_id?: number
+  game_id: string
+  score: number
+  wins: number
+  losses: number
+  games: number
+  net_wins: number
+  win_rate: number
+  is_ranked: boolean
+  min_games: number
+  tier: HonorTierKey
+  tier_label: string
+  tier_icon: string
+  tier_color: string
+  provisional_tier: Exclude<HonorTierKey, 'unranked'>
+  provisional_tier_label: string
+  provisional_tier_icon: string
+  current_streak: number
+  max_win_streak: number
+  last_played_at: string
+}
+
+export interface HonorBoardPayload {
+  enabled?: boolean
+  public_enabled?: boolean
+  merchant_name: string
+  score_name?: string
+  config: HonorConfig
+  period?: HonorPeriod
+  period_label?: string
+  date_from?: string | null
+  date_to?: string | null
+  sort?: HonorSort
+  total_sessions: number
+  total_ranked: number
+  total_unranked: number
+  total_players: number
+  tier_counts: Record<HonorTierKey, number>
+  tiers: HonorTierMeta[]
+  items: HonorRow[]
+  unranked_items: HonorRow[]
+}
+
+export interface PlayerHonorStatus {
+  enabled: boolean
+  merchant_name: string
+  score_name: string
+  period?: HonorPeriod
+  period_label?: string
+  has_record: boolean
+  entry: HonorRow | null
+  total_ranked: number
+  min_games: number
+  base_score?: number
+  win_delta?: number
+  loss_delta?: number
+  season_start_date: string
+}

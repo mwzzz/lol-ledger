@@ -2,83 +2,85 @@
   <div class="page">
     <div class="page-head">
       <span class="page-title">小工具</span>
-      <span class="page-sub">日常用得到的小功能，会陆续增加。</span>
+      <span class="page-sub">
+        {{ sorting ? '拖动卡片调整顺序，或使用箭头微调，自动保存。' : '日常用得到的小功能，会陆续增加。' }}
+      </span>
+      <div class="spacer"></div>
+      <template v-if="sorting">
+        <el-button size="small" @click="resetOrder">恢复默认</el-button>
+        <el-button size="small" type="primary" @click="sorting = false">完成</el-button>
+      </template>
+      <el-button v-else size="small" @click="sorting = true">调整排序</el-button>
     </div>
 
-    <div class="tool-grid">
-      <button class="tool-card" type="button" @click="router.push({ name: 'queue' })">
-        <div class="tool-icon queue">
-          <el-icon><Tickets /></el-icon>
+    <div class="tool-grid" :class="{ 'is-sorting': sorting }">
+      <div
+        v-for="(tool, idx) in orderedTools"
+        :key="tool.id"
+        class="tool-card"
+        :class="{
+          'is-draggable': sorting,
+          'is-dragging': draggingId === tool.id,
+          'is-drag-over': sorting && dragOverId === tool.id && draggingId !== tool.id,
+        }"
+        :draggable="sorting"
+        :role="sorting ? undefined : 'button'"
+        :tabindex="sorting ? undefined : 0"
+        @click="onCardClick(tool)"
+        @keydown.enter="onCardClick(tool)"
+        @dragstart="onDragStart($event, tool.id)"
+        @dragover.prevent="onDragOver(tool.id)"
+        @dragleave="onDragLeave(tool.id)"
+        @drop.prevent="onDrop(tool.id)"
+        @dragend="onDragEnd"
+      >
+        <div class="tool-icon" :class="tool.iconClass">
+          <img
+            v-if="tool.iconImg"
+            :src="tool.iconImg"
+            :alt="tool.title"
+            class="tool-icon-img"
+            draggable="false"
+          />
+          <el-icon v-else><component :is="tool.iconComp" /></el-icon>
         </div>
         <div class="tool-body">
           <div class="tool-title">
-            排队登记
+            {{ tool.title }}
             <span class="tool-badge">已上线</span>
           </div>
-          <p class="tool-desc">
-            登记等位的玩家、叫号上机，一键生成排队阵容图发到群里。
-          </p>
+          <p class="tool-desc">{{ tool.desc }}</p>
         </div>
-        <el-icon class="tool-go"><ArrowRight /></el-icon>
-      </button>
 
-      <button class="tool-card" type="button" @click="router.push({ name: 'name-lists' })">
-        <div class="tool-icon names">
-          <el-icon><Notebook /></el-icon>
+        <div v-if="sorting" class="sort-controls" @click.stop>
+          <el-button
+            circle
+            size="small"
+            :disabled="idx === 0"
+            title="前移"
+            aria-label="前移"
+            @click="moveTool(idx, -1)"
+          >
+            <el-icon><ArrowUp /></el-icon>
+          </el-button>
+          <el-button
+            circle
+            size="small"
+            :disabled="idx === orderedTools.length - 1"
+            title="后移"
+            aria-label="后移"
+            @click="moveTool(idx, 1)"
+          >
+            <el-icon><ArrowDown /></el-icon>
+          </el-button>
+          <span class="drag-handle" title="按住拖动">
+            <el-icon><Rank /></el-icon>
+          </span>
         </div>
-        <div class="tool-body">
-          <div class="tool-title">
-            常用名单
-            <span class="tool-badge">已上线</span>
-          </div>
-          <p class="tool-desc">打手、免茶水、免押金这类名单，随时查、随时改。</p>
-        </div>
-        <el-icon class="tool-go"><ArrowRight /></el-icon>
-      </button>
+        <el-icon v-else class="tool-go"><ArrowRight /></el-icon>
+      </div>
 
-      <button class="tool-card" type="button" @click="router.push({ name: 'roster' })">
-        <div class="tool-icon roster">
-          <el-icon><Trophy /></el-icon>
-        </div>
-        <div class="tool-body">
-          <div class="tool-title">
-            报名名单
-            <span class="tool-badge">已上线</span>
-          </div>
-          <p class="tool-desc">比赛 / 活动报名表，支持段位高亮、自定义列（如积分）、排序与导出。</p>
-        </div>
-        <el-icon class="tool-go"><ArrowRight /></el-icon>
-      </button>
-
-      <button class="tool-card" type="button" @click="router.push({ name: 'player-wall' })">
-        <div class="tool-icon wall">
-          <el-icon><ChatDotRound /></el-icon>
-        </div>
-        <div class="tool-body">
-          <div class="tool-title">
-            玩家墙
-            <span class="tool-badge">已上线</span>
-          </div>
-          <p class="tool-desc">全员 ID 热度墙与评论区，按评论数颜色由深到浅；管理员可看匿名真实作者并删评。</p>
-        </div>
-        <el-icon class="tool-go"><ArrowRight /></el-icon>
-      </button>
-
-      <button class="tool-card" type="button" @click="router.push({ name: 'checkin' })">
-        <div class="tool-icon checkin">
-          <el-icon><Calendar /></el-icon>
-        </div>
-        <div class="tool-body">
-          <div class="tool-title">
-            频道签到
-            <span class="tool-badge">已上线</span>
-          </div>
-          <p class="tool-desc">连续打卡 10 天送 28 / 20 天送 38，循环累计，达标自动加押金并记频道支出。</p>
-        </div>
-        <el-icon class="tool-go"><ArrowRight /></el-icon>
-      </button>
-
-      <div class="tool-card ghost">
+      <div v-if="!sorting" class="tool-card ghost">
         <div class="tool-icon"><el-icon><Plus /></el-icon></div>
         <div class="tool-body">
           <div class="tool-title">更多工具</div>
@@ -90,10 +92,210 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowRight, Calendar, ChatDotRound, Notebook, Plus, Tickets, Trophy } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Calendar,
+  ChatDotRound,
+  Notebook,
+  Plus,
+  Rank,
+  Tickets,
+  Trophy,
+} from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { computed, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useAuthStore } from '@/stores/auth'
+
+interface ToolDef {
+  id: string
+  routeName: string
+  title: string
+  desc: string
+  iconClass: string
+  iconComp?: Component
+  iconImg?: string
+}
+
+const DEFAULT_TOOLS: ToolDef[] = [
+  {
+    id: 'queue',
+    routeName: 'queue',
+    title: '排队登记',
+    desc: '登记等位的玩家、叫号上机，一键生成排队阵容图发到群里。',
+    iconClass: 'queue',
+    iconComp: Tickets,
+  },
+  {
+    id: 'name-lists',
+    routeName: 'name-lists',
+    title: '常用名单',
+    desc: '打手、免茶水、免押金这类名单，随时查、随时改。',
+    iconClass: 'names',
+    iconComp: Notebook,
+  },
+  {
+    id: 'roster',
+    routeName: 'roster',
+    title: '报名名单',
+    desc: '比赛 / 活动报名表，支持段位高亮、自定义列（如积分）、排序与导出。',
+    iconClass: 'roster',
+    iconComp: Trophy,
+  },
+  {
+    id: 'player-wall',
+    routeName: 'player-wall',
+    title: '玩家墙',
+    desc: '全员 ID 热度墙与评论区，按评论数颜色由深到浅；管理员可看匿名真实作者并删评。',
+    iconClass: 'wall',
+    iconComp: ChatDotRound,
+  },
+  {
+    id: 'checkin',
+    routeName: 'checkin',
+    title: '频道签到',
+    desc: '连续打卡 10 天送 28 / 20 天送 38，循环累计，达标自动加押金并记频道支出。',
+    iconClass: 'checkin',
+    iconComp: Calendar,
+  },
+  {
+    id: 'honors',
+    routeName: 'honors',
+    title: '荣誉榜',
+    desc: '清包胜负排位榜，自定义积分名与 5 档马匹徽章，支持赛季、群播报与官网公开。',
+    iconClass: 'honors',
+    iconImg: '/horse-icons/unicorn.png',
+  },
+]
+
 const router = useRouter()
+const auth = useAuthStore()
+
+const sorting = ref(false)
+const draggingId = ref<string | null>(null)
+const dragOverId = ref<string | null>(null)
+const orderIds = ref<string[]>(DEFAULT_TOOLS.map((t) => t.id))
+
+function storageKey(): string {
+  return `lol_tools_order_${auth.user?.username || 'default'}`
+}
+
+function normalizeOrder(raw: unknown): string[] {
+  const valid = new Set(DEFAULT_TOOLS.map((t) => t.id))
+  const seen = new Set<string>()
+  const next: string[] = []
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && valid.has(item) && !seen.has(item)) {
+        seen.add(item)
+        next.push(item)
+      }
+    }
+  }
+  for (const t of DEFAULT_TOOLS) {
+    if (!seen.has(t.id)) next.push(t.id)
+  }
+  return next
+}
+
+function loadOrder() {
+  try {
+    const raw = localStorage.getItem(storageKey())
+    orderIds.value = raw ? normalizeOrder(JSON.parse(raw)) : DEFAULT_TOOLS.map((t) => t.id)
+  } catch {
+    orderIds.value = DEFAULT_TOOLS.map((t) => t.id)
+  }
+}
+
+function saveOrder() {
+  try {
+    localStorage.setItem(storageKey(), JSON.stringify(orderIds.value))
+  } catch {
+    // 忽略无痕模式或存储空间限制
+  }
+}
+
+const orderedTools = computed<ToolDef[]>(() => {
+  const byId = new Map(DEFAULT_TOOLS.map((t) => [t.id, t]))
+  return orderIds.value.map((id) => byId.get(id)).filter((t): t is ToolDef => Boolean(t))
+})
+
+function onCardClick(tool: ToolDef) {
+  if (sorting.value) return
+  void router.push({ name: tool.routeName })
+}
+
+function moveTool(idx: number, delta: -1 | 1) {
+  const target = idx + delta
+  if (target < 0 || target >= orderIds.value.length) return
+  const next = [...orderIds.value]
+  const [moved] = next.splice(idx, 1)
+  next.splice(target, 0, moved)
+  orderIds.value = next
+  saveOrder()
+}
+
+function onDragStart(e: DragEvent, id: string) {
+  if (!sorting.value) {
+    e.preventDefault()
+    return
+  }
+  draggingId.value = id
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', id)
+  }
+}
+
+function onDragOver(id: string) {
+  if (!sorting.value || !draggingId.value || draggingId.value === id) return
+  dragOverId.value = id
+}
+
+function onDragLeave(id: string) {
+  if (dragOverId.value === id) dragOverId.value = null
+}
+
+function onDrop(targetId: string) {
+  const fromId = draggingId.value
+  dragOverId.value = null
+  draggingId.value = null
+  if (!sorting.value || !fromId || fromId === targetId) return
+  const fromIdx = orderIds.value.indexOf(fromId)
+  const toIdx = orderIds.value.indexOf(targetId)
+  if (fromIdx === -1 || toIdx === -1) return
+  const next = [...orderIds.value]
+  const [moved] = next.splice(fromIdx, 1)
+  next.splice(toIdx, 0, moved)
+  orderIds.value = next
+  saveOrder()
+}
+
+function onDragEnd() {
+  draggingId.value = null
+  dragOverId.value = null
+}
+
+function resetOrder() {
+  orderIds.value = DEFAULT_TOOLS.map((t) => t.id)
+  try {
+    localStorage.removeItem(storageKey())
+  } catch {
+    // ignore
+  }
+  ElMessage.success('已恢复默认顺序')
+}
+
+watch(
+  () => auth.user?.username,
+  () => {
+    loadOrder()
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>
@@ -114,15 +316,37 @@ const router = useRouter()
   border: 1px solid var(--app-border);
   background: var(--app-bg-panel);
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
   font: inherit;
   color: inherit;
+  user-select: none;
 }
 
 .tool-card:hover {
   border-color: var(--el-color-primary);
   transform: translateY(-1px);
   box-shadow: var(--app-shadow);
+}
+
+.tool-card.is-draggable {
+  cursor: grab;
+  border-style: dashed;
+}
+
+.tool-card.is-draggable:active {
+  cursor: grabbing;
+}
+
+.tool-card.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.tool-card.is-drag-over {
+  border-color: var(--el-color-primary);
+  border-style: solid;
+  box-shadow: 0 0 0 2px var(--el-color-primary-light-7, rgba(64, 158, 255, 0.28));
+  transform: translateY(-2px);
 }
 
 .tool-card.ghost {
@@ -173,6 +397,18 @@ const router = useRouter()
   color: #db2777;
 }
 
+.tool-icon.honors {
+  background: rgba(168, 85, 247, 0.12);
+  padding: 2px;
+}
+
+.tool-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
 .tool-body {
   flex: 1;
   min-width: 0;
@@ -209,6 +445,23 @@ const router = useRouter()
 .tool-go {
   flex: none;
   color: var(--app-text-muted);
+}
+
+.sort-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--app-text-muted);
+  font-size: 16px;
 }
 
 @media (max-width: 768px) {

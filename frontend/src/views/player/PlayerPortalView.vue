@@ -20,6 +20,15 @@
             我的账单
           </button>
           <button
+            v-if="myHonor?.enabled"
+            type="button"
+            class="tab-btn"
+            :class="{ active: activeTab === 'honors' }"
+            @click="switchTab('honors')"
+          >
+            荣誉榜
+          </button>
+          <button
             type="button"
             class="tab-btn"
             :class="{ active: activeTab === 'wall' }"
@@ -65,6 +74,55 @@
               <b class="mono">{{ profile?.games_played ?? 0 }} 局</b>
             </div>
           </div>
+        </section>
+
+        <!-- 我的荣誉徽章卡片 -->
+        <section
+          v-if="myHonor?.enabled"
+          class="card-panel honor-hero-card"
+          @click="switchTab('honors')"
+        >
+          <template v-if="myHonor.has_record && myHonor.entry">
+            <img
+              :src="myHonor.entry.is_ranked ? myHonor.entry.tier_icon : myHonor.entry.provisional_tier_icon"
+              :alt="myHonor.entry.tier_label"
+              class="hh-badge"
+              :class="{ muted: !myHonor.entry.is_ranked }"
+            />
+            <div class="hh-body">
+              <div class="hh-top">
+                <span class="hh-tier" :style="{ color: myHonor.entry.is_ranked ? myHonor.entry.tier_color : '#5b7570' }">
+                  {{ myHonor.entry.tier_label }}
+                </span>
+                <span v-if="myHonor.entry.is_ranked" class="hh-rank mono">
+                  第 {{ myHonor.entry.rank }} 名 / {{ myHonor.total_ranked }} 人
+                </span>
+                <span v-else class="hh-rank mono">
+                  {{ myHonor.entry.games }}/{{ myHonor.entry.min_games }} 局定级
+                </span>
+              </div>
+              <div class="hh-score-line">
+                <b class="mono hh-score">{{ myHonor.entry.score }}</b>
+                <span class="hh-score-name">{{ myHonor.score_name }}</span>
+                <span class="hh-rec mono">
+                  {{ myHonor.entry.wins }}胜{{ myHonor.entry.losses }}负 · {{ myHonor.entry.win_rate.toFixed(1) }}%
+                </span>
+              </div>
+            </div>
+            <span class="hh-go">看榜单 ›</span>
+          </template>
+          <template v-else>
+            <img src="/horse-icons/middle-horse.png" alt="荣誉榜" class="hh-badge muted" />
+            <div class="hh-body">
+              <div class="hh-top">
+                <span class="panel-title">{{ myHonor.score_name }}荣誉榜</span>
+              </div>
+              <div class="checkin-tip">
+                参与清包对局满 {{ myHonor.min_games }} 局即可定级亮徽章，点此查看全店排行
+              </div>
+            </div>
+            <span class="hh-go">看榜单 ›</span>
+          </template>
         </section>
 
         <section v-if="checkin?.enabled" class="card-panel checkin-card">
@@ -219,7 +277,128 @@
         </section>
       </template>
 
-      <!-- Tab 2: 全员 ID 玩家墙 -->
+      <!-- Tab 2: 荣誉榜 -->
+      <template v-else-if="activeTab === 'honors'">
+        <section class="card-panel p-honor-panel">
+          <div class="panel-head">
+            <div>
+              <span class="panel-title">{{ honorBoard.score_name || myHonor?.score_name || '荣誉榜' }}</span>
+              <span class="muted small" style="margin-left: 8px">
+                {{ honorBoard.period_label || '全部历史' }} · {{ honorBoard.total_sessions }} 场
+              </span>
+            </div>
+            <el-button link size="small" :loading="honorLoading" @click="loadHonors">刷新</el-button>
+          </div>
+
+          <div class="p-honor-controls">
+            <div class="p-seg">
+              <button
+                v-for="opt in honorPeriodOptions"
+                :key="opt.value"
+                type="button"
+                class="p-seg-btn"
+                :class="{ active: honorPeriod === opt.value }"
+                @click="switchHonorPeriod(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <div class="p-seg">
+              <button
+                v-for="opt in honorSortOptions"
+                :key="opt.value"
+                type="button"
+                class="p-seg-btn"
+                :class="{ active: honorSort === opt.value }"
+                @click="switchHonorSort(opt.value)"
+              >
+                {{ opt.value === 'score' ? (honorBoard.score_name || '积分') : opt.label }}
+              </button>
+            </div>
+            <el-input
+              v-model="honorQuery"
+              placeholder="搜玩家 ID…"
+              clearable
+              size="small"
+              class="p-honor-search"
+              @input="onHonorSearchInput"
+              @clear="loadHonors"
+            />
+          </div>
+
+          <div class="p-tier-chips">
+            <button
+              type="button"
+              class="p-tier-btn"
+              :class="{ active: honorTier === '' }"
+              @click="selectHonorTier('')"
+            >
+              全部 {{ honorBoard.total_players }}
+            </button>
+            <button
+              v-for="t in honorBoard.tiers"
+              :key="t.key"
+              type="button"
+              class="p-tier-btn"
+              :class="{ active: honorTier === t.key }"
+              @click="selectHonorTier(t.key)"
+            >
+              <img :src="t.icon" :alt="t.label" class="p-tier-ico" />
+              {{ t.label }} {{ honorBoard.tier_counts[t.key] || 0 }}
+            </button>
+          </div>
+
+          <div v-loading="honorLoading" class="p-honor-list">
+            <div
+              v-for="item in honorBoard.items"
+              :key="item.game_id"
+              class="p-honor-row"
+              :class="{ 'is-me': item.game_id === profile?.game_id }"
+            >
+              <span class="p-rank mono" :class="item.rank && item.rank <= 3 ? `top-${item.rank}` : ''">
+                {{ item.rank }}
+              </span>
+              <img :src="item.tier_icon" :alt="item.tier_label" class="p-row-horse" />
+              <div class="p-row-mid">
+                <div class="p-row-name">
+                  <b>{{ item.game_id }}</b>
+                  <span v-if="item.game_id === profile?.game_id" class="me-tag">我</span>
+                </div>
+                <div class="p-row-meta mono">
+                  <span :style="{ color: item.tier_color }">{{ item.tier_label }}</span>
+                  · {{ item.wins }}胜{{ item.losses }}负（{{ item.win_rate.toFixed(1) }}%）
+                  <span v-if="item.current_streak >= 2" class="streak-win">· {{ item.current_streak }}连胜</span>
+                  <span v-else-if="item.current_streak <= -2" class="streak-loss">· {{ Math.abs(item.current_streak) }}连败</span>
+                </div>
+              </div>
+              <div class="p-row-right mono">
+                <b>{{ item.score }}</b>
+                <span :class="item.net_wins > 0 ? 'amt-in' : item.net_wins < 0 ? 'amt-out' : 'muted'">
+                  净{{ item.net_wins > 0 ? `+${item.net_wins}` : item.net_wins }}
+                </span>
+              </div>
+            </div>
+            <el-empty
+              v-if="!honorLoading && !honorBoard.items.length"
+              description="暂无正式上榜玩家"
+              :image-size="68"
+            />
+          </div>
+
+          <div v-if="honorBoard.unranked_items.length && !honorTier" class="p-unranked-wrap">
+            <div class="cr-title">定级中（{{ honorBoard.unranked_items.length }} 人 · 满 {{ honorBoard.config.min_games }} 局上榜）</div>
+            <div class="p-unranked-list">
+              <div v-for="u in honorBoard.unranked_items" :key="u.game_id" class="p-unranked-pill">
+                <img :src="u.provisional_tier_icon" :alt="u.provisional_tier_label" class="p-tier-ico" />
+                <span>{{ u.game_id }}</span>
+                <span class="mono muted">{{ u.games }}/{{ u.min_games }}局 · {{ u.score }}分</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </template>
+
+      <!-- Tab 3: 全员 ID 玩家墙 -->
       <template v-else>
         <section class="wall-bar">
           <el-input
@@ -434,9 +613,13 @@ import { useRoute, useRouter } from 'vue-router'
 import brandIcon from '@/assets/brand-icon.png'
 import { playerErrorMessage, playerPortalApi } from '@/api/playerPortal'
 import type {
+  HonorBoardPayload,
+  HonorPeriod,
+  HonorSort,
   PlayerCheckinStatus,
   PlayerCommentItem,
   PlayerCommentsPayload,
+  PlayerHonorStatus,
   PlayerPortalLedgerItem,
   PlayerWallItem,
   PlayerWallPayload,
@@ -452,9 +635,9 @@ const router = useRouter()
 const playerAuth = usePlayerAuthStore()
 
 const profile = computed(() => playerAuth.profile)
-const activeTab = ref<'account' | 'wall'>('account')
+const activeTab = ref<'account' | 'honors' | 'wall'>('account')
 
-// 账单 & 流水 & 频道签到
+// 账单 & 流水 & 频道签到 & 荣誉榜
 const accountLoading = ref(false)
 const ledgerLoading = ref(false)
 const ledgerItems = ref<PlayerPortalLedgerItem[]>([])
@@ -462,6 +645,48 @@ const ledgerTotal = ref(0)
 const ledgerPage = ref(1)
 const ledgerPageSize = 30
 const checkin = ref<PlayerCheckinStatus | null>(null)
+const myHonor = ref<PlayerHonorStatus | null>(null)
+const honorLoading = ref(false)
+const honorPeriod = ref<HonorPeriod>('season')
+const honorSort = ref<HonorSort>('score')
+const honorTier = ref('')
+const honorQuery = ref('')
+let honorSearchTimer: number | null = null
+const honorPeriodOptions: { value: HonorPeriod; label: string }[] = [
+  { value: 'season', label: '赛季' },
+  { value: 'all', label: '全部' },
+  { value: 'month', label: '本月' },
+  { value: 'week', label: '本周' },
+  { value: '30d', label: '近30天' },
+]
+const honorSortOptions: { value: HonorSort; label: string }[] = [
+  { value: 'score', label: '积分' },
+  { value: 'net_wins', label: '净胜' },
+  { value: 'win_rate', label: '胜率' },
+]
+const honorBoard = ref<HonorBoardPayload>({
+  merchant_name: '',
+  config: {
+    enabled: false,
+    public_enabled: false,
+    score_name: '极光分',
+    base_score: 1000,
+    win_delta: 25,
+    loss_delta: 20,
+    floor_enabled: true,
+    min_score: 0,
+    min_games: 5,
+    season_start_date: '',
+  },
+  total_sessions: 0,
+  total_ranked: 0,
+  total_unranked: 0,
+  total_players: 0,
+  tier_counts: { unicorn: 0, top: 0, middle: 0, low: 0, niuma: 0, unranked: 0 },
+  tiers: [],
+  items: [],
+  unranked_items: [],
+})
 const imageDialogOpen = ref(false)
 const imageSessionTitle = ref('')
 const imageLoading = ref(false)
@@ -571,8 +796,54 @@ async function loadCheckin() {
   }
 }
 
+async function loadMyHonor() {
+  try {
+    myHonor.value = await playerPortalApi.myHonor(honorPeriod.value)
+  } catch {
+    myHonor.value = null
+  }
+}
+
+async function loadHonors() {
+  honorLoading.value = true
+  try {
+    honorBoard.value = await playerPortalApi.honors({
+      period: honorPeriod.value,
+      sort: honorSort.value,
+      tier: honorTier.value || undefined,
+      q: honorQuery.value.trim() || undefined,
+    })
+  } catch (err) {
+    ElMessage.error(playerErrorMessage(err))
+  } finally {
+    honorLoading.value = false
+  }
+}
+
+function switchHonorPeriod(next: HonorPeriod) {
+  honorPeriod.value = next
+  void loadHonors()
+}
+
+function switchHonorSort(next: HonorSort) {
+  honorSort.value = next
+  void loadHonors()
+}
+
+function selectHonorTier(next: string) {
+  honorTier.value = next
+  void loadHonors()
+}
+
+function onHonorSearchInput() {
+  if (honorSearchTimer) window.clearTimeout(honorSearchTimer)
+  honorSearchTimer = window.setTimeout(() => {
+    void loadHonors()
+  }, 220)
+}
+
 async function loadAccountAndLedger() {
-  await Promise.all([loadAccount(), loadLedger(), loadCheckin()])
+  await Promise.all([loadAccount(), loadLedger(), loadCheckin(), loadMyHonor()])
 }
 
 async function loadWall() {
@@ -593,10 +864,13 @@ function onWallSearchInput() {
   }, 220)
 }
 
-function switchTab(next: 'account' | 'wall') {
+function switchTab(next: 'account' | 'honors' | 'wall') {
   activeTab.value = next
   if (next === 'wall' && !wallData.value.items.length) {
     void loadWall()
+  }
+  if (next === 'honors' && !honorBoard.value.items.length && !honorBoard.value.unranked_items.length) {
+    void loadHonors()
   }
 }
 
@@ -1365,9 +1639,306 @@ onUnmounted(() => {
   object-fit: contain;
 }
 
+.honor-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  background: linear-gradient(125deg, #ffffff 0%, #f6f3ff 100%);
+  border-color: #dfd6fb;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.honor-hero-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(109, 93, 252, 0.12);
+}
+
+.hh-badge {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  flex: none;
+}
+
+.hh-badge.muted {
+  opacity: 0.7;
+}
+
+.hh-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.hh-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hh-tier {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.hh-rank {
+  font-size: 12px;
+  color: #5b7570;
+}
+
+.hh-score-line {
+  margin-top: 2px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hh-score {
+  font-size: 22px;
+  color: #16302d;
+}
+
+.hh-score-name {
+  font-size: 12px;
+  color: #6b7f7b;
+}
+
+.hh-rec {
+  font-size: 12px;
+  color: #294c47;
+}
+
+.hh-go {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #6d28d9;
+}
+
+.p-honor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p-honor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.p-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: #edf4f2;
+  gap: 2px;
+}
+
+.p-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  color: #486460;
+  cursor: pointer;
+}
+
+.p-seg-btn.active {
+  background: #ffffff;
+  color: #0f766e;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(15, 118, 110, 0.14);
+}
+
+.p-honor-search {
+  width: 170px;
+  margin-left: auto;
+}
+
+.p-tier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.p-tier-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #dfeae7;
+  background: #f7faf9;
+  font: inherit;
+  font-size: 12px;
+  color: #2d4c47;
+  cursor: pointer;
+}
+
+.p-tier-btn.active {
+  border-color: #7c3aed;
+  background: #f3efff;
+  color: #5b21b6;
+  font-weight: 600;
+}
+
+.p-tier-ico {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.p-honor-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.p-honor-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 6px;
+  border-bottom: 1px solid #eef4f2;
+  border-radius: 8px;
+}
+
+.p-honor-row:last-child {
+  border-bottom: none;
+}
+
+.p-honor-row.is-me {
+  background: #f3efff;
+}
+
+.p-rank {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: #edf4f2;
+  flex: none;
+}
+
+.p-rank.top-1 {
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: #451a03;
+}
+
+.p-rank.top-2 {
+  background: linear-gradient(135deg, #e2e8f0, #94a3b8);
+  color: #0f172a;
+}
+
+.p-rank.top-3 {
+  background: linear-gradient(135deg, #fed7aa, #c2410c);
+  color: #ffffff;
+}
+
+.p-row-horse {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex: none;
+}
+
+.p-row-mid {
+  flex: 1;
+  min-width: 0;
+}
+
+.p-row-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.p-row-name b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.me-tag {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #7c3aed;
+  color: #fff;
+  font-weight: 600;
+}
+
+.p-row-meta {
+  font-size: 11.5px;
+  color: #6b7f7b;
+  margin-top: 2px;
+}
+
+.streak-win {
+  color: #0d8a5f;
+  font-weight: 600;
+}
+
+.streak-loss {
+  color: #d14343;
+  font-weight: 600;
+}
+
+.p-row-right {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex: none;
+}
+
+.p-row-right b {
+  font-size: 16px;
+}
+
+.p-row-right span {
+  font-size: 11.5px;
+}
+
+.p-unranked-wrap {
+  padding-top: 10px;
+  border-top: 1px dashed #dfeae7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p-unranked-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.p-unranked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f4f7f6;
+  font-size: 12px;
+}
+
 @media (max-width: 600px) {
-  .wall-search {
+  .wall-search,
+  .p-honor-search {
     width: 100%;
+    margin-left: 0;
   }
   .hero-amount {
     font-size: 26px;

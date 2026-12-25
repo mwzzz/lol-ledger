@@ -17,6 +17,10 @@ import type {
   CheckinOverviewPayload,
   CheckinRewardRow,
   DeletedPlayerRow,
+  HonorBoardPayload,
+  HonorConfig,
+  HonorPeriod,
+  HonorSort,
   LedgerEntryRow,
   MatchLookupDetailPayload,
   MatchLookupListPayload,
@@ -401,6 +405,10 @@ export const accountApi = {
     http.post('/users', payload).then((res) => res.data as AccountRow),
   update: (id: number, payload: Record<string, unknown>) =>
     http.patch(`/users/${id}`, payload).then((res) => res.data as AccountRow),
+  remove: (id: number) =>
+    http
+      .delete(`/users/${id}`)
+      .then((res) => res.data as { id: number; username: string; mode: 'deleted' | 'archived' }),
   resetPassword: (id: number, new_password: string) =>
     http.post(`/users/${id}/password`, { new_password }),
 }
@@ -665,4 +673,32 @@ export const checkinApi = {
     http
       .get('/checkin/rewards', { params })
       .then((res) => res.data as Paged<CheckinRewardRow>),
+}
+
+export const honorsApi = {
+  overview: (params: {
+    period?: HonorPeriod
+    date_from?: string
+    date_to?: string
+    sort?: HonorSort
+    tier?: string
+    q?: string
+  } = {}) =>
+    http.get('/honors/overview', { params }).then((res) => res.data as HonorBoardPayload),
+  updateConfig: (payload: {
+    enabled?: boolean
+    public_enabled?: boolean
+    score_name?: string
+    base_score?: number
+    win_delta?: number
+    loss_delta?: number
+    floor_enabled?: boolean
+    min_score?: number
+    min_games?: number
+    unicorn_min?: number
+    top_min?: number
+    middle_min?: number
+    low_min?: number
+    season_start_date?: string
+  }) => http.put('/honors/config', payload).then((res) => res.data as HonorConfig),
 }
