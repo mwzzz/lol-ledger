@@ -203,8 +203,8 @@ Authorization: Bearer <access_token>
 | GET | `/reconcile` | 对账，仅管理员；同时校验现金押金和赠金两条恒等式 |
 | GET | `/settings` | 读设置；管理员返回含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents`，店员仅返回基础门店与押金线设置（隐藏所有分红配置） |
 | PATCH | `/settings` | 改设置，仅管理员；含 `dividend_*`、`player_portal_enabled`、`settle_mode_enabled`、`settle_stake_cents`、`website_url` |
-| GET | `/settings/tools-order` | 读取当前登录账号的小工具卡片云端排序（店员/管理员各自独立） |
-| PUT | `/settings/tools-order` | 保存当前登录账号的小工具卡片云端排序 `{order: string[]}`（传空数组恢复默认） |
+| GET | `/settings/tools-order` | 读取当前商家的小工具卡片云端排序（同商家全员同步） |
+| PUT | `/settings/tools-order` | 保存当前商家的小工具卡片云端排序 `{order: string[]}`（传空数组恢复默认，同商家全员同步） |
 | GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例，非管理员仅返回本人一行、本人汇总与本人实际生效 `dividend_rate_percent`（隐藏其他人数据、默认/自定义标识与全店默认比例） |
 | GET | `/summary/account-maintenance` | 按操作人统计玩家段位位置（`account`）维护数量（v28） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |

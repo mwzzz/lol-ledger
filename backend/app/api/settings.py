@@ -51,7 +51,7 @@ def read_tools_order(
     actor: Actor = Depends(get_current_user),
     session: Session = Depends(get_read_db),
 ) -> dict:
-    return {"order": options.get_tools_order(session, actor.merchant_id, actor.id)}
+    return {"order": options.get_tools_order(session, actor.merchant_id)}
 
 
 @router.put("/tools-order")

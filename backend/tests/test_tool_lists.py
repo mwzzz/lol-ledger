@@ -170,7 +170,7 @@ def test_tools_order_cloud_sync(client, admin_headers, staff_headers, admin_b_he
     # 默认空列表
     assert client.get("/api/v1/settings/tools-order", headers=admin_headers).json() == {"order": []}
 
-    # 管理员与店员各自独立云端保存，自动去重
+    # 商家维度云端同步：同商家管理员保存后，店员读取为同一份顺序，自动去重
     saved_admin = client.put(
         "/api/v1/settings/tools-order",
         json={"order": ["honors", "checkin", "honors", "queue"]},
@@ -178,7 +178,11 @@ def test_tools_order_cloud_sync(client, admin_headers, staff_headers, admin_b_he
     )
     assert saved_admin.status_code == 200
     assert saved_admin.json() == {"order": ["honors", "checkin", "queue"]}
+    assert client.get("/api/v1/settings/tools-order", headers=staff_headers).json() == {
+        "order": ["honors", "checkin", "queue"]
+    }
 
+    # 店员调整也同步给同商家管理员
     saved_staff = client.put(
         "/api/v1/settings/tools-order",
         json={"order": ["player-wall", "roster"]},
@@ -186,14 +190,11 @@ def test_tools_order_cloud_sync(client, admin_headers, staff_headers, admin_b_he
     )
     assert saved_staff.status_code == 200
     assert saved_staff.json() == {"order": ["player-wall", "roster"]}
-
-    # 读取互不串扰（含跨商家）
     assert client.get("/api/v1/settings/tools-order", headers=admin_headers).json() == {
-        "order": ["honors", "checkin", "queue"]
-    }
-    assert client.get("/api/v1/settings/tools-order", headers=staff_headers).json() == {
         "order": ["player-wall", "roster"]
     }
+
+    # 跨商家严格隔离
     assert client.get("/api/v1/settings/tools-order", headers=admin_b_headers).json() == {
         "order": []
     }

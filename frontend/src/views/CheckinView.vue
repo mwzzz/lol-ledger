@@ -426,15 +426,12 @@ const broadcastText = computed(() => {
   const list = activeBroadcastRewards.value
   if (!list.length) return ''
   if (broadcastMode.value === 'all') {
-    const lines = [
-      '🎉【频道签到 · 全部发奖播报】🎉',
-      `截至目前共发放 ${list.length} 人次，累计奖励押金 ¥${formatYuanShort(allBroadcastTotalCents.value)}：`,
-      ...list.map(
+    return list
+      .map(
         (r) =>
-          `· ${dayLabel(r.achieved_on)}　${r.game_id}　连续${r.milestone_days}天　+¥${formatYuanShort(r.reward_cents)}`,
-      ),
-    ]
-    return lines.join('\n')
+          `🎉 恭喜【${r.game_id}】达成频道连续签到 ${r.milestone_days} 天，奖励押金 +¥${formatYuanShort(r.reward_cents)} 已自动到账！`,
+      )
+      .join('\n')
   }
   const lines = [
     `🎉【${dayLabel(broadcastDate.value)} · 频道签到发奖播报】🎉`,

@@ -359,14 +359,11 @@ def update(
 
 
 _TOOL_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+TOOLS_ORDER_KEY = "tools_order"
 
 
-def _tools_order_key(user_id: int) -> str:
-    return f"tools_order_u{int(user_id)}"
-
-
-def get_tools_order(session: Session, merchant_id: int, user_id: int) -> list[str]:
-    raw = get_text(session, merchant_id, _tools_order_key(user_id)).strip()
+def get_tools_order(session: Session, merchant_id: int) -> list[str]:
+    raw = get_text(session, merchant_id, TOOLS_ORDER_KEY).strip()
     if not raw:
         return []
     try:
@@ -401,7 +398,7 @@ def set_tools_order(
     set_text(
         session,
         actor.merchant_id,
-        _tools_order_key(actor.id),
+        TOOLS_ORDER_KEY,
         json.dumps(cleaned, ensure_ascii=False),
         actor.id,
     )

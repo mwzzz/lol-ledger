@@ -3,7 +3,7 @@
     <div class="page-head">
       <span class="page-title">小工具</span>
       <span class="page-sub">
-        {{ sorting ? '拖动卡片调整顺序，或使用箭头微调，自动同步到云端账号。' : '日常用得到的小功能，会陆续增加。' }}
+        {{ sorting ? '拖动卡片调整顺序，或使用箭头微调，保存后同商家全员云端同步。' : '日常用得到的小功能，会陆续增加。' }}
       </span>
       <div class="spacer"></div>
       <template v-if="sorting">
@@ -181,7 +181,7 @@ const dragOverId = ref<string | null>(null)
 const orderIds = ref<string[]>(DEFAULT_TOOLS.map((t) => t.id))
 
 function storageKey(): string {
-  return `lol_tools_order_${auth.user?.username || 'default'}`
+  return `lol_tools_order_m${auth.user?.merchant_id || 'default'}`
 }
 
 function normalizeOrder(raw: unknown): string[] {
@@ -330,11 +330,11 @@ async function resetOrder() {
       return
     }
   }
-  ElMessage.success('已恢复默认顺序（已同步云端）')
+  ElMessage.success('已恢复默认顺序（已同步至本商家云端）')
 }
 
 watch(
-  () => auth.user?.id,
+  () => auth.user?.merchant_id,
   () => {
     void loadOrder()
   },
