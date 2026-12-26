@@ -681,6 +681,26 @@ export const checkinApi = {
     http
       .get('/checkin/rewards', { params })
       .then((res) => res.data as Paged<CheckinRewardRow>),
+  manualCheckin: (payload: { player_id: number; checked_on?: string; note?: string }) =>
+    http.post('/checkin/manual', payload).then(
+      (res) =>
+        res.data as {
+          player_id: number
+          game_id: string
+          checked_on: string
+          note: string
+          current_streak: number
+          checked_in_today: boolean
+          granted_rewards: {
+            player_id: number
+            game_id: string
+            milestone_days: number
+            reward_cents: number
+            achieved_on: string
+            cycle_start_date: string
+          }[]
+        },
+    ),
 }
 
 export const honorsApi = {

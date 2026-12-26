@@ -9,9 +9,10 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
-from app.errors import AppError, ForbiddenError
+from app.errors import AppError, ForbiddenError, NotFoundError
 from app.models import (
     CheckinConfig,
+    CheckinManualDay,
     CheckinReward,
     GameSession,
     Merchant,
@@ -393,9 +394,9 @@ def _player_valid_days(
     *,
     start_date: str,
 ) -> list[str]:
-    """查询单个玩家在 start_date（含）之后的所有有效打卡自然日（升序去重）。"""
+    """查询单个玩家在 start_date（含）之后的所有有效打卡自然日（升序去重，合并对局与手动打卡）。"""
     day_expr = func.substr(GameSession.played_at, 1, 10)
-    rows = session.scalars(
+    session_days = session.scalars(
         select(day_expr)
         .join(SessionPlayer, SessionPlayer.session_id == GameSession.id)
         .where(
@@ -406,9 +407,123 @@ def _player_valid_days(
             day_expr >= start_date,
         )
         .distinct()
-        .order_by(day_expr.asc())
     )
-    return [str(d) for d in rows if d]
+    manual_days = session.scalars(
+        select(CheckinManualDay.checked_on).where(
+            CheckinManualDay.merchant_id == merchant_id,
+            CheckinManualDay.player_id == player_id,
+            CheckinManualDay.checked_on >= start_date,
+        )
+    )
+    all_days = {str(d) for d in session_days if d} | {str(d) for d in manual_days if d}
+    return sorted(all_days)
+
+
+def _evaluate_player_rewards(
+    session: Session,
+    merchant_id: int,
+    config: CheckinConfig,
+    reward_actor: Actor,
+    player: Player,
+    *,
+    trigger_session_id: int | None,
+    ip: str = "",
+) -> list[dict]:
+    """按玩家当前全部有效打卡日（对局+手动）评估并补发未发过的连续达标奖励。"""
+    enrolled_on = (player.checkin_enrolled_on or "").strip()
+    if len(enrolled_on) != 10:
+        return []
+    milestones = _load_milestones(config.milestones)
+    cycle_days = milestones[-1]["days"]
+    milestone_map = {m["days"]: m["reward_cents"] for m in milestones}
+    raw_pid = int(player.id)
+
+    days = _player_valid_days(session, merchant_id, raw_pid, start_date=enrolled_on)
+    timeline = compute_streak_timeline(days, cycle_days)
+    granted: list[dict] = []
+
+    for day_str, cycle_start, streak_day in timeline:
+        reward_cents = milestone_map.get(streak_day)
+        if reward_cents is None:
+            continue
+        already = session.scalar(
+            select(CheckinReward.id).where(
+                CheckinReward.merchant_id == merchant_id,
+                CheckinReward.player_id == raw_pid,
+                CheckinReward.cycle_start_date == cycle_start,
+                CheckinReward.milestone_days == streak_day,
+            )
+        )
+        if already is not None:
+            continue
+
+        yuan_text = _format_yuan(reward_cents)
+        ledger_note = f"频道签到连续{streak_day}天奖励"
+        dep_res = deposits.add_deposit(
+            session,
+            reward_actor,
+            raw_pid,
+            reward_cents,
+            ledger_note,
+            apply_campaign=False,
+        )
+        ledger_entry_id = int(dep_res["entry"]["id"])
+
+        cf_reason = f"频道签到连续{streak_day}天奖励 · {player.game_id}"
+        cf_res = channel_finance.create_entry(
+            session,
+            reward_actor,
+            kind="expense",
+            amount_cents=reward_cents,
+            occurred_on=day_str,
+            reason=cf_reason,
+            handler_name=player.game_id,
+            ip=ip,
+        )
+        channel_entry_id = int(cf_res["id"])
+
+        reward_row = CheckinReward(
+            merchant_id=merchant_id,
+            player_id=raw_pid,
+            cycle_start_date=cycle_start,
+            milestone_days=streak_day,
+            reward_cents=reward_cents,
+            achieved_on=day_str,
+            trigger_session_id=trigger_session_id,
+            ledger_entry_id=ledger_entry_id,
+            channel_entry_id=channel_entry_id,
+            operator_id=reward_actor.id,
+            created_at=now_text(),
+        )
+        session.add(reward_row)
+        session.flush()
+
+        write_audit(
+            session,
+            merchant_id=merchant_id,
+            user_id=reward_actor.id,
+            action="checkin_auto_reward",
+            target_type="player",
+            target_id=raw_pid,
+            detail=(
+                f"频道签到自动发奖：{player.game_id} 连续 {streak_day} 天"
+                f"（轮次 {cycle_start}），加押金 ¥{yuan_text} 并记频道支出"
+                + ("（由管理员手动打卡触发）" if trigger_session_id is None else "")
+            ),
+            ip=ip,
+        )
+        granted.append(
+            {
+                "player_id": raw_pid,
+                "game_id": player.game_id,
+                "milestone_days": streak_day,
+                "reward_cents": reward_cents,
+                "achieved_on": day_str,
+                "cycle_start_date": cycle_start,
+            }
+        )
+
+    return granted
 
 
 def process_session_checkins(
@@ -427,10 +542,6 @@ def process_session_checkins(
     played_day = (game_session.played_at or "")[:10]
     if len(played_day) != 10:
         return []
-
-    milestones = _load_milestones(config.milestones)
-    cycle_days = milestones[-1]["days"]
-    milestone_map = {m["days"]: m["reward_cents"] for m in milestones}
 
     charged_player_ids = list(
         session.scalars(
@@ -461,91 +572,120 @@ def process_session_checkins(
         if len(enrolled_on) != 10 or played_day < enrolled_on:
             continue
 
-        days = _player_valid_days(
-            session, merchant_id, raw_pid, start_date=enrolled_on
-        )
-        timeline = compute_streak_timeline(days, cycle_days)
-        for day_str, cycle_start, streak_day in timeline:
-            reward_cents = milestone_map.get(streak_day)
-            if reward_cents is None:
-                continue
-            already = session.scalar(
-                select(CheckinReward.id).where(
-                    CheckinReward.merchant_id == merchant_id,
-                    CheckinReward.player_id == raw_pid,
-                    CheckinReward.cycle_start_date == cycle_start,
-                    CheckinReward.milestone_days == streak_day,
-                )
-            )
-            if already is not None:
-                continue
-
-            yuan_text = _format_yuan(reward_cents)
-            ledger_note = f"频道签到连续{streak_day}天奖励"
-            dep_res = deposits.add_deposit(
+        granted.extend(
+            _evaluate_player_rewards(
                 session,
+                merchant_id,
+                config,
                 reward_actor,
-                raw_pid,
-                reward_cents,
-                ledger_note,
-                apply_campaign=False,
-            )
-            ledger_entry_id = int(dep_res["entry"]["id"])
-
-            cf_reason = f"频道签到连续{streak_day}天奖励 · {player.game_id}"
-            cf_res = channel_finance.create_entry(
-                session,
-                reward_actor,
-                kind="expense",
-                amount_cents=reward_cents,
-                occurred_on=day_str,
-                reason=cf_reason,
-                handler_name=player.game_id,
-                ip=ip,
-            )
-            channel_entry_id = int(cf_res["id"])
-
-            reward_row = CheckinReward(
-                merchant_id=merchant_id,
-                player_id=raw_pid,
-                cycle_start_date=cycle_start,
-                milestone_days=streak_day,
-                reward_cents=reward_cents,
-                achieved_on=day_str,
+                player,
                 trigger_session_id=int(game_session.id),
-                ledger_entry_id=ledger_entry_id,
-                channel_entry_id=channel_entry_id,
-                operator_id=reward_actor.id,
-                created_at=now_text(),
-            )
-            session.add(reward_row)
-            session.flush()
-
-            write_audit(
-                session,
-                merchant_id=merchant_id,
-                user_id=reward_actor.id,
-                action="checkin_auto_reward",
-                target_type="player",
-                target_id=raw_pid,
-                detail=(
-                    f"频道签到自动发奖：{player.game_id} 连续 {streak_day} 天"
-                    f"（轮次 {cycle_start}），加押金 ¥{yuan_text} 并记频道支出"
-                ),
                 ip=ip,
             )
-            granted.append(
-                {
-                    "player_id": raw_pid,
-                    "game_id": player.game_id,
-                    "milestone_days": streak_day,
-                    "reward_cents": reward_cents,
-                    "achieved_on": day_str,
-                    "cycle_start_date": cycle_start,
-                }
-            )
+        )
 
     return granted
+
+
+def manual_checkin(
+    session: Session,
+    actor: Actor,
+    *,
+    player_id: int,
+    checked_on: str | None = None,
+    note: str = "",
+    ip: str = "",
+) -> dict:
+    """管理员手动为已报名玩家补记某天打卡（如换号来玩），同一事务内自动评估连续达标发奖。"""
+    if not actor.is_admin:
+        raise ForbiddenError("只有门店管理员可以手动打卡")
+
+    merchant_id = int(actor.merchant_id)
+    player = session.get(Player, int(player_id))
+    if (
+        player is None
+        or int(player.merchant_id) != merchant_id
+        or player.deleted_at is not None
+    ):
+        raise NotFoundError("找不到该玩家")
+    if player.is_blacklisted:
+        raise AppError("黑名单玩家无法参与签到打卡")
+    if not player.checkin_enrolled:
+        raise AppError("该玩家尚未加入签到活动，请先在玩家库打上「签到」标记")
+    tea_free_keys = tea_free_name_keys(session, merchant_id)
+    if _is_checkin_ineligible(player, tea_free_keys):
+        raise AppError("专属茶水或免茶水玩家不可参与频道签到")
+
+    today_str = now_cn().date().isoformat()
+    target_day = _parse_day(checked_on) if (checked_on and checked_on.strip()) else today_str
+    if target_day > today_str:
+        raise AppError("不能为未来日期打卡")
+
+    enrolled_on = (player.checkin_enrolled_on or "").strip()
+    if len(enrolled_on) == 10 and target_day < enrolled_on:
+        raise AppError(f"打卡日期不能早于该玩家报名日期（{enrolled_on}）")
+
+    effective_start = enrolled_on if len(enrolled_on) == 10 else target_day
+    existing_days = _player_valid_days(
+        session, merchant_id, int(player.id), start_date=effective_start
+    )
+    if target_day in existing_days:
+        raise AppError(f"「{player.game_id}」在 {target_day} 已打卡，无需重复补卡")
+
+    clean_note = (note or "").strip()[:100]
+    session.add(
+        CheckinManualDay(
+            merchant_id=merchant_id,
+            player_id=int(player.id),
+            checked_on=target_day,
+            note=clean_note,
+            operator_id=actor.id,
+            created_at=now_text(),
+        )
+    )
+    session.flush()
+
+    write_audit(
+        session,
+        merchant_id=merchant_id,
+        user_id=actor.id,
+        action="checkin_manual",
+        target_type="player",
+        target_id=int(player.id),
+        detail=(
+            f"管理员手动打卡：{player.game_id} · {target_day}"
+            + (f"（备注：{clean_note}）" if clean_note else "")
+        ),
+        ip=ip,
+    )
+
+    granted: list[dict] = []
+    config = session.get(CheckinConfig, merchant_id)
+    if config is not None and config.enabled:
+        reward_actor = _resolve_reward_actor(session, merchant_id, config, actor)
+        granted = _evaluate_player_rewards(
+            session,
+            merchant_id,
+            config,
+            reward_actor,
+            player,
+            trigger_session_id=None,
+            ip=ip,
+        )
+
+    milestones = _load_milestones(config.milestones) if config else [dict(i) for i in DEFAULT_MILESTONES]
+    updated_days = _player_valid_days(
+        session, merchant_id, int(player.id), start_date=effective_start
+    )
+    status = compute_current_status(updated_days, today_str=today_str, milestones=milestones)
+    return {
+        "player_id": int(player.id),
+        "game_id": player.game_id,
+        "checked_on": target_day,
+        "note": clean_note,
+        "granted_rewards": granted,
+        **status,
+    }
 
 
 def get_player_status(session: Session, merchant_id: int, player_id: int) -> dict:
@@ -640,7 +780,7 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
             p for p in enrolled_players if base_name(p.game_id) not in tea_free_keys
         ]
 
-    days_by_player: dict[int, list[str]] = {}
+    days_by_player: dict[int, set[str]] = {}
     if enrolled_players:
         enrolled_ids = [int(p.id) for p in enrolled_players]
         min_enrolled_on = min(
@@ -659,11 +799,21 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
                 day_expr >= min_enrolled_on,
             )
             .distinct()
-            .order_by(SessionPlayer.player_id.asc(), day_expr.asc())
         ).all()
         for pid, day_val in raw_pairs:
             if day_val:
-                days_by_player.setdefault(int(pid), []).append(str(day_val))
+                days_by_player.setdefault(int(pid), set()).add(str(day_val))
+
+        manual_pairs = session.execute(
+            select(CheckinManualDay.player_id, CheckinManualDay.checked_on).where(
+                CheckinManualDay.merchant_id == merchant_id,
+                CheckinManualDay.player_id.in_(enrolled_ids),
+                CheckinManualDay.checked_on >= min_enrolled_on,
+            )
+        ).all()
+        for pid, day_val in manual_pairs:
+            if day_val:
+                days_by_player.setdefault(int(pid), set()).add(str(day_val))
 
     keyword = (q or "").strip().lower()
     leaderboard: list[dict] = []
@@ -673,7 +823,7 @@ def list_overview(session: Session, merchant_id: int, *, q: str = "") -> dict:
     for player in enrolled_players:
         pid = int(player.id)
         enrolled_on = (player.checkin_enrolled_on or today_str).strip()
-        day_list = [d for d in days_by_player.get(pid, []) if d >= enrolled_on]
+        day_list = sorted(d for d in days_by_player.get(pid, set()) if d >= enrolled_on)
         st = compute_current_status(
             day_list, today_str=today_str, milestones=milestones
         )

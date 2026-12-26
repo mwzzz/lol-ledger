@@ -380,6 +380,12 @@ class CheckinConfigUpdateIn(BaseModel):
     milestones: list[CheckinMilestoneIn] | None = Field(default=None, min_length=1, max_length=10)
 
 
+class CheckinManualIn(BaseModel):
+    player_id: int = Field(ge=1)
+    checked_on: str | None = Field(default=None, max_length=16)
+    note: str = Field(default="", max_length=100)
+
+
 # ---------------- 玩家自定义分组 ----------------
 
 

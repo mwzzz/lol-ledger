@@ -207,8 +207,17 @@
               <span class="mono">{{ row.total_checkin_days }} 天</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="96" align="right">
+          <el-table-column label="操作" width="164" align="right">
             <template #default="{ row }">
+              <el-button
+                v-if="auth.isAdmin"
+                link
+                type="primary"
+                size="small"
+                @click="openManualCheckin(row)"
+              >
+                手动打卡
+              </el-button>
               <el-button link type="danger" size="small" @click="unenrollPlayer(row)">
                 取消资格
               </el-button>
@@ -276,6 +285,50 @@
         </div>
       </template>
     </section>
+
+    <!-- 管理员手动打卡 / 补卡弹窗 -->
+    <el-dialog
+      v-model="manualVisible"
+      :title="manualTarget ? `手动打卡 · ${manualTarget.game_id}` : '手动打卡'"
+      width="420px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="84px">
+        <el-form-item label="玩家 ID">
+          <b>{{ manualTarget?.game_id }}</b>
+          <span v-if="manualTarget" class="muted small" style="margin-left: 8px">
+            报名日 {{ manualTarget.enrolled_on }}
+          </span>
+        </el-form-item>
+        <el-form-item label="打卡日期">
+          <el-date-picker
+            v-model="manualForm.checked_on"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :clearable="false"
+            :disabled-date="disableManualDate"
+            style="width: 100%"
+          />
+          <div class="muted small form-hint">
+            默认今天；也可补选报名日起至今天内未打卡的日期。如达标将自动发奖并记频道支出。
+          </div>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input
+            v-model="manualForm.note"
+            maxlength="100"
+            clearable
+            placeholder="可选，如：换号来玩"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="manualVisible = false">取消</el-button>
+        <el-button type="primary" :loading="manualSaving" @click="submitManualCheckin">
+          确认打卡
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 管理员活动配置弹窗（已移除全局开始日期，统一按每位玩家报名日起算） -->
     <el-dialog
@@ -397,6 +450,61 @@ const form = reactive({
   reward_operator_id: null as number | null,
   milestones: [] as { days: number; yuan: string }[],
 })
+
+const manualVisible = ref(false)
+const manualSaving = ref(false)
+const manualTarget = ref<CheckinLeaderboardRow | null>(null)
+const manualForm = reactive({
+  checked_on: todayText(),
+  note: '',
+})
+
+function openManualCheckin(row: CheckinLeaderboardRow) {
+  manualTarget.value = row
+  manualForm.checked_on = todayText()
+  manualForm.note = ''
+  manualVisible.value = true
+}
+
+function disableManualDate(dateObj: Date): boolean {
+  const y = dateObj.getFullYear()
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  const dayStr = `${y}-${m}-${d}`
+  if (dayStr > todayText()) return true
+  if (manualTarget.value?.enrolled_on && dayStr < manualTarget.value.enrolled_on) return true
+  return false
+}
+
+async function submitManualCheckin() {
+  if (!manualTarget.value) return
+  if (!manualForm.checked_on) {
+    ElMessage.warning('请选择打卡日期')
+    return
+  }
+  manualSaving.value = true
+  try {
+    const res = await checkinApi.manualCheckin({
+      player_id: manualTarget.value.player_id,
+      checked_on: manualForm.checked_on,
+      note: manualForm.note.trim(),
+    })
+    if (res.granted_rewards && res.granted_rewards.length) {
+      const rewardText = res.granted_rewards
+        .map((r) => `连续${r.milestone_days}天 ¥${formatYuanShort(r.reward_cents)}`)
+        .join('、')
+      ElMessage.success(
+        `已为「${res.game_id}」打卡 ${res.checked_on}，并自动发放奖励：${rewardText}`,
+      )
+    } else {
+      ElMessage.success(`已为「${res.game_id}」手动打卡 ${res.checked_on}`)
+    }
+    manualVisible.value = false
+    await loadAll()
+  } finally {
+    manualSaving.value = false
+  }
+}
 
 function formatYuanShort(cents: number): string {
   return (cents / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')

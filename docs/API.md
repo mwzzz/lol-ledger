@@ -349,6 +349,7 @@ Authorization: Bearer <access_token>
 | --- | --- | --- |
 | GET | `/checkin/overview?q` | 店员/管理员查看活动配置、可选发奖账号、汇总统计（含已报名人数）、已报名玩家进度榜与今日达标播报列表 `today_rewards` |
 | PUT | `/checkin/config` | 仅门店管理员更新 `{enabled?, reward_operator_id?, milestones?}` |
+| POST | `/checkin/manual` | 仅门店管理员为已报名玩家手动打卡/补卡 `{player_id, checked_on?, note?}`（默今天，禁未来与早于报名日；合并对局打卡并自动触发达标发奖） |
 | GET | `/checkin/rewards?achieved_on&page&page_size` | 店员/管理员分页查看历史自动发奖记录，支持按 `achieved_on (YYYY-MM-DD)` 筛选单日播报 |
 | GET | `/public/checkin-rewards` | 官网 A2 公开签到领奖名单（不含 `player_id` 与押金余额） |
 | GET | `/player-portal/me/checkin` | 玩家端获取本人签到状态（未报名返回 `enrolled: false` 引导态；已报名返回连续天数、今日状态、下一档提示与个人领奖记录） |

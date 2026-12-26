@@ -14,7 +14,7 @@ from app.deps import (
     get_write_db,
     require_admin,
 )
-from app.schemas import CheckinConfigUpdateIn
+from app.schemas import CheckinConfigUpdateIn, CheckinManualIn
 from app.services import checkin as checkin_service
 
 router = APIRouter(prefix="/checkin", tags=["频道签到"])
@@ -50,6 +50,23 @@ def update_checkin_config(
             if "milestones" in fields and payload.milestones is not None
             else None
         ),
+        ip=client_ip(request),
+    )
+
+
+@router.post("/manual")
+def checkin_manual(
+    payload: CheckinManualIn,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return checkin_service.manual_checkin(
+        session,
+        actor,
+        player_id=payload.player_id,
+        checked_on=payload.checked_on,
+        note=payload.note,
         ip=client_ip(request),
     )
 

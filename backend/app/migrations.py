@@ -47,6 +47,7 @@ v39 玩家库回收站支持彻底移出：players 新增可空列 purged_at，�
 v40 引入荣誉榜配置表 honor_configs：每商家一行，支持开关、官网公开开关、自定义分数名、固定加减分参数、定级场次、5 档马匹阈值与赛季起算日；积分与胜负由现有 sessions/session_players 动态重算。仅加表、非破坏。
 v41 支持删除已停用账号：users 新增可空列 deleted_at，用于有历史外键引用的已停用账号从账号管理列表归档隐藏（零引用账号可直接物理删除），完整保留历史流水与操作人名称。仅加列、非破坏。
 v42 引入荣誉榜社区互动：players 新增 honor_motto / honor_motto_updated_at（玩家自定义荣誉宣言，20 字内）；新增 honor_reactions 表记录玩家实名趣味表态（膜拜/约战/加油，按日去重）。仅加列/加表、非破坏。
+v43 频道签到支持管理员手动打卡/补卡：新增 checkin_manual_days 表记录管理员手工补记的打卡自然日（不伪造 sessions/流水，不污染分红/荣誉榜），仅加表、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -82,7 +83,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -725,6 +726,26 @@ WORKBENCH_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 频道签到手动打卡/补卡（v43）：记录管理员手工补记的打卡自然日，不伪造对局/流水
+CHECKIN_MANUAL_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS checkin_manual_days (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+        player_id   INTEGER NOT NULL REFERENCES players(id),
+        checked_on  TEXT    NOT NULL,
+        note        TEXT    NOT NULL DEFAULT '',
+        operator_id INTEGER NOT NULL REFERENCES users(id),
+        created_at  TEXT    NOT NULL,
+        UNIQUE (merchant_id, player_id, checked_on)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_checkin_manual_days_merchant_day
+        ON checkin_manual_days(merchant_id, checked_on)
+    """,
+)
+
 # 荣誉榜（v40）：按商家存储配置；胜负与排位分由有效清包场次动态回放重算
 HONOR_STATEMENTS: tuple[str, ...] = (
     """
@@ -944,6 +965,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *CHANNEL_FINANCE_STATEMENTS,
     *PLAYER_PORTAL_STATEMENTS,
     *CHECKIN_STATEMENTS,
+    *CHECKIN_MANUAL_STATEMENTS,
     *WORKBENCH_STATEMENTS,
     *HONOR_STATEMENTS,
     *HONOR_COMMUNITY_STATEMENTS,
@@ -2943,6 +2965,27 @@ def _upgrade_v41_to_v42(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v42_to_v43(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v42 → v43：新增 checkin_manual_days 表（频道签到管理员手动打卡），非破坏。"""
+    backup = _backup(conn, db_path, "pre-v43")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for statement in CHECKIN_MANUAL_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 43")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v42 → v43 迁移完成：checkin_manual_days 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -3037,6 +3080,8 @@ def ensure_schema() -> None:
             _upgrade_v40_to_v41(conn, path)
         if version < 42:
             _upgrade_v41_to_v42(conn, path)
+        if version < 43:
+            _upgrade_v42_to_v43(conn, path)
     finally:
         conn.close()
 

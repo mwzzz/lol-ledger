@@ -537,3 +537,148 @@ def test_public_checkin_rewards_endpoint_and_privacy(
         "trigger_session_id",
     ):
         assert forbidden not in row
+
+
+def test_manual_checkin_union_reward_permissions_and_isolation(
+    client, admin_headers, staff_headers, admin_b_headers
+) -> None:
+    from datetime import timedelta
+
+    from app import db as dbmod
+    from app.models import Player
+    from app.timeutil import now_cn
+
+    gz = create_user_direct(
+        "gz_manual_ck",
+        role="admin",
+        display_name="手动补卡发薪",
+        can_pay_salary=True,
+    )
+    assert (
+        client.put(
+            "/api/v1/checkin/config",
+            json={
+                "enabled": True,
+                "reward_operator_id": gz["id"],
+                "milestones": [{"days": 2, "reward_cents": 2800}],
+            },
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    p = new_player(client, admin_headers, "换号打卡王")
+    assert (
+        client.patch(
+            f"/api/v1/players/{p['id']}",
+            json={"checkin_enrolled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    today = now_cn().date()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    today_str = today.isoformat()
+    before_enroll = (today - timedelta(days=3)).isoformat()
+    enrolled_day = (today - timedelta(days=2)).isoformat()
+
+    with dbmod.write_session() as s:
+        pl = s.get(Player, p["id"])
+        assert pl is not None
+        pl.checkin_enrolled_on = enrolled_day
+        s.commit()
+
+    # 店员不可手动打卡
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": today_str},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+
+    # 跨商家 404
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": today_str},
+            headers=admin_b_headers,
+        ).status_code
+        == 404
+    )
+
+    # 拒绝未来日期与早于报名日
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": tomorrow},
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": before_enroll},
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 昨天先正常扣茶水打 1 局
+    create_session(
+        client, admin_headers, [p["id"]], tea=200, played_at=f"{yesterday}T20:00:00"
+    )
+    # 昨天重复手动补卡被拒
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": yesterday},
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 今天管理员手动打卡（换号来玩）→ 与昨天衔接为连续 2 天，自动发奖 ¥28
+    m_res = client.post(
+        "/api/v1/checkin/manual",
+        json={"player_id": p["id"], "checked_on": today_str, "note": "换号来玩"},
+        headers=admin_headers,
+    )
+    assert m_res.status_code == 200, m_res.text
+    md = m_res.json()
+    assert md["checked_in_today"] is True
+    assert md["current_streak"] == 2
+    assert md["total_checkin_days"] == 2
+    assert len(md["granted_rewards"]) == 1
+    assert md["granted_rewards"][0]["reward_cents"] == 2800
+
+    # 再次手动打卡同一天被拒
+    assert (
+        client.post(
+            "/api/v1/checkin/manual",
+            json={"player_id": p["id"], "checked_on": today_str},
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 总览、奖励历史与玩家端均能同步看到
+    ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
+    row = next(r for r in ov["leaderboard"] if r["player_id"] == p["id"])
+    assert row["checked_in_today"] is True
+    assert row["current_streak"] == 2
+    assert row["total_checkin_days"] == 2
+    assert ov["stats"]["total_reward_cents"] == 2800
+
+    rewards = client.get("/api/v1/checkin/rewards", headers=admin_headers).json()
+    assert rewards["total"] == 1
+    assert rewards["items"][0]["trigger_session_id"] is None
+
+    # 确认加押金已入账且不污染玩家对局数
+    pl_after = client.get(f"/api/v1/players/{p['id']}", headers=admin_headers).json()
+    assert pl_after["games_played"] == 1
+    assert pl_after["deposit_cents"] == 2600  # 初始 0 - 茶水 200 + 奖励 2800

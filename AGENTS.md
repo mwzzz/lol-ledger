@@ -6,7 +6,7 @@ AI 编码助手的开工规范与红线。**改代码前先读本页**；详尽�
 
 多商家隔离的电竞馆 / LOL 内战频道开黑记账系统（已在真实门店跑生产数据）。
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，读写双引擎），schema 当前 **v42**（本地工作区；线上基线 `d0465f1` / v39）
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，读写双引擎），schema 当前 **v43**（本地工作区；线上基线 `7e9ae94` / v42）
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite（`lol.mwdec25.cn` 后台 SPA，`jg.mwdec25.cn/p` 玩家端）
 - 官网：`jiguang/` 纯静态页（`index.html`、`events.html`、`honors.html` + `horse-icons/`），服务 `jg.mwdec25.cn`
 - Python 环境：本地虚拟环境在**仓库根目录 `.venv/`**（Python 3.13），线上 venv 为 Python 3.11（编码注意 3.11 兼容）

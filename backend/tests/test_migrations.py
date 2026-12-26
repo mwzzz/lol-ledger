@@ -329,6 +329,8 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             )
         if version < 40 and "honor_configs" in statement:
             continue
+        if version < 43 and "checkin_manual_days" in statement:
+            continue
         if version < 42 and "honor_reactions" in statement:
             continue
         if version < 42 and "CREATE TABLE IF NOT EXISTS players" in statement:
@@ -2534,6 +2536,41 @@ def test_upgrade_v41_to_v42_adds_honor_community(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v42_to_v43_adds_checkin_manual_days(tmp_path) -> None:
+    """v42 → v43：新增 checkin_manual_days 表，幂等非破坏。"""
+    path = tmp_path / "v42.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(42)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 42")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "checkin_manual_days")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v43-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v43-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2603,6 +2640,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert conn.execute("SELECT COUNT(*) FROM tool_items").fetchone()[0] == 17
             assert _table_exists(path, "honor_configs")
             assert _table_exists(path, "honor_reactions")
+            assert _table_exists(path, "checkin_manual_days")
             assert "honor_motto" in player_columns
             assert "honor_motto_updated_at" in player_columns
             assert _table_exists(path, "zj_users")

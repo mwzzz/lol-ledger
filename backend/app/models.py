@@ -674,3 +674,15 @@ class HonorReaction(Base):
     reaction_type: Mapped[str] = mapped_column(String(16))
     reacted_on: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class CheckinManualDay(Base):
+    __tablename__ = "checkin_manual_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    checked_on: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(String(200), default="")
+    operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[str] = mapped_column(String(40))
