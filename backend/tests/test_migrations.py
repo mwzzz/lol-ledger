@@ -329,6 +329,12 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             )
         if version < 40 and "honor_configs" in statement:
             continue
+        if version < 42 and "honor_reactions" in statement:
+            continue
+        if version < 42 and "CREATE TABLE IF NOT EXISTS players" in statement:
+            statement = re.sub(
+                r"^\s*honor_motto[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 41 and "CREATE TABLE IF NOT EXISTS users" in statement:
             statement = re.sub(
                 r"^\s*deleted_at[^\n]*\n", "", statement, flags=re.MULTILINE
@@ -2476,6 +2482,58 @@ def test_upgrade_v40_to_v41_adds_user_deleted_at(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_upgrade_v41_to_v42_adds_honor_community(tmp_path) -> None:
+    """v41 → v42：players 新增 honor_motto/honor_motto_updated_at，新增 honor_reactions 表，幂等非破坏。"""
+    path = tmp_path / "v41.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(41)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role, is_active, is_superadmin, can_pay_salary, hide_in_dashboard, salary_pay_method, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'boss', 'h', '店长', 'admin', 1, 0, 1, 0, 'deposit', ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, bonus_cents, games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, '老玩家', 1000, 0, 5, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 41")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "honor_reactions")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(players)").fetchall()}
+            assert "honor_motto" in cols
+            assert "honor_motto_updated_at" in cols
+            row = conn.execute(
+                "SELECT game_id, honor_motto, honor_motto_updated_at FROM players WHERE id = 1"
+            ).fetchone()
+            assert row == ("老玩家", "", None)
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v42-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v42-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2543,6 +2601,10 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "channel_finance_vouchers")
             assert conn.execute("SELECT COUNT(*) FROM tool_lists").fetchone()[0] == 4
             assert conn.execute("SELECT COUNT(*) FROM tool_items").fetchone()[0] == 17
+            assert _table_exists(path, "honor_configs")
+            assert _table_exists(path, "honor_reactions")
+            assert "honor_motto" in player_columns
+            assert "honor_motto_updated_at" in player_columns
             assert _table_exists(path, "zj_users")
             assert _table_exists(path, "zj_batches")
             assert _table_exists(path, "zj_batch_players")

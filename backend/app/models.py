@@ -73,6 +73,8 @@ class Player(Base):
     custom_tea_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     portal_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     portal_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    honor_motto: Mapped[str] = mapped_column(String(40), default="")
+    honor_motto_updated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     checkin_enrolled: Mapped[bool] = mapped_column(Boolean, default=False)
     checkin_enrolled_on: Mapped[str | None] = mapped_column(String(16), nullable=True)
     games_played: Mapped[int] = mapped_column(Integer, default=0)
@@ -660,3 +662,15 @@ class HonorConfig(Base):
         ForeignKey("users.id"), nullable=True
     )
     updated_at: Mapped[str] = mapped_column(String(40), default="")
+
+
+class HonorReaction(Base):
+    __tablename__ = "honor_reactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    target_player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    actor_player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    reaction_type: Mapped[str] = mapped_column(String(16))
+    reacted_on: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[str] = mapped_column(String(40))

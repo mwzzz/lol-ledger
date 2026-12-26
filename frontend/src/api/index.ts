@@ -397,6 +397,10 @@ export const settingsApi = {
   get: () => http.get('/settings').then((res) => res.data as SettingsPayload),
   update: (payload: Partial<SettingsPayload>) =>
     http.patch('/settings', payload).then((res) => res.data as SettingsPayload),
+  getToolsOrder: () =>
+    http.get('/settings/tools-order').then((res) => res.data as { order: string[] }),
+  saveToolsOrder: (order: string[]) =>
+    http.put('/settings/tools-order', { order }).then((res) => res.data as { order: string[] }),
 }
 
 export const accountApi = {
@@ -657,6 +661,10 @@ export const playerWallApi = {
     http
       .delete(`/player-wall/comments/${commentId}`)
       .then((res) => res.data as { ok: boolean; deleted_count: number }),
+  clearHonorMotto: (targetPlayerId: number) =>
+    http
+      .delete(`/player-wall/${targetPlayerId}/honor-motto`)
+      .then((res) => res.data as { ok: boolean; player_id: number; old_motto: string }),
 }
 
 export const checkinApi = {

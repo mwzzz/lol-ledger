@@ -82,6 +82,7 @@ def _player_brief_payload(player: Player, merchant_name: str) -> dict:
         "bonus_cents": int(player.bonus_cents),
         "total_balance_cents": int(player.deposit_cents) + int(player.bonus_cents),
         "games_played": int(player.games_played),
+        "honor_motto": player.honor_motto or "",
     }
 
 
@@ -476,7 +477,11 @@ def list_comments(
     )
     if not rows:
         return {
-            "target": {"id": int(target.id), "game_id": target.game_id},
+            "target": {
+                "id": int(target.id),
+                "game_id": target.game_id,
+                "honor_motto": target.honor_motto or "",
+            },
             "total_count": 0,
             "items": [],
         }
@@ -539,7 +544,11 @@ def list_comments(
         )
 
     return {
-        "target": {"id": int(target.id), "game_id": target.game_id},
+        "target": {
+            "id": int(target.id),
+            "game_id": target.game_id,
+            "honor_motto": target.honor_motto or "",
+        },
         "total_count": len(rows),
         "items": items,
     }

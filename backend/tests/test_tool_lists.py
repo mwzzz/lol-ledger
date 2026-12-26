@@ -160,3 +160,59 @@ def test_merchant_isolation(client, admin_headers, admin_b_headers) -> None:
 def test_requires_login(client) -> None:
     assert client.get(BASE).status_code == 401
     assert client.post(BASE, json={"name": "匿名"}).status_code == 401
+
+
+def test_tools_order_cloud_sync(client, admin_headers, staff_headers, admin_b_headers) -> None:
+    # 未登录拒绝
+    assert client.get("/api/v1/settings/tools-order").status_code == 401
+    assert client.put("/api/v1/settings/tools-order", json={"order": ["honors"]}).status_code == 401
+
+    # 默认空列表
+    assert client.get("/api/v1/settings/tools-order", headers=admin_headers).json() == {"order": []}
+
+    # 管理员与店员各自独立云端保存，自动去重
+    saved_admin = client.put(
+        "/api/v1/settings/tools-order",
+        json={"order": ["honors", "checkin", "honors", "queue"]},
+        headers=admin_headers,
+    )
+    assert saved_admin.status_code == 200
+    assert saved_admin.json() == {"order": ["honors", "checkin", "queue"]}
+
+    saved_staff = client.put(
+        "/api/v1/settings/tools-order",
+        json={"order": ["player-wall", "roster"]},
+        headers=staff_headers,
+    )
+    assert saved_staff.status_code == 200
+    assert saved_staff.json() == {"order": ["player-wall", "roster"]}
+
+    # 读取互不串扰（含跨商家）
+    assert client.get("/api/v1/settings/tools-order", headers=admin_headers).json() == {
+        "order": ["honors", "checkin", "queue"]
+    }
+    assert client.get("/api/v1/settings/tools-order", headers=staff_headers).json() == {
+        "order": ["player-wall", "roster"]
+    }
+    assert client.get("/api/v1/settings/tools-order", headers=admin_b_headers).json() == {
+        "order": []
+    }
+
+    # 非法标识校验
+    assert (
+        client.put(
+            "/api/v1/settings/tools-order",
+            json={"order": ["../bad"]},
+            headers=admin_headers,
+        ).status_code
+        == 400
+    )
+
+    # 传空列表恢复默认
+    reset = client.put(
+        "/api/v1/settings/tools-order",
+        json={"order": []},
+        headers=admin_headers,
+    )
+    assert reset.status_code == 200
+    assert reset.json() == {"order": []}

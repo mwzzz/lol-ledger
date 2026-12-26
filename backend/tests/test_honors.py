@@ -363,7 +363,10 @@ def test_honors_portal_public_privacy_and_merchant_isolation(
     portal_board = client.get("/api/v1/player-portal/honors", headers=p_headers)
     assert portal_board.status_code == 200
     assert len(portal_board.json()["items"]) == 10
-    assert "player_id" not in portal_board.json()["items"][0]
+    p_sample = portal_board.json()["items"][0]
+    assert p_sample["player_id"] in ids
+    for forbidden in ("deposit_cents", "bonus_cents", "remark", "custom_tea_cents"):
+        assert forbidden not in p_sample
 
     # 多商家隔离：另一家门店看不到本门店数据
     other_m_id = create_merchant_direct("别家电竞馆")
@@ -373,3 +376,235 @@ def test_honors_portal_public_privacy_and_merchant_isolation(
     other_ov = client.get("/api/v1/honors/overview", headers=other_u["headers"]).json()
     assert other_ov["total_players"] == 0
     assert other_ov["config"]["score_name"] == "荣耀分"
+
+
+def test_honors_community_titles_highlights_reactions_motto_and_profile(
+    client, admin_headers, staff_headers, monkeypatch
+) -> None:
+    from app.config import settings
+    from app.timeutil import now_cn
+
+    monkeypatch.setattr(settings, "public_roster_merchant_name", "默认商家")
+    _enable_settle(client, admin_headers)
+    assert (
+        client.patch(
+            "/api/v1/settings",
+            json={"player_portal_enabled": True},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/api/v1/honors/config",
+            json={
+                "enabled": True,
+                "public_enabled": True,
+                "score_name": "极光分",
+                "base_score": 1000,
+                "win_delta": 25,
+                "loss_delta": 20,
+                "min_games": 3,
+                "unicorn_min": 1075,
+                "top_min": 1030,
+                "middle_min": 990,
+                "low_min": 950,
+            },
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    players = _create_10_players(client, admin_headers, prefix="社区")
+    ids = [p["id"] for p in players]
+    today = now_cn().date().isoformat()
+
+    # 连打 5 局：0..4 一直赢（5连胜触发连胜狂魔/独角马王/连胜快讯/晋升快讯），第 6 局由 5..9 终结 0..4 连胜
+    for idx in range(5):
+        _settle(
+            client,
+            admin_headers,
+            ids[0:5],
+            ids[5:10],
+            played_at=f"{today}T1{idx}:00:00",
+        )
+    _settle(
+        client,
+        admin_headers,
+        ids[5:10],
+        ids[0:5],
+        played_at=f"{today}T16:00:00",
+    )
+
+    # 登录 2 个玩家：ids[0] 与 ids[5]
+    c0 = client.post(
+        f"/api/v1/players/{ids[0]}/portal-credential", headers=admin_headers
+    ).json()
+    h0 = {
+        "Authorization": f"Bearer {client.post('/api/v1/player-portal/login/token', json={'token': c0['portal_token']}).json()['access_token']}"
+    }
+    c5 = client.post(
+        f"/api/v1/players/{ids[5]}/portal-credential", headers=admin_headers
+    ).json()
+    h5 = {
+        "Authorization": f"Bearer {client.post('/api/v1/player-portal/login/token', json={'token': c5['portal_token']}).json()['access_token']}"
+    }
+
+    # 玩家 5 给玩家 0 发一条匿名评论并点赞，玩家 0 再设一条荣誉宣言
+    cm = client.post(
+        f"/api/v1/player-portal/wall/{ids[0]}/comments",
+        json={"content": "这把打野太猛了", "is_anonymous": True},
+        headers=h5,
+    )
+    assert cm.status_code == 201
+    assert (
+        client.post(
+            f"/api/v1/player-portal/comments/{cm.json()['id']}/like",
+            headers=h0,
+        ).status_code
+        == 200
+    )
+
+    # 宣言超 20 字报错，合法宣言会去除换行
+    assert (
+        client.put(
+            "/api/v1/player-portal/me/honor-motto",
+            json={"motto": "一" * 21},
+            headers=h0,
+        ).status_code
+        == 400
+    )
+    motto_res = client.put(
+        "/api/v1/player-portal/me/honor-motto",
+        json={"motto": " 只玩  亚索\n求带 "},
+        headers=h0,
+    )
+    assert motto_res.status_code == 200
+    assert motto_res.json()["honor_motto"] == "只玩 亚索 求带"
+
+    # 表态：不能给自己点；给别人点可累计，同日再点自动取消
+    assert (
+        client.post(
+            f"/api/v1/player-portal/honors/{ids[0]}/react",
+            json={"reaction_type": "worship"},
+            headers=h0,
+        ).status_code
+        == 400
+    )
+    r1 = client.post(
+        f"/api/v1/player-portal/honors/{ids[0]}/react",
+        json={"reaction_type": "worship"},
+        headers=h5,
+    )
+    assert r1.status_code == 200
+    assert r1.json()["reacted"] is True
+    assert r1.json()["reactions"]["worship"] == 1
+    assert "worship" in r1.json()["my_reactions"]
+
+    r2 = client.post(
+        f"/api/v1/player-portal/honors/{ids[0]}/react",
+        json={"reaction_type": "challenge"},
+        headers=h5,
+    )
+    assert r2.status_code == 200
+    assert r2.json()["reactions"]["challenge"] == 1
+
+    # 取消 worship
+    r3 = client.post(
+        f"/api/v1/player-portal/honors/{ids[0]}/react",
+        json={"reaction_type": "worship"},
+        headers=h5,
+    )
+    assert r3.status_code == 200
+    assert r3.json()["reacted"] is False
+    assert r3.json()["reactions"]["worship"] == 0
+
+    # 再点回 worship 供后续档案校验
+    assert (
+        client.post(
+            f"/api/v1/player-portal/honors/{ids[0]}/react",
+            json={"reaction_type": "worship"},
+            headers=h5,
+        ).status_code
+        == 200
+    )
+
+    # 拉取玩家端荣誉榜，验证称号、快讯、宣言、评论数/热评、表态
+    board = client.get("/api/v1/player-portal/honors", headers=h5).json()
+    assert len(board["title_leaders"]) >= 3
+    leader_keys = {x["key"] for x in board["title_leaders"]}
+    assert {"king", "streak_king", "ironman", "dark_horse"}.issubset(leader_keys)
+    assert any(h["kind"] == "streak_break" for h in board["highlights"])
+    assert any(h["kind"] == "win_streak" for h in board["highlights"])
+
+    row0 = next(i for i in board["items"] if i["player_id"] == ids[0])
+    assert row0["honor_motto"] == "只玩 亚索 求带"
+    assert row0["comment_count"] == 1
+    assert row0["top_comment"]["content"] == "这把打野太猛了"
+    assert row0["top_comment"]["author_name"] == "匿名玩家"
+    assert "real_author_game_id" not in row0["top_comment"]
+    assert row0["reactions"]["worship"] == 1
+    assert "worship" in row0["my_reactions"]
+    assert "challenge" in row0["my_reactions"]
+
+    # 玩家档案：验证黄金搭档、宿敌、实名表态名单与隐私隔离
+    prof = client.get(
+        f"/api/v1/player-portal/honors/{ids[0]}/profile", headers=h5
+    )
+    assert prof.status_code == 200
+    pd = prof.json()
+    assert pd["honor_motto"] == "只玩 亚索 求带"
+    assert pd["relations"]["best_partner"]["games"] == 6
+    assert pd["relations"]["best_partner"]["wins"] == 5
+    assert pd["relations"]["prey"]["games"] == 6
+    assert pd["relations"]["prey"]["wins"] == 5
+    assert players[5]["game_id"] in pd["recent_reactors"]["worship"]
+    for forbidden in ("deposit_cents", "bonus_cents", "remark", "custom_tea_cents"):
+        assert forbidden not in pd
+
+    # 公开接口不泄露 player_id / honor_motto / reactions
+    pub = client.get("/api/v1/public/honors").json()
+    for forbidden in ("player_id", "honor_motto", "reactions", "comment_count", "top_comment"):
+        assert forbidden not in pub["items"][0]
+    for hl in pub["highlights"]:
+        assert "player_id" not in hl
+    for tl in pub["title_leaders"]:
+        assert "player_id" not in tl
+
+    # 店员不能清空宣言，管理员可以清空并写审计日志
+    assert (
+        client.delete(
+            f"/api/v1/player-wall/{ids[0]}/honor-motto", headers=staff_headers
+        ).status_code
+        == 403
+    )
+    cleared = client.delete(
+        f"/api/v1/player-wall/{ids[0]}/honor-motto", headers=admin_headers
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["old_motto"] == "只玩 亚索 求带"
+
+    me0 = client.get("/api/v1/player-portal/me", headers=h0).json()
+    assert me0["honor_motto"] == ""
+
+    # 跨商家表态返回 404
+    other_m_id = create_merchant_direct("别家荣誉馆")
+    other_admin = create_user_direct(
+        "other_m_honor_admin", role="admin", display_name="别家馆长", merchant_id=other_m_id
+    )
+    other_p = new_player(client, other_admin["headers"], "别家玩家")
+    assert (
+        client.post(
+            f"/api/v1/player-portal/honors/{other_p['id']}/react",
+            json={"reaction_type": "cheer"},
+            headers=h0,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/player-portal/honors/{other_p['id']}/profile",
+            headers=h0,
+        ).status_code
+        == 404
+    )

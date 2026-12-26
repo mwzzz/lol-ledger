@@ -411,3 +411,15 @@ class HonorConfigUpdateIn(BaseModel):
     middle_min: int | None = Field(default=None, ge=-10000, le=100000)
     low_min: int | None = Field(default=None, ge=-10000, le=100000)
     season_start_date: str | None = Field(default=None, max_length=16)
+
+
+class HonorReactionIn(BaseModel):
+    reaction_type: Literal["worship", "challenge", "cheer"]
+
+
+class HonorMottoIn(BaseModel):
+    motto: str = Field(default="", max_length=40)
+
+
+class ToolsOrderIn(BaseModel):
+    order: list[str] = Field(default_factory=list, max_length=30)

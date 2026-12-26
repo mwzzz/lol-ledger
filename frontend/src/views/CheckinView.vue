@@ -55,12 +55,31 @@
       </div>
     </section>
 
-    <!-- 达标发奖群播报卡片（方便管理/店员一键复制发微信群） -->
+    <!-- 达标发奖群播报卡片（支持按日期 / 全部发过奖两种播报一键复制发微信群） -->
     <section class="panel broadcast-panel">
       <div class="broadcast-head">
         <div class="bh-left">
           <span class="section-title">达标发奖群播报</span>
+          <div class="pos-seg" role="tablist" aria-label="播报范围">
+            <button
+              type="button"
+              class="pos-seg-btn"
+              :class="{ active: broadcastMode === 'day' }"
+              @click="switchBroadcastMode('day')"
+            >
+              按日期
+            </button>
+            <button
+              type="button"
+              class="pos-seg-btn"
+              :class="{ active: broadcastMode === 'all' }"
+              @click="switchBroadcastMode('all')"
+            >
+              全部发奖
+            </button>
+          </div>
           <el-date-picker
+            v-if="broadcastMode === 'day'"
             v-model="broadcastDate"
             type="date"
             value-format="YYYY-MM-DD"
@@ -70,22 +89,34 @@
             style="width: 120px"
             @change="loadBroadcastRewards"
           />
-          <el-tag v-if="broadcastRewards.length" type="success" size="small" effect="light">
-            {{ broadcastRewards.length }} 人达标
+          <el-tag
+            v-if="activeBroadcastRewards.length"
+            type="success"
+            size="small"
+            effect="light"
+          >
+            {{
+              broadcastMode === 'all'
+                ? `共 ${activeBroadcastRewards.length} 人次 · ¥${formatYuanShort(allBroadcastTotalCents)}`
+                : `${activeBroadcastRewards.length} 人达标`
+            }}
           </el-tag>
-          <span v-else class="muted small">当日暂无达标发奖玩家</span>
+          <span v-else class="muted small">
+            {{ broadcastMode === 'all' ? '暂无发奖记录' : '当日暂无达标发奖玩家' }}
+          </span>
         </div>
         <el-button
           type="primary"
           size="small"
-          :disabled="!broadcastRewards.length"
+          :loading="broadcastLoading"
+          :disabled="!activeBroadcastRewards.length"
           @click="copyBroadcast"
         >
           一键复制群播报
         </el-button>
       </div>
 
-      <div v-if="broadcastRewards.length" class="broadcast-body">
+      <div v-if="activeBroadcastRewards.length" class="broadcast-body">
         <pre class="broadcast-preview">{{ broadcastText }}</pre>
       </div>
     </section>
@@ -347,8 +378,11 @@ const stats = ref({
 })
 const leaderboard = ref<CheckinLeaderboardRow[]>([])
 
+const broadcastMode = ref<'day' | 'all'>('day')
+const broadcastLoading = ref(false)
 const broadcastDate = ref(todayText())
 const broadcastRewards = ref<CheckinRewardRow[]>([])
+const allBroadcastRewards = ref<CheckinRewardRow[]>([])
 
 const rewardsLoading = ref(false)
 const rewards = ref<CheckinRewardRow[]>([])
@@ -380,12 +414,32 @@ const milestoneSummary = computed(() =>
     .join(' / '),
 )
 
+const activeBroadcastRewards = computed(() =>
+  broadcastMode.value === 'all' ? allBroadcastRewards.value : broadcastRewards.value,
+)
+
+const allBroadcastTotalCents = computed(() =>
+  allBroadcastRewards.value.reduce((sum, r) => sum + Number(r.reward_cents || 0), 0),
+)
+
 const broadcastText = computed(() => {
-  if (!broadcastRewards.value.length) return ''
+  const list = activeBroadcastRewards.value
+  if (!list.length) return ''
+  if (broadcastMode.value === 'all') {
+    const lines = [
+      '🎉【频道签到 · 全部发奖播报】🎉',
+      `截至目前共发放 ${list.length} 人次，累计奖励押金 ¥${formatYuanShort(allBroadcastTotalCents.value)}：`,
+      ...list.map(
+        (r) =>
+          `· ${dayLabel(r.achieved_on)}　${r.game_id}　连续${r.milestone_days}天　+¥${formatYuanShort(r.reward_cents)}`,
+      ),
+    ]
+    return lines.join('\n')
+  }
   const lines = [
     `🎉【${dayLabel(broadcastDate.value)} · 频道签到发奖播报】🎉`,
     '恭喜以下玩家达成连续签到奖励，押金已自动到账：',
-    ...broadcastRewards.value.map(
+    ...list.map(
       (r) => `· ${r.game_id}　连续${r.milestone_days}天　+¥${formatYuanShort(r.reward_cents)}`,
     ),
   ]
@@ -403,7 +457,10 @@ async function copyText(text: string, okMsg: string) {
 
 async function copyBroadcast() {
   if (!broadcastText.value) return
-  await copyText(broadcastText.value, '已复制签到发奖群播报')
+  await copyText(
+    broadcastText.value,
+    broadcastMode.value === 'all' ? '已复制全部签到发奖群播报' : '已复制当日签到发奖群播报',
+  )
 }
 
 async function copySingleReward(row: CheckinRewardRow) {
@@ -428,12 +485,43 @@ async function loadOverview() {
 }
 
 async function loadBroadcastRewards() {
-  const res = await checkinApi.rewards({
-    achieved_on: broadcastDate.value,
-    page: 1,
-    page_size: 100,
-  })
-  broadcastRewards.value = res.items
+  broadcastLoading.value = true
+  try {
+    const res = await checkinApi.rewards({
+      achieved_on: broadcastDate.value,
+      page: 1,
+      page_size: 100,
+    })
+    broadcastRewards.value = res.items
+  } finally {
+    broadcastLoading.value = false
+  }
+}
+
+async function loadAllBroadcastRewards() {
+  broadcastLoading.value = true
+  try {
+    const all: CheckinRewardRow[] = []
+    let page = 1
+    let total = 0
+    do {
+      const res = await checkinApi.rewards({ page, page_size: 100 })
+      all.push(...res.items)
+      total = res.total
+      if (!res.items.length) break
+      page += 1
+    } while (all.length < total && page <= 20)
+    allBroadcastRewards.value = all
+  } finally {
+    broadcastLoading.value = false
+  }
+}
+
+function switchBroadcastMode(mode: 'day' | 'all') {
+  broadcastMode.value = mode
+  if (mode === 'all') {
+    void loadAllBroadcastRewards()
+  }
 }
 
 async function loadRewards() {
@@ -453,7 +541,11 @@ async function loadRewards() {
 async function loadAll() {
   await Promise.all([
     loadOverview(),
-    broadcastDate.value !== todayText() ? loadBroadcastRewards() : Promise.resolve(),
+    broadcastMode.value === 'all'
+      ? loadAllBroadcastRewards()
+      : broadcastDate.value !== todayText()
+        ? loadBroadcastRewards()
+        : Promise.resolve(),
     activeTab.value === 'rewards' ? loadRewards() : Promise.resolve(),
   ])
 }

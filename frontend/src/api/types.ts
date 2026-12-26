@@ -640,6 +640,7 @@ export interface PlayerPortalProfile {
   bonus_cents: number
   total_balance_cents: number
   games_played: number
+  honor_motto?: string
 }
 
 export interface PlayerPortalLoginResult {
@@ -707,7 +708,7 @@ export interface PlayerCommentItem {
 }
 
 export interface PlayerCommentsPayload {
-  target: { id: number; game_id: string }
+  target: { id: number; game_id: string; honor_motto?: string }
   total_count: number
   items: PlayerCommentItem[]
 }
@@ -1023,11 +1024,83 @@ export interface HonorConfig {
   updated_at?: string | null
 }
 
+export type HonorReactionType = 'worship' | 'challenge' | 'cheer'
+
+export interface HonorTitleBadge {
+  key: string
+  label: string
+  icon: string
+  color: string
+  desc: string
+}
+
+export interface HonorTitleLeader extends HonorTitleBadge {
+  player_id?: number
+  game_id: string
+  tier_icon: string
+  score: number
+}
+
+export interface HonorHighlight {
+  kind: 'win_streak' | 'streak_break' | 'tier_up' | 'loss_streak' | string
+  icon: string
+  text: string
+  session_name: string
+  played_at: string
+  player_id?: number
+  game_id: string
+}
+
+export interface HonorTopComment {
+  content: string
+  author_name: string
+  is_anonymous: boolean
+  like_count: number
+}
+
+export interface HonorReactions {
+  worship: number
+  challenge: number
+  cheer: number
+}
+
+export interface HonorRelationItem {
+  player_id: number
+  game_id: string
+  games: number
+  wins: number
+  losses: number
+  win_rate: number
+}
+
+export interface HonorProfilePayload {
+  player_id: number
+  game_id: string
+  honor_motto: string
+  score_name: string
+  period: HonorPeriod
+  period_label: string
+  entry: HonorRow | null
+  comment_count: number
+  top_comment: HonorTopComment | null
+  reactions: HonorReactions
+  my_reactions: HonorReactionType[]
+  recent_reactors: Record<HonorReactionType, string[]>
+  relations: {
+    best_partner: HonorRelationItem | null
+    worst_partner: HonorRelationItem | null
+    nemesis: HonorRelationItem | null
+    prey: HonorRelationItem | null
+  }
+}
+
 export interface HonorRow {
   rank: number | null
   player_id?: number
   game_id: string
+  honor_motto?: string
   score: number
+  recent_7d_delta?: number
   wins: number
   losses: number
   games: number
@@ -1045,6 +1118,11 @@ export interface HonorRow {
   current_streak: number
   max_win_streak: number
   last_played_at: string
+  titles?: HonorTitleBadge[]
+  comment_count?: number
+  top_comment?: HonorTopComment | null
+  reactions?: HonorReactions
+  my_reactions?: HonorReactionType[]
 }
 
 export interface HonorBoardPayload {
@@ -1064,6 +1142,8 @@ export interface HonorBoardPayload {
   total_players: number
   tier_counts: Record<HonorTierKey, number>
   tiers: HonorTierMeta[]
+  title_leaders?: HonorTitleLeader[]
+  highlights?: HonorHighlight[]
   items: HonorRow[]
   unranked_items: HonorRow[]
 }

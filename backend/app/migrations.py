@@ -46,6 +46,7 @@ v38 引入按账号独立的玩家自定义分组表：player_groups / player_gr
 v39 玩家库回收站支持彻底移出：players 新增可空列 purged_at，用于有历史账本外键的已删除玩家从回收站隐藏且不可恢复，同时保护历史账本与对账完整。仅加列、非破坏。
 v40 引入荣誉榜配置表 honor_configs：每商家一行，支持开关、官网公开开关、自定义分数名、固定加减分参数、定级场次、5 档马匹阈值与赛季起算日；积分与胜负由现有 sessions/session_players 动态重算。仅加表、非破坏。
 v41 支持删除已停用账号：users 新增可空列 deleted_at，用于有历史外键引用的已停用账号从账号管理列表归档隐藏（零引用账号可直接物理删除），完整保留历史流水与操作人名称。仅加列、非破坏。
+v42 引入荣誉榜社区互动：players 新增 honor_motto / honor_motto_updated_at（玩家自定义荣誉宣言，20 字内）；新增 honor_reactions 表记录玩家实名趣味表态（膜拜/约战/加油，按日去重）。仅加列/加表、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -81,7 +82,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -749,6 +750,31 @@ HONOR_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 荣誉榜社区互动（v42）：玩家实名趣味表态（膜拜/约战/加油），按自然日去重
+HONOR_COMMUNITY_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS honor_reactions (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id      INTEGER NOT NULL REFERENCES merchants(id),
+        target_player_id INTEGER NOT NULL REFERENCES players(id),
+        actor_player_id  INTEGER NOT NULL REFERENCES players(id),
+        reaction_type    TEXT    NOT NULL
+                         CHECK (reaction_type IN ('worship', 'challenge', 'cheer')),
+        reacted_on       TEXT    NOT NULL,
+        created_at       TEXT    NOT NULL,
+        UNIQUE (merchant_id, target_player_id, actor_player_id, reaction_type, reacted_on)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_honor_reactions_target
+        ON honor_reactions(merchant_id, target_player_id, reaction_type)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_honor_reactions_actor_day
+        ON honor_reactions(merchant_id, actor_player_id, reacted_on)
+    """,
+)
+
 TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS merchants (
@@ -804,6 +830,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         custom_tea_cents INTEGER CHECK (custom_tea_cents IS NULL OR custom_tea_cents >= 0),
         portal_token  TEXT,
         portal_code   TEXT,
+        honor_motto   TEXT    NOT NULL DEFAULT '',
+        honor_motto_updated_at TEXT,
         checkin_enrolled INTEGER NOT NULL DEFAULT 0 CHECK (checkin_enrolled IN (0, 1)),
         checkin_enrolled_on TEXT,
         games_played  INTEGER NOT NULL DEFAULT 0 CHECK (games_played >= 0),
@@ -918,6 +946,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *CHECKIN_STATEMENTS,
     *WORKBENCH_STATEMENTS,
     *HONOR_STATEMENTS,
+    *HONOR_COMMUNITY_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -2885,6 +2914,35 @@ def _upgrade_v40_to_v41(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v41_to_v42(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v41 → v42：players 新增荣誉宣言列，新增 honor_reactions 表，非破坏。"""
+    backup = _backup(conn, db_path, "pre-v42")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "players", "honor_motto"):
+            conn.execute(
+                "ALTER TABLE players ADD COLUMN honor_motto TEXT NOT NULL DEFAULT ''"
+            )
+        if not _column_exists(conn, "players", "honor_motto_updated_at"):
+            conn.execute(
+                "ALTER TABLE players ADD COLUMN honor_motto_updated_at TEXT"
+            )
+        for statement in HONOR_COMMUNITY_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 42")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v41 → v42 迁移完成：honor_motto 与 honor_reactions 已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -2977,6 +3035,8 @@ def ensure_schema() -> None:
             _upgrade_v39_to_v40(conn, path)
         if version < 41:
             _upgrade_v40_to_v41(conn, path)
+        if version < 42:
+            _upgrade_v41_to_v42(conn, path)
     finally:
         conn.close()
 

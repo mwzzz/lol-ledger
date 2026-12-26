@@ -60,6 +60,19 @@
       size="min(500px, 100vw)"
       destroy-on-close
     >
+      <div v-if="commentsData.target.honor_motto" class="motto-admin-bar">
+        <span class="motto-admin-text">荣誉宣言：「{{ commentsData.target.honor_motto }}」</span>
+        <el-button
+          v-if="auth.isAdmin"
+          link
+          type="danger"
+          size="small"
+          @click="onClearMotto"
+        >
+          清空宣言
+        </el-button>
+      </div>
+
       <div v-loading="commentsLoading" class="comment-list">
         <div v-for="c in commentsData.items" :key="c.id" class="comment-card">
           <div class="c-head">
@@ -210,6 +223,26 @@ async function onDelete(commentId: number) {
   await Promise.all([loadComments(activeTarget.value.id), loadWall()])
 }
 
+async function onClearMotto() {
+  if (!activeTarget.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认清空 ${activeTarget.value.game_id} 的荣誉宣言吗？`,
+      '清空荣誉宣言',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清空',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  await playerWallApi.clearHonorMotto(activeTarget.value.id)
+  ElMessage.success('已清空荣誉宣言')
+  await loadComments(activeTarget.value.id)
+}
+
 onMounted(() => {
   void loadWall()
 })
@@ -229,6 +262,24 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 10px;
   padding: 12px 14px;
+}
+
+.motto-admin-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--app-surface-subtle, #f7f8fa);
+  border: 1px solid var(--app-border, #e5e7eb);
+  font-size: 13px;
+}
+
+.motto-admin-text {
+  color: var(--app-text-main, #1f2937);
+  word-break: break-word;
 }
 
 .wall-meta {

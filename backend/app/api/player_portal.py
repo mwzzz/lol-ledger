@@ -21,6 +21,8 @@ from app.deps import (
     require_admin,
 )
 from app.schemas import (
+    HonorMottoIn,
+    HonorReactionIn,
     PlayerCommentCreateIn,
     PlayerPortalCodeLoginIn,
     PlayerPortalTokenLoginIn,
@@ -126,10 +128,53 @@ def player_honors(
     return honors_service.get_portal_board(
         session,
         player_actor.merchant_id,
+        viewer_player_id=player_actor.id,
         period=period,
         sort_by=sort,
         tier=tier,
         q=q,
+    )
+
+
+@router.get("/player-portal/honors/{target_player_id}/profile")
+def player_honor_profile(
+    target_player_id: int,
+    period: str = Query(default="season", max_length=16),
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return honors_service.get_player_profile(
+        session,
+        player_actor.merchant_id,
+        player_actor.id,
+        target_player_id,
+        period=period,
+    )
+
+
+@router.post("/player-portal/honors/{target_player_id}/react")
+def player_honor_react(
+    target_player_id: int,
+    payload: HonorReactionIn,
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return honors_service.toggle_reaction(
+        session,
+        player_actor,
+        target_player_id,
+        payload.reaction_type,
+    )
+
+
+@router.put("/player-portal/me/honor-motto")
+def player_update_honor_motto(
+    payload: HonorMottoIn,
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return honors_service.update_honor_motto(
+        session, player_actor, payload.motto
     )
 
 
@@ -246,4 +291,16 @@ def admin_delete_player_comment(
 ) -> dict:
     return portal_service.delete_comment_by_admin(
         session, actor, comment_id, ip=client_ip(request)
+    )
+
+
+@router.delete("/player-wall/{target_player_id}/honor-motto")
+def admin_clear_player_honor_motto(
+    target_player_id: int,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return honors_service.clear_honor_motto_by_admin(
+        session, actor, target_player_id, ip=client_ip(request)
     )

@@ -3,6 +3,9 @@ import axios from 'axios'
 import type {
   HonorBoardPayload,
   HonorPeriod,
+  HonorProfilePayload,
+  HonorReactions,
+  HonorReactionType,
   HonorSort,
   Paged,
   PlayerCheckinStatus,
@@ -92,6 +95,34 @@ export const playerPortalApi = {
       .then((res) => res.data as PlayerHonorStatus),
   honors: (params: { period?: HonorPeriod; sort?: HonorSort; tier?: string; q?: string } = {}) =>
     playerHttp.get('/honors', { params }).then((res) => res.data as HonorBoardPayload),
+  honorProfile: (targetPlayerId: number, period: HonorPeriod = 'season') =>
+    playerHttp
+      .get(`/honors/${targetPlayerId}/profile`, { params: { period } })
+      .then((res) => res.data as HonorProfilePayload),
+  reactHonor: (targetPlayerId: number, reaction_type: HonorReactionType) =>
+    playerHttp
+      .post(`/honors/${targetPlayerId}/react`, { reaction_type })
+      .then(
+        (res) =>
+          res.data as {
+            target_player_id: number
+            reaction_type: HonorReactionType
+            reacted: boolean
+            reactions: HonorReactions
+            my_reactions: HonorReactionType[]
+          },
+      ),
+  updateHonorMotto: (motto: string) =>
+    playerHttp
+      .put('/me/honor-motto', { motto })
+      .then(
+        (res) =>
+          res.data as {
+            player_id: number
+            honor_motto: string
+            honor_motto_updated_at: string
+          },
+      ),
   wall: (q = '') =>
     playerHttp
       .get('/wall', { params: q ? { q } : {} })

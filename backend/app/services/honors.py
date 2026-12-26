@@ -10,15 +10,25 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.defaults import JIGUANG_MERCHANT_NAME
-from app.deps import Actor
-from app.errors import AppError
-from app.models import GameSession, HonorConfig, Merchant, Player, SessionPlayer, User
+from app.deps import Actor, PlayerActor
+from app.errors import AppError, NotFoundError
+from app.models import (
+    GameSession,
+    HonorConfig,
+    HonorReaction,
+    Merchant,
+    Player,
+    PlayerComment,
+    SessionPlayer,
+    User,
+)
 from app.serializers import user_brief
 from app.services.audit import write_audit
 from app.timeutil import bound_end_text, bound_start_text, now_cn, now_text
@@ -83,6 +93,8 @@ DEFAULT_CONFIG: dict = {
 
 VALID_PERIODS = {"season", "all", "month", "week", "30d", "custom"}
 VALID_SORTS = {"score", "net_wins", "win_rate"}
+REACTION_TYPES: tuple[str, ...] = ("worship", "challenge", "cheer")
+TIER_RANK: dict[str, int] = {key: idx for idx, key in enumerate(TIER_ORDER)}
 
 
 def _default_score_name(merchant_name: str) -> str:
@@ -228,6 +240,115 @@ def _sort_key(sort_by: str):
     return lambda r: (-r["score"], -r["win_rate"], -r["wins"], -r["games"], r["game_id"])
 
 
+def _compute_titles(ranked_all: list[dict], cfg: dict) -> tuple[dict[int, list[dict]], list[dict]]:
+    """从全部正式上榜玩家中评选频道唯一趣味称号（不受搜索/档位筛选影响）。"""
+    titles_by_pid: dict[int, list[dict]] = defaultdict(list)
+    leaders: list[dict] = []
+    if not ranked_all:
+        return titles_by_pid, leaders
+
+    min_games = int(cfg["min_games"])
+
+    def _award(key: str, label: str, icon: str, color: str, winner: dict | None, desc_text: str) -> None:
+        if winner is None:
+            return
+        badge = {
+            "key": key,
+            "label": label,
+            "icon": icon,
+            "color": color,
+            "desc": desc_text,
+        }
+        titles_by_pid[int(winner["player_id"])].append(badge)
+        leaders.append(
+            {
+                **badge,
+                "player_id": int(winner["player_id"]),
+                "game_id": winner["game_id"],
+                "tier_icon": winner["tier_icon"],
+                "score": int(winner["score"]),
+            }
+        )
+
+    # 1. 独角马王（按积分第一名）
+    king = min(ranked_all, key=_sort_key("score"))
+    _award(
+        "king",
+        "独角马王",
+        "👑",
+        "#9333ea",
+        king,
+        f"{king['score']} 分 · 积分榜第 1",
+    )
+
+    # 2. 连胜狂魔（最高连胜 ≥ 3）
+    streak_pool = [r for r in ranked_all if r["max_win_streak"] >= 3]
+    if streak_pool:
+        streak_king = min(
+            streak_pool,
+            key=lambda r: (-r["max_win_streak"], -r["score"], -r["win_rate"], r["game_id"]),
+        )
+        _award(
+            "streak_king",
+            "连胜狂魔",
+            "🔥",
+            "#ea580c",
+            streak_king,
+            f"最高 {streak_king['max_win_streak']} 连胜",
+        )
+
+    # 3. 频道肝帝（出勤局数最多，≥ 5）
+    iron_pool = [r for r in ranked_all if r["games"] >= 5]
+    if iron_pool:
+        ironman = min(
+            iron_pool,
+            key=lambda r: (-r["games"], -r["wins"], -r["score"], r["game_id"]),
+        )
+        _award(
+            "ironman",
+            "频道肝帝",
+            "🛠",
+            "#0284c7",
+            ironman,
+            f"出勤 {ironman['games']} 局",
+        )
+
+    # 4. 高胜率刺客（场次 ≥ max(定级场次, 8)）
+    assassin_min = max(min_games, 8)
+    assassin_pool = [r for r in ranked_all if r["games"] >= assassin_min]
+    if assassin_pool:
+        assassin = min(
+            assassin_pool,
+            key=lambda r: (-r["win_rate"], -r["wins"], -r["games"], r["game_id"]),
+        )
+        _award(
+            "assassin",
+            "高胜率刺客",
+            "🎯",
+            "#059669",
+            assassin,
+            f"{assassin['win_rate']:.1f}%（{assassin['wins']}胜{assassin['losses']}负）",
+        )
+
+    # 5. 本周黑马（近 7 天净涨分最多，> 0）
+    horse_pool = [r for r in ranked_all if r.get("recent_7d_delta", 0) > 0]
+    if horse_pool:
+        dark_horse = min(
+            horse_pool,
+            key=lambda r: (-r["recent_7d_delta"], -r["score"], -r["win_rate"], r["game_id"]),
+        )
+        _award(
+            "dark_horse",
+            "本周黑马",
+            "🚀",
+            "#d97706",
+            dark_horse,
+            f"近 7 天 +{dark_horse['recent_7d_delta']} 分",
+        )
+
+    return titles_by_pid, leaders
+
+
 def _compute_board(
     session: Session,
     merchant_id: int,
@@ -250,10 +371,12 @@ def _compute_board(
     stmt = (
         select(
             GameSession.id,
+            GameSession.name,
             GameSession.played_at,
             SessionPlayer.player_id,
             SessionPlayer.side,
             Player.game_id,
+            Player.honor_motto,
         )
         .join(SessionPlayer, SessionPlayer.session_id == GameSession.id)
         .join(Player, Player.id == SessionPlayer.player_id)
@@ -281,39 +404,233 @@ def _compute_board(
     floor_enabled = bool(cfg["floor_enabled"])
     min_score = int(cfg["min_score"])
     min_games = int(cfg["min_games"])
+    recent_7d_bound = bound_start_text((now_cn().date() - timedelta(days=6)).isoformat())
 
     stats: dict[int, dict] = {}
     session_ids: set[int] = set()
+    highlights: list[dict] = []
 
-    for sess_id, played_at, pid, side, game_id in raw_rows:
-        session_ids.add(int(sess_id))
-        rec = stats.get(int(pid))
-        if rec is None:
-            rec = {
-                "player_id": int(pid),
-                "game_id": str(game_id),
-                "score": base_score,
-                "wins": 0,
-                "losses": 0,
-                "current_streak": 0,
-                "max_win_streak": 0,
-                "last_played_at": "",
-            }
-            stats[int(pid)] = rec
-        if side == "win":
-            rec["score"] += win_delta
-            rec["wins"] += 1
-            rec["current_streak"] = rec["current_streak"] + 1 if rec["current_streak"] >= 0 else 1
-            if rec["current_streak"] > rec["max_win_streak"]:
-                rec["max_win_streak"] = rec["current_streak"]
-        else:
-            next_score = rec["score"] - loss_delta
-            if floor_enabled and next_score < min_score:
-                next_score = min_score
-            rec["score"] = next_score
-            rec["losses"] += 1
-            rec["current_streak"] = rec["current_streak"] - 1 if rec["current_streak"] <= 0 else -1
-        rec["last_played_at"] = str(played_at or "")
+    # 按场次聚合同场胜方，方便生成「终结连胜」快讯
+    grouped_sessions: list[tuple[int, str, str, list[tuple[int, str, str, str]]]] = []
+    cur_sess_id: int | None = None
+    cur_sess_name = ""
+    cur_played_at = ""
+    cur_rows: list[tuple[int, str, str, str]] = []
+    for sess_id, sess_name, played_at, pid, side, game_id, honor_motto in raw_rows:
+        sid = int(sess_id)
+        if cur_sess_id != sid:
+            if cur_sess_id is not None:
+                grouped_sessions.append((cur_sess_id, cur_sess_name, cur_played_at, cur_rows))
+            cur_sess_id = sid
+            cur_sess_name = str(sess_name or f"场次 #{sid}")
+            cur_played_at = str(played_at or "")
+            cur_rows = []
+        cur_rows.append((int(pid), str(side), str(game_id), str(honor_motto or "")))
+    if cur_sess_id is not None:
+        grouped_sessions.append((cur_sess_id, cur_sess_name, cur_played_at, cur_rows))
+
+    for sid, sess_name, played_at, participants in grouped_sessions:
+        session_ids.add(sid)
+        is_recent_7d = bool(played_at and played_at >= recent_7d_bound)
+        winner_names = [gid for _pid, side, gid, _m in participants if side == "win"]
+        killer_label = (
+            f"{winner_names[0]} 所在队" if len(winner_names) > 1 else (winner_names[0] if winner_names else "对手")
+        )
+
+        sess_events: list[dict] = []
+
+        for pid, side, game_id, honor_motto in participants:
+            rec = stats.get(pid)
+            if rec is None:
+                rec = {
+                    "player_id": pid,
+                    "game_id": game_id,
+                    "honor_motto": honor_motto,
+                    "score": base_score,
+                    "recent_7d_delta": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "current_streak": 0,
+                    "max_win_streak": 0,
+                    "last_played_at": "",
+                }
+                stats[pid] = rec
+            else:
+                rec["honor_motto"] = honor_motto
+
+            prev_games = rec["wins"] + rec["losses"]
+            prev_score = rec["score"]
+            prev_streak = rec["current_streak"]
+            prev_tier = _classify_score(prev_score, cfg) if prev_games >= min_games else None
+
+            if side == "win":
+                delta = win_delta
+                rec["score"] += win_delta
+                rec["wins"] += 1
+                rec["current_streak"] = prev_streak + 1 if prev_streak >= 0 else 1
+                if rec["current_streak"] > rec["max_win_streak"]:
+                    rec["max_win_streak"] = rec["current_streak"]
+                if rec["current_streak"] in (5, 7, 9, 10, 12, 15, 20) or (
+                    rec["current_streak"] > 20 and rec["current_streak"] % 5 == 0
+                ):
+                    sess_events.append(
+                        {
+                            "kind": "win_streak",
+                            "icon": "🔥",
+                            "value": rec["current_streak"],
+                            "player_id": pid,
+                            "game_id": game_id,
+                        }
+                    )
+            else:
+                next_score = prev_score - loss_delta
+                if floor_enabled and next_score < min_score:
+                    next_score = min_score
+                delta = next_score - prev_score
+                rec["score"] = next_score
+                rec["losses"] += 1
+                rec["current_streak"] = prev_streak - 1 if prev_streak <= 0 else -1
+                if prev_streak >= 4:
+                    sess_events.append(
+                        {
+                            "kind": "streak_break",
+                            "icon": "⚔️",
+                            "value": prev_streak,
+                            "player_id": pid,
+                            "game_id": game_id,
+                        }
+                    )
+                elif rec["current_streak"] in (-5, -7, -10):
+                    sess_events.append(
+                        {
+                            "kind": "loss_streak",
+                            "icon": "🌧",
+                            "value": abs(rec["current_streak"]),
+                            "player_id": pid,
+                            "game_id": game_id,
+                        }
+                    )
+
+            if is_recent_7d:
+                rec["recent_7d_delta"] += delta
+
+            new_games = prev_games + 1
+            new_tier = _classify_score(rec["score"], cfg) if new_games >= min_games else None
+            if new_tier in ("unicorn", "top", "middle"):
+                if prev_tier is None and new_tier in ("unicorn", "top"):
+                    sess_events.append(
+                        {
+                            "kind": "tier_up",
+                            "icon": "🚀",
+                            "tier_label": TIER_META[new_tier]["label"],
+                            "is_debut": True,
+                            "player_id": pid,
+                            "game_id": game_id,
+                        }
+                    )
+                elif prev_tier is not None and TIER_RANK[new_tier] < TIER_RANK[prev_tier]:
+                    sess_events.append(
+                        {
+                            "kind": "tier_up",
+                            "icon": "🚀",
+                            "tier_label": TIER_META[new_tier]["label"],
+                            "is_debut": False,
+                            "player_id": pid,
+                            "game_id": game_id,
+                        }
+                    )
+
+            rec["last_played_at"] = played_at
+
+        # 同场同类型快讯自动合并，避免 5v5 一局刷出 5 条重复播报
+        by_kind: dict[str, list[dict]] = defaultdict(list)
+        for ev in sess_events:
+            by_kind[ev["kind"]].append(ev)
+
+        for kind, evs in by_kind.items():
+            if kind == "win_streak":
+                evs.sort(key=lambda e: -e["value"])
+                top = evs[0]
+                who = (
+                    top["game_id"]
+                    if len(evs) == 1
+                    else f"{top['game_id']} 等 {len(evs)} 人"
+                )
+                highlights.append(
+                    {
+                        "kind": "win_streak",
+                        "icon": "🔥",
+                        "text": f"{who}豪取 {top['value']} 连胜，状态拉满！",
+                        "session_name": sess_name,
+                        "played_at": played_at,
+                        "player_id": top["player_id"],
+                        "game_id": top["game_id"],
+                    }
+                )
+            elif kind == "streak_break":
+                evs.sort(key=lambda e: -e["value"])
+                top = evs[0]
+                who = (
+                    top["game_id"]
+                    if len(evs) == 1
+                    else f"{top['game_id']} 等 {len(evs)} 人"
+                )
+                highlights.append(
+                    {
+                        "kind": "streak_break",
+                        "icon": "⚔️",
+                        "text": f"{killer_label}终结了 {who}的 {top['value']} 连胜！",
+                        "session_name": sess_name,
+                        "played_at": played_at,
+                        "player_id": top["player_id"],
+                        "game_id": top["game_id"],
+                    }
+                )
+            elif kind == "loss_streak":
+                evs.sort(key=lambda e: -e["value"])
+                top = evs[0]
+                who = (
+                    top["game_id"]
+                    if len(evs) == 1
+                    else f"{top['game_id']} 等 {len(evs)} 人"
+                )
+                highlights.append(
+                    {
+                        "kind": "loss_streak",
+                        "icon": "🌧",
+                        "text": f"{who}遭遇 {top['value']} 连败，快去点个加油~",
+                        "session_name": sess_name,
+                        "played_at": played_at,
+                        "player_id": top["player_id"],
+                        "game_id": top["game_id"],
+                    }
+                )
+            elif kind == "tier_up":
+                by_tier: dict[tuple[str, bool], list[dict]] = defaultdict(list)
+                for e in evs:
+                    by_tier[(e["tier_label"], e["is_debut"])].append(e)
+                for (t_label, is_debut), tevs in by_tier.items():
+                    top = tevs[0]
+                    who = (
+                        top["game_id"]
+                        if len(tevs) == 1
+                        else f"{top['game_id']} 等 {len(tevs)} 人"
+                    )
+                    verb = "刚刚定级冲进" if is_debut else "晋升"
+                    highlights.append(
+                        {
+                            "kind": "tier_up",
+                            "icon": "🚀",
+                            "text": f"{who}{verb}【{t_label}】！",
+                            "session_name": sess_name,
+                            "played_at": played_at,
+                            "player_id": top["player_id"],
+                            "game_id": top["game_id"],
+                        }
+                    )
+
+    # 倒序取最近 10 条合并后的精简快讯
+    highlights = list(reversed(highlights[-10:]))
 
     ranked_all: list[dict] = []
     unranked_all: list[dict] = []
@@ -334,7 +651,9 @@ def _compute_board(
             "rank": None,
             "player_id": rec["player_id"],
             "game_id": rec["game_id"],
+            "honor_motto": rec["honor_motto"],
             "score": int(rec["score"]),
+            "recent_7d_delta": int(rec["recent_7d_delta"]),
             "wins": int(rec["wins"]),
             "losses": int(rec["losses"]),
             "games": int(games),
@@ -352,12 +671,17 @@ def _compute_board(
             "current_streak": int(rec["current_streak"]),
             "max_win_streak": int(rec["max_win_streak"]),
             "last_played_at": rec["last_played_at"],
+            "titles": [],
         }
         tier_counts[tier_key] += 1
         if is_ranked:
             ranked_all.append(item)
         else:
             unranked_all.append(item)
+
+    titles_by_pid, title_leaders = _compute_titles(ranked_all, cfg)
+    for item in ranked_all:
+        item["titles"] = titles_by_pid.get(int(item["player_id"]), [])
 
     sorter = _sort_key(sort_key_name)
     ranked_all.sort(key=sorter)
@@ -395,6 +719,8 @@ def _compute_board(
         "total_players": len(ranked_all) + len(unranked_all),
         "tier_counts": tier_counts,
         "tiers": _build_tiers(cfg),
+        "title_leaders": title_leaders,
+        "highlights": highlights,
         "items": filtered_ranked,
         "unranked_items": filtered_unranked,
         "_ranked_by_pid": {int(item["player_id"]): item for item in ranked_all},
@@ -407,13 +733,15 @@ def _strip_internal(board: dict) -> dict:
 
 
 def _strip_player_ids_if_public(board: dict) -> dict:
-    """公开榜单不需要暴露内部 player_id，只保留对外展示字段。"""
+    """公开榜单不暴露内部 player_id 与玩家自定义宣言，只保留对外展示字段。"""
     def _clean_item(item: dict) -> dict:
-        return {k: v for k, v in item.items() if k != "player_id"}
+        return {k: v for k, v in item.items() if k not in ("player_id", "honor_motto")}
 
     out = _strip_internal(board)
     out["items"] = [_clean_item(i) for i in out["items"]]
     out["unranked_items"] = [_clean_item(i) for i in out["unranked_items"]]
+    out["title_leaders"] = [_clean_item(i) for i in out.get("title_leaders", [])]
+    out["highlights"] = [_clean_item(i) for i in out.get("highlights", [])]
     return out
 
 
@@ -568,10 +896,139 @@ def _public_config_summary(cfg: dict) -> dict:
     }
 
 
+def _get_active_player_or_404(
+    session: Session, merchant_id: int, target_player_id: int
+) -> Player:
+    player = session.get(Player, int(target_player_id))
+    if (
+        player is None
+        or int(player.merchant_id) != int(merchant_id)
+        or player.deleted_at is not None
+        or player.is_blacklisted
+    ):
+        raise NotFoundError("找不到该玩家")
+    return player
+
+
+def _load_comment_summaries(
+    session: Session, merchant_id: int, player_ids: set[int]
+) -> tuple[dict[int, int], dict[int, dict]]:
+    """批量统计玩家墙评论数与每名玩家获赞最高的一条主评论（严格隐藏匿名真实作者）。"""
+    if not player_ids:
+        return {}, {}
+
+    count_rows = session.execute(
+        select(PlayerComment.target_player_id, func.count())
+        .where(
+            PlayerComment.merchant_id == merchant_id,
+            PlayerComment.target_player_id.in_(player_ids),
+            PlayerComment.deleted_at.is_(None),
+        )
+        .group_by(PlayerComment.target_player_id)
+    ).all()
+    counts = {int(pid): int(cnt) for pid, cnt in count_rows}
+
+    root_rows = list(
+        session.scalars(
+            select(PlayerComment)
+            .where(
+                PlayerComment.merchant_id == merchant_id,
+                PlayerComment.target_player_id.in_(player_ids),
+                PlayerComment.parent_id.is_(None),
+                PlayerComment.deleted_at.is_(None),
+            )
+            .order_by(desc(PlayerComment.like_count), desc(PlayerComment.id))
+        )
+    )
+    top_raw: dict[int, PlayerComment] = {}
+    author_ids: set[int] = set()
+    for row in root_rows:
+        tpid = int(row.target_player_id)
+        if tpid not in top_raw:
+            top_raw[tpid] = row
+            if not row.is_anonymous:
+                author_ids.add(int(row.author_player_id))
+
+    authors = (
+        {
+            int(p.id): str(p.game_id)
+            for p in session.scalars(select(Player).where(Player.id.in_(author_ids)))
+        }
+        if author_ids
+        else {}
+    )
+    top_map: dict[int, dict] = {}
+    for tpid, row in top_raw.items():
+        author_name = (
+            "匿名玩家"
+            if row.is_anonymous
+            else authors.get(int(row.author_player_id), "玩家")
+        )
+        top_map[tpid] = {
+            "content": str(row.content),
+            "author_name": author_name,
+            "is_anonymous": bool(row.is_anonymous),
+            "like_count": int(row.like_count),
+        }
+    return counts, top_map
+
+
+def _load_reaction_summaries(
+    session: Session,
+    merchant_id: int,
+    player_ids: set[int],
+    viewer_player_id: int | None,
+) -> tuple[dict[int, dict[str, int]], dict[int, list[str]]]:
+    """批量读取表态累计计数与当前玩家今日已表态类型。"""
+    if not player_ids:
+        return {}, {}
+
+    counts_map: dict[int, dict[str, int]] = defaultdict(
+        lambda: {"worship": 0, "challenge": 0, "cheer": 0}
+    )
+    rows = session.execute(
+        select(
+            HonorReaction.target_player_id,
+            HonorReaction.reaction_type,
+            func.count(),
+        )
+        .where(
+            HonorReaction.merchant_id == merchant_id,
+            HonorReaction.target_player_id.in_(player_ids),
+        )
+        .group_by(HonorReaction.target_player_id, HonorReaction.reaction_type)
+    ).all()
+    for tpid, rtype, cnt in rows:
+        if rtype in REACTION_TYPES:
+            counts_map[int(tpid)][str(rtype)] = int(cnt)
+
+    my_map: dict[int, list[str]] = defaultdict(list)
+    if viewer_player_id is not None:
+        today = now_cn().date().isoformat()
+        mine_rows = session.execute(
+            select(HonorReaction.target_player_id, HonorReaction.reaction_type).where(
+                HonorReaction.merchant_id == merchant_id,
+                HonorReaction.actor_player_id == int(viewer_player_id),
+                HonorReaction.reacted_on == today,
+                HonorReaction.target_player_id.in_(player_ids),
+            )
+        ).all()
+        for tpid, rtype in mine_rows:
+            if rtype in REACTION_TYPES:
+                my_map[int(tpid)].append(str(rtype))
+
+    return counts_map, my_map
+
+
+def _empty_reactions() -> dict[str, int]:
+    return {"worship": 0, "challenge": 0, "cheer": 0}
+
+
 def get_portal_board(
     session: Session,
     merchant_id: int,
     *,
+    viewer_player_id: int | None = None,
     period: str = "season",
     sort_by: str = "score",
     tier: str = "",
@@ -586,6 +1043,8 @@ def get_portal_board(
             "config": _public_config_summary(cfg),
             "tiers": _build_tiers(cfg),
             "tier_counts": {k: 0 for k in (*TIER_ORDER, "unranked")},
+            "title_leaders": [],
+            "highlights": [],
             "items": [],
             "unranked_items": [],
             "total_sessions": 0,
@@ -602,12 +1061,288 @@ def get_portal_board(
         tier_filter=tier,
         q=q,
     )
+    all_pids = {
+        int(i["player_id"]) for i in (*board["items"], *board["unranked_items"])
+    }
+    comment_counts, top_comments = _load_comment_summaries(session, merchant_id, all_pids)
+    reaction_counts, my_reactions = _load_reaction_summaries(
+        session, merchant_id, all_pids, viewer_player_id
+    )
+
+    for item in (*board["items"], *board["unranked_items"]):
+        pid = int(item["player_id"])
+        item["comment_count"] = comment_counts.get(pid, 0)
+        item["top_comment"] = top_comments.get(pid)
+        item["reactions"] = dict(reaction_counts.get(pid, _empty_reactions()))
+        item["my_reactions"] = list(my_reactions.get(pid, []))
+
     return {
         "enabled": True,
         "merchant_name": merchant.name,
         "score_name": cfg["score_name"],
         "config": _public_config_summary(cfg),
-        **_strip_player_ids_if_public(board),
+        **_strip_internal(board),
+    }
+
+
+def toggle_reaction(
+    session: Session,
+    player_actor: PlayerActor,
+    target_player_id: int,
+    reaction_type: str,
+) -> dict:
+    """玩家对他人实名趣味表态（膜拜 / 约战 / 加油），每人每天对同人同类型仅一次，再点取消。"""
+    rtype = (reaction_type or "").strip().lower()
+    if rtype not in REACTION_TYPES:
+        raise AppError("不支持的表态类型")
+    target = _get_active_player_or_404(session, player_actor.merchant_id, target_player_id)
+    if int(target.id) == int(player_actor.id):
+        raise AppError("不能给自己表态哦，去给其他玩家点一个吧")
+
+    today = now_cn().date().isoformat()
+    existing = session.scalar(
+        select(HonorReaction).where(
+            HonorReaction.merchant_id == player_actor.merchant_id,
+            HonorReaction.target_player_id == int(target.id),
+            HonorReaction.actor_player_id == int(player_actor.id),
+            HonorReaction.reaction_type == rtype,
+            HonorReaction.reacted_on == today,
+        )
+    )
+    if existing is not None:
+        session.delete(existing)
+        reacted = False
+    else:
+        session.add(
+            HonorReaction(
+                merchant_id=player_actor.merchant_id,
+                target_player_id=int(target.id),
+                actor_player_id=int(player_actor.id),
+                reaction_type=rtype,
+                reacted_on=today,
+                created_at=now_text(),
+            )
+        )
+        reacted = True
+    session.flush()
+
+    counts_map, my_map = _load_reaction_summaries(
+        session,
+        player_actor.merchant_id,
+        {int(target.id)},
+        player_actor.id,
+    )
+    return {
+        "target_player_id": int(target.id),
+        "reaction_type": rtype,
+        "reacted": reacted,
+        "reactions": dict(counts_map.get(int(target.id), _empty_reactions())),
+        "my_reactions": list(my_map.get(int(target.id), [])),
+    }
+
+
+def update_honor_motto(
+    session: Session,
+    player_actor: PlayerActor,
+    motto: str,
+) -> dict:
+    """玩家更新本人的荣誉宣言（短签名，最多 20 字，传空清空）。"""
+    clean = " ".join((motto or "").replace("\r", " ").replace("\n", " ").split())
+    if len(clean) > 20:
+        raise AppError("荣誉宣言最多 20 个字")
+    player = _get_active_player_or_404(session, player_actor.merchant_id, player_actor.id)
+    player.honor_motto = clean
+    player.honor_motto_updated_at = now_text()
+    session.flush()
+    return {
+        "player_id": int(player.id),
+        "honor_motto": player.honor_motto,
+        "honor_motto_updated_at": player.honor_motto_updated_at,
+    }
+
+
+def clear_honor_motto_by_admin(
+    session: Session,
+    actor: Actor,
+    target_player_id: int,
+    *,
+    ip: str = "",
+) -> dict:
+    """管理员清空玩家违规荣誉宣言，写入审计日志。"""
+    player = session.get(Player, int(target_player_id))
+    if player is None or int(player.merchant_id) != int(actor.merchant_id):
+        raise NotFoundError("找不到该玩家")
+    old_motto = player.honor_motto or ""
+    player.honor_motto = ""
+    player.honor_motto_updated_at = now_text()
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=actor.merchant_id,
+        user_id=actor.id,
+        action="clear_honor_motto",
+        target_type="player",
+        target_id=int(player.id),
+        detail=f"清空玩家 {player.game_id} 的荣誉宣言（原：{old_motto or '空'}）",
+        ip=ip,
+    )
+    return {"ok": True, "player_id": int(player.id), "old_motto": old_motto}
+
+
+def _pick_relation(
+    rows: list[dict],
+    *,
+    mode: str,
+    exclude_id: int | None = None,
+) -> dict | None:
+    """从关系统计中挑选黄金搭档/卧龙凤雏/宿敌/提款机（优先 ≥3 局样本，不足退 ≥2 局）。"""
+    pool_all = [r for r in rows if exclude_id is None or r["player_id"] != exclude_id]
+    pool_3 = [r for r in pool_all if r["games"] >= 3]
+    pool = pool_3 if pool_3 else [r for r in pool_all if r["games"] >= 2]
+    if not pool:
+        return None
+    if mode == "high":
+        best = min(pool, key=lambda r: (-r["win_rate"], -r["wins"], -r["games"], r["game_id"]))
+    else:
+        best = min(pool, key=lambda r: (r["win_rate"], r["wins"], -r["losses"], -r["games"], r["game_id"]))
+    return best
+
+
+def get_player_profile(
+    session: Session,
+    merchant_id: int,
+    viewer_player_id: int,
+    target_player_id: int,
+    *,
+    period: str = "season",
+) -> dict:
+    """玩家荣誉档案：基础战绩、称号、黄金搭档/卧龙凤雏、宿敌/提款机、表态实名名单、热评。"""
+    target = _get_active_player_or_404(session, merchant_id, target_player_id)
+    _merchant, _row, cfg = _effective_config(session, merchant_id)
+    board = _compute_board(session, merchant_id, cfg, period=period, sort_by="score")
+    entry = board["_ranked_by_pid"].get(int(target.id)) or board["_unranked_by_pid"].get(int(target.id))
+
+    # 统计搭档与对手（仅计同周期内有效清包局）
+    _rp, period_label, start_bound, end_bound = _resolve_period_bounds(period, cfg)
+    sess_stmt = (
+        select(SessionPlayer.session_id, SessionPlayer.side)
+        .join(GameSession, GameSession.id == SessionPlayer.session_id)
+        .where(
+            GameSession.merchant_id == merchant_id,
+            GameSession.mode == "settle",
+            GameSession.voided_at.is_(None),
+            SessionPlayer.player_id == int(target.id),
+            SessionPlayer.side.in_(("win", "loss")),
+        )
+    )
+    if start_bound is not None:
+        sess_stmt = sess_stmt.where(GameSession.played_at >= start_bound)
+    if end_bound is not None:
+        sess_stmt = sess_stmt.where(GameSession.played_at <= end_bound)
+    target_sessions = {int(sid): str(side) for sid, side in session.execute(sess_stmt).all()}
+
+    teammates: dict[int, dict] = {}
+    opponents: dict[int, dict] = {}
+    if target_sessions:
+        other_rows = session.execute(
+            select(
+                SessionPlayer.session_id,
+                SessionPlayer.player_id,
+                SessionPlayer.side,
+                Player.game_id,
+            )
+            .join(Player, Player.id == SessionPlayer.player_id)
+            .where(
+                SessionPlayer.session_id.in_(set(target_sessions.keys())),
+                SessionPlayer.player_id != int(target.id),
+                SessionPlayer.side.in_(("win", "loss")),
+                Player.merchant_id == merchant_id,
+                Player.deleted_at.is_(None),
+                Player.is_blacklisted.is_(False),
+            )
+        ).all()
+        for sid, opid, oside, ogid in other_rows:
+            tside = target_sessions[int(sid)]
+            won = tside == "win"
+            bucket = teammates if str(oside) == tside else opponents
+            rec = bucket.get(int(opid))
+            if rec is None:
+                rec = {"player_id": int(opid), "game_id": str(ogid), "games": 0, "wins": 0, "losses": 0}
+                bucket[int(opid)] = rec
+            rec["games"] += 1
+            if won:
+                rec["wins"] += 1
+            else:
+                rec["losses"] += 1
+
+    def _finalize(bucket: dict[int, dict]) -> list[dict]:
+        out = []
+        for rec in bucket.values():
+            games = rec["games"]
+            wr = round(rec["wins"] * 100.0 / games, 1) if games > 0 else 0.0
+            out.append({**rec, "win_rate": wr})
+        return out
+
+    tm_list = _finalize(teammates)
+    op_list = _finalize(opponents)
+    best_partner = _pick_relation(tm_list, mode="high")
+    worst_partner = _pick_relation(
+        tm_list,
+        mode="low",
+        exclude_id=best_partner["player_id"] if best_partner else None,
+    )
+    nemesis = _pick_relation(op_list, mode="low")
+    prey = _pick_relation(
+        op_list,
+        mode="high",
+        exclude_id=nemesis["player_id"] if nemesis else None,
+    )
+
+    comment_counts, top_comments = _load_comment_summaries(session, merchant_id, {int(target.id)})
+    reaction_counts, my_reactions = _load_reaction_summaries(
+        session, merchant_id, {int(target.id)}, viewer_player_id
+    )
+
+    # 最近实名表态名单（每类最多 8 位去重玩家）
+    react_rows = session.execute(
+        select(HonorReaction.reaction_type, Player.game_id, HonorReaction.created_at)
+        .join(Player, Player.id == HonorReaction.actor_player_id)
+        .where(
+            HonorReaction.merchant_id == merchant_id,
+            HonorReaction.target_player_id == int(target.id),
+            Player.deleted_at.is_(None),
+        )
+        .order_by(desc(HonorReaction.id))
+        .limit(120)
+    ).all()
+    recent_reactors: dict[str, list[str]] = {k: [] for k in REACTION_TYPES}
+    seen_reactors: dict[str, set[str]] = {k: set() for k in REACTION_TYPES}
+    for rtype, gid, _ts in react_rows:
+        rt = str(rtype)
+        name = str(gid)
+        if rt in recent_reactors and name not in seen_reactors[rt] and len(recent_reactors[rt]) < 8:
+            seen_reactors[rt].add(name)
+            recent_reactors[rt].append(name)
+
+    return {
+        "player_id": int(target.id),
+        "game_id": target.game_id,
+        "honor_motto": target.honor_motto or "",
+        "score_name": cfg["score_name"],
+        "period": board["period"],
+        "period_label": period_label,
+        "entry": entry,
+        "comment_count": comment_counts.get(int(target.id), 0),
+        "top_comment": top_comments.get(int(target.id)),
+        "reactions": dict(reaction_counts.get(int(target.id), _empty_reactions())),
+        "my_reactions": list(my_reactions.get(int(target.id), [])),
+        "recent_reactors": recent_reactors,
+        "relations": {
+            "best_partner": best_partner,
+            "worst_partner": worst_partner,
+            "nemesis": nemesis,
+            "prey": prey,
+        },
     }
 
 

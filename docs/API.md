@@ -203,6 +203,8 @@ Authorization: Bearer <access_token>
 | GET | `/reconcile` | 对账，仅管理员；同时校验现金押金和赠金两条恒等式 |
 | GET | `/settings` | 读设置；管理员返回含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents`，店员仅返回基础门店与押金线设置（隐藏所有分红配置） |
 | PATCH | `/settings` | 改设置，仅管理员；含 `dividend_*`、`player_portal_enabled`、`settle_mode_enabled`、`settle_stake_cents`、`website_url` |
+| GET | `/settings/tools-order` | 读取当前登录账号的小工具卡片云端排序（店员/管理员各自独立） |
+| PUT | `/settings/tools-order` | 保存当前登录账号的小工具卡片云端排序 `{order: string[]}`（传空数组恢复默认） |
 | GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例，非管理员仅返回本人一行、本人汇总与本人实际生效 `dividend_rate_percent`（隐藏其他人数据、默认/自定义标识与全店默认比例） |
 | GET | `/summary/account-maintenance` | 按操作人统计玩家段位位置（`account`）维护数量（v28） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |
@@ -339,6 +341,7 @@ Authorization: Bearer <access_token>
 | GET | `/player-wall?q` | 店员/管理员查看本店玩家墙 |
 | GET | `/player-wall/{target_player_id}/comments` | 店员/管理员查看评论区（管理员返回匿名评论的 `real_author_game_id`） |
 | DELETE | `/player-wall/comments/{comment_id}` | 仅门店管理员删除任意违规评论/回复（记审计日志） |
+| DELETE | `/player-wall/{target_player_id}/honor-motto` | 仅门店管理员清空玩家违规荣誉宣言（记审计日志） |
 
 ## 频道签到活动（v25/v26）
 
@@ -350,15 +353,18 @@ Authorization: Bearer <access_token>
 | GET | `/public/checkin-rewards` | 官网 A2 公开签到领奖名单（不含 `player_id` 与押金余额） |
 | GET | `/player-portal/me/checkin` | 玩家端获取本人签到状态（未报名返回 `enrolled: false` 引导态；已报名返回连续天数、今日状态、下一档提示与个人领奖记录） |
 
-## 荣誉榜（v40）
+## 荣誉榜（v40 / v42 社区互动）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/honors/overview?period&date_from&date_to&sort&tier&q` | 店员/管理员查看本店荣誉榜（含配置、五档计数、正式榜与定级中）；`period`: `season\|all\|month\|week\|30d\|custom`，`sort`: `score\|net_wins\|win_rate` |
+| GET | `/honors/overview?period&date_from&date_to&sort&tier&q` | 店员/管理员查看本店荣誉榜（含配置、五档计数、称号榜、快讯、正式榜与定级中）；`period`: `season\|all\|month\|week\|30d\|custom`，`sort`: `score\|net_wins\|win_rate` |
 | PUT | `/honors/config` | 仅门店管理员更新 `{enabled?, public_enabled?, score_name?, base_score?, win_delta?, loss_delta?, floor_enabled?, min_score?, min_games?, unicorn_min?, top_min?, middle_min?, low_min?, season_start_date?}` |
 | GET | `/player-portal/me/honor?period` | 玩家端获取本人荣誉榜状态（排位分、名次、定级进度、胜负与徽章；不含 `player_id` 与押金信息） |
-| GET | `/player-portal/honors?period&sort&tier&q` | 玩家端获取本店荣誉榜（受 `enabled` 控制，不含 `player_id` 与押金信息） |
-| GET | `/public/honors?period&sort&tier&q` | 官网公开荣誉榜（受 `enabled` 与 `public_enabled` 双开关控制；展示完整游戏 ID 与五档徽章，不含 `player_id` 与任何敏感字段） |
+| GET | `/player-portal/honors?period&sort&tier&q` | 玩家端获取本店荣誉榜（受 `enabled` 控制，含称号墙 `title_leaders`、快讯 `highlights`、荣誉宣言 `honor_motto`、评论数/高赞热评与表态计数，返回 `player_id` 供互动联动；绝不含押金/备注/匿名真实作者） |
+| GET | `/player-portal/honors/{target_player_id}/profile?period` | 玩家端获取某玩家荣誉档案（战绩、称号、黄金搭档/卧龙凤雏、一生宿敌/提款机、实名表态名单与热评；跨商家/已删/黑名单返回 404） |
+| POST | `/player-portal/honors/{target_player_id}/react` | `{reaction_type: "worship"\|"challenge"\|"cheer"}` 实名趣味表态（每人每日同人同类型限一次，再点取消；禁给自己点） |
+| PUT | `/player-portal/me/honor-motto` | `{motto}` 玩家更新或清空本人荣誉宣言（去换行压缩空白，≤20 字） |
+| GET | `/public/honors?period&sort&tier&q` | 官网公开荣誉榜（受 `enabled` 与 `public_enabled` 双开关控制；展示完整游戏 ID、五档徽章、称号与快讯，严格不含 `player_id`、`honor_motto`、表态、评论及任何敏感字段） |
 
 ## 约定
 

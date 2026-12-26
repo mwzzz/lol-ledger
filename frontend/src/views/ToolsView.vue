@@ -3,7 +3,7 @@
     <div class="page-head">
       <span class="page-title">小工具</span>
       <span class="page-sub">
-        {{ sorting ? '拖动卡片调整顺序，或使用箭头微调，自动保存。' : '日常用得到的小功能，会陆续增加。' }}
+        {{ sorting ? '拖动卡片调整顺序，或使用箭头微调，自动同步到云端账号。' : '日常用得到的小功能，会陆续增加。' }}
       </span>
       <div class="spacer"></div>
       <template v-if="sorting">
@@ -108,6 +108,7 @@ import { ElMessage } from 'element-plus'
 import { computed, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { settingsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
 interface ToolDef {
@@ -201,21 +202,57 @@ function normalizeOrder(raw: unknown): string[] {
   return next
 }
 
-function loadOrder() {
+let syncReqId = 0
+
+function readLocalOrder(): string[] | null {
   try {
     const raw = localStorage.getItem(storageKey())
-    orderIds.value = raw ? normalizeOrder(JSON.parse(raw)) : DEFAULT_TOOLS.map((t) => t.id)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed) || !parsed.length) return null
+    return normalizeOrder(parsed)
   } catch {
-    orderIds.value = DEFAULT_TOOLS.map((t) => t.id)
+    return null
+  }
+}
+
+function writeLocalOrder(ids: string[]) {
+  try {
+    localStorage.setItem(storageKey(), JSON.stringify(ids))
+  } catch {
+    // 忽略无痕模式或存储空间限制
+  }
+}
+
+async function loadOrder() {
+  const reqId = ++syncReqId
+  const local = readLocalOrder()
+  orderIds.value = local ?? DEFAULT_TOOLS.map((t) => t.id)
+  if (!auth.user) return
+
+  try {
+    const res = await settingsApi.getToolsOrder()
+    if (reqId !== syncReqId) return
+    if (Array.isArray(res?.order) && res.order.length > 0) {
+      const normalized = normalizeOrder(res.order)
+      orderIds.value = normalized
+      writeLocalOrder(normalized)
+    } else if (local) {
+      // 首次从本地迁移到云端，保留用户原有排序
+      await settingsApi.saveToolsOrder(local)
+    }
+  } catch {
+    // 网络异常时先保留本地缓存顺序
   }
 }
 
 function saveOrder() {
-  try {
-    localStorage.setItem(storageKey(), JSON.stringify(orderIds.value))
-  } catch {
-    // 忽略无痕模式或存储空间限制
-  }
+  const snapshot = [...orderIds.value]
+  writeLocalOrder(snapshot)
+  if (!auth.user) return
+  void settingsApi.saveToolsOrder(snapshot).catch(() => {
+    // http 拦截器已提示错误
+  })
 }
 
 const orderedTools = computed<ToolDef[]>(() => {
@@ -279,20 +316,27 @@ function onDragEnd() {
   dragOverId.value = null
 }
 
-function resetOrder() {
+async function resetOrder() {
   orderIds.value = DEFAULT_TOOLS.map((t) => t.id)
   try {
     localStorage.removeItem(storageKey())
   } catch {
     // ignore
   }
-  ElMessage.success('已恢复默认顺序')
+  if (auth.user) {
+    try {
+      await settingsApi.saveToolsOrder([])
+    } catch {
+      return
+    }
+  }
+  ElMessage.success('已恢复默认顺序（已同步云端）')
 }
 
 watch(
-  () => auth.user?.username,
+  () => auth.user?.id,
   () => {
-    loadOrder()
+    void loadOrder()
   },
   { immediate: true },
 )

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -354,3 +356,54 @@ def update(
             ip=ip,
         )
     return snapshot(session, merchant_id)
+
+
+_TOOL_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def _tools_order_key(user_id: int) -> str:
+    return f"tools_order_u{int(user_id)}"
+
+
+def get_tools_order(session: Session, merchant_id: int, user_id: int) -> list[str]:
+    raw = get_text(session, merchant_id, _tools_order_key(user_id)).strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in parsed:
+        if isinstance(item, str) and _TOOL_ID_RE.match(item) and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def set_tools_order(
+    session: Session, actor: Actor, order: list[str]
+) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in order or []:
+        tid = str(item or "").strip()
+        if not tid:
+            continue
+        if not _TOOL_ID_RE.match(tid):
+            raise AppError(f"非法小工具标识：{tid}")
+        if tid not in seen:
+            seen.add(tid)
+            cleaned.append(tid)
+    set_text(
+        session,
+        actor.merchant_id,
+        _tools_order_key(actor.id),
+        json.dumps(cleaned, ensure_ascii=False),
+        actor.id,
+    )
+    session.flush()
+    return cleaned

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.deps import Actor, client_ip, get_current_user, get_read_db, get_write_db, require_admin
-from app.schemas import RechargeCampaignIn, SettingsUpdateIn
+from app.schemas import RechargeCampaignIn, SettingsUpdateIn, ToolsOrderIn
 from app.services import campaigns as campaign_service
 from app.services import options
 
@@ -44,6 +44,23 @@ def update_settings(
         website_url=payload.website_url,
         ip=client_ip(request),
     )
+
+
+@router.get("/tools-order")
+def read_tools_order(
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return {"order": options.get_tools_order(session, actor.merchant_id, actor.id)}
+
+
+@router.put("/tools-order")
+def update_tools_order(
+    payload: ToolsOrderIn,
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return {"order": options.set_tools_order(session, actor, payload.order)}
 
 
 @router.get("/recharge-campaigns")
