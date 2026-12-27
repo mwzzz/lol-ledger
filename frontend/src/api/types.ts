@@ -333,9 +333,9 @@ export interface OperatorSummaryRow extends SummaryTotals {
 export interface OperatorSummary {
   date_from: string
   date_to: string
-  dividend_mode: DividendMode
-  dividend_rate_percent: number
-  dividend_fixed_cents: number
+  dividend_mode?: DividendMode
+  dividend_rate_percent?: number
+  dividend_fixed_cents?: number
   rows: OperatorSummaryRow[]
   totals: SummaryTotals
 }

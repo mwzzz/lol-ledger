@@ -203,12 +203,12 @@ def operator_summary(
             "refund_cents": item["refund_cents"],
             "cash_diff_cents": item["add_deposit_cents"] - item["refund_cents"],
             "dividend_cents": dividend,
-            "dividend_rate_percent": user_rate,
             "salary_pay_method": (
                 "wechat" if user.salary_pay_method == "wechat" else "deposit"
             ),
         }
         if include_rate_meta:
+            row_data["dividend_rate_percent"] = user_rate
             row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None
         rows.append(row_data)
 
@@ -226,12 +226,12 @@ def operator_summary(
             "refund_cents": 0,
             "cash_diff_cents": 0,
             "dividend_cents": 0,
-            "dividend_rate_percent": user_rate,
             "salary_pay_method": (
                 "wechat" if user.salary_pay_method == "wechat" else "deposit"
             ),
         }
         if include_rate_meta:
+            row_data["dividend_rate_percent"] = user_rate
             row_data["dividend_rate_custom"] = user.dividend_rate_percent is not None
         rows.append(row_data)
 
@@ -258,17 +258,19 @@ def operator_summary(
     }
 
     today_text = now_cn().date().isoformat()
-    return {
+    payload: dict = {
         "date_from": date_from or today_text,
         "date_to": date_to or today_text,
         "start_text": start_text,
         "end_text": end_text,
-        "dividend_mode": mode,
-        "dividend_rate_percent": top_rate,
-        "dividend_fixed_cents": fixed,
         "rows": rows,
         "totals": totals,
     }
+    if include_rate_meta:
+        payload["dividend_mode"] = mode
+        payload["dividend_rate_percent"] = top_rate
+        payload["dividend_fixed_cents"] = fixed
+    return payload
 
 
 def account_maintenance_summary(

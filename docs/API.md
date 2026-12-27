@@ -205,7 +205,7 @@ Authorization: Bearer <access_token>
 | PATCH | `/settings` | 改设置，仅管理员；含 `dividend_*`、`player_portal_enabled`、`settle_mode_enabled`、`settle_stake_cents`、`website_url` |
 | GET | `/settings/tools-order` | 读取当前商家的小工具卡片云端排序（同商家全员同步） |
 | PUT | `/settings/tools-order` | 保存当前商家的小工具卡片云端排序 `{order: string[]}`（传空数组恢复默认，同商家全员同步） |
-| GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例，非管理员仅返回本人一行、本人汇总与本人实际生效 `dividend_rate_percent`（隐藏其他人数据、默认/自定义标识与全店默认比例） |
+| GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例/模式，非管理员仅返回本人一行与分红金额（彻底隐藏 `dividend_rate_percent`、`dividend_rate_custom`、`dividend_mode`、`dividend_fixed_cents` 及其他人数据） |
 | GET | `/summary/account-maintenance` | 按操作人统计玩家段位位置（`account`）维护数量（v28） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |
 | POST | `/settings/recharge-campaigns` | 新增档位 `{threshold_cents, bonus_cents}`，仅管理员 |

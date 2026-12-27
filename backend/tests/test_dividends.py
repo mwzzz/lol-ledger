@@ -539,16 +539,18 @@ def test_per_user_dividend_rates_and_staff_isolation(
     assert prev_by_id[staff["id"]] == 300
     assert prev_by_id[staff_b["id"]] == 500
 
-    # 店员调 summary/operators（含 actual=true）：只见自己一行、只见自己的比例、不透出 default/custom
+    # 店员调 summary/operators（含 actual=true）：只见自己一行、只见分红金额，不透出分红比例/模式/自定义标记
     for url in ("/api/v1/summary/operators", "/api/v1/summary/operators?actual=true"):
         staff_sum = client.get(url, headers=staff["headers"]).json()
         assert len(staff_sum["rows"]) == 1
         only_row = staff_sum["rows"][0]
         assert only_row["user"]["id"] == staff["id"]
         assert only_row["dividend_cents"] == 300
-        assert only_row["dividend_rate_percent"] == 30
+        assert "dividend_rate_percent" not in only_row
         assert "dividend_rate_custom" not in only_row
-        assert staff_sum["dividend_rate_percent"] == 30
+        assert "dividend_rate_percent" not in staff_sum
+        assert "dividend_mode" not in staff_sum
+        assert "dividend_fixed_cents" not in staff_sum
         assert staff_sum["totals"]["dividend_cents"] == 300
         assert staff_sum["totals"]["tea_cents"] == 1000
 

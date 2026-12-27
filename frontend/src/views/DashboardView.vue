@@ -90,15 +90,11 @@
             >
               <el-icon class="admin-lock-icon"><Lock /></el-icon>
             </el-tooltip>
-            <span class="rule-pill">
+            <span v-if="auth.isAdmin" class="rule-pill">
               {{
-                auth.isAdmin
-                  ? data.dividend_mode === 'fixed'
-                    ? `全店默认：每局固定 ¥${formatCents(data.dividend_fixed_cents)}`
-                    : `全店默认：茶水比例 ${data.dividend_rate_percent}%`
-                  : data.dividend_mode === 'fixed'
-                    ? `我的分红：每局固定 ¥${formatCents(data.dividend_fixed_cents)}`
-                    : `我的分红：茶水比例 ${data.dividend_rate_percent}%`
+                data.dividend_mode === 'fixed'
+                  ? `全店默认：每局固定 ¥${formatCents(data.dividend_fixed_cents ?? 0)}`
+                  : `全店默认：茶水比例 ${data.dividend_rate_percent ?? 0}%`
               }}
             </span>
           </div>
@@ -253,7 +249,7 @@
           <el-table-column label="分红" width="132" align="right">
             <template #default="{ row }">
               <b class="div mono">¥{{ formatCents(row.dividend_cents) }}</b>
-              <div class="cell-sub" :class="{ 'rate-custom': auth.isAdmin && row.dividend_rate_custom }">
+              <div v-if="auth.isAdmin" class="cell-sub" :class="{ 'rate-custom': row.dividend_rate_custom }">
                 {{ rowRateLabel(row) }}
               </div>
             </template>
@@ -275,7 +271,7 @@
               <div><span>收押金</span><b>¥{{ formatCents(row.add_deposit_cents) }}</b></div>
               <div><span>退押金</span><b>¥{{ formatCents(row.refund_cents) }}</b></div>
               <div>
-                <span>分红（{{ rowRateLabel(row) }}）</span>
+                <span>{{ auth.isAdmin ? `分红（${rowRateLabel(row)}）` : '分红' }}</span>
                 <b class="div">¥{{ formatCents(row.dividend_cents) }}</b>
               </div>
             </div>
@@ -707,9 +703,9 @@ const displayRows = computed<OperatorSummaryRow[]>(() =>
 )
 
 function rowRateLabel(row: OperatorSummaryRow): string {
+  if (!auth.isAdmin) return ''
   if (data.value.dividend_mode === 'fixed') return '每局固定'
-  const rate = row.dividend_rate_percent ?? data.value.dividend_rate_percent
-  if (!auth.isAdmin) return `${rate}%`
+  const rate = row.dividend_rate_percent ?? data.value.dividend_rate_percent ?? 0
   return `${rate}% · ${row.dividend_rate_custom ? '自定义' : '默认'}`
 }
 
