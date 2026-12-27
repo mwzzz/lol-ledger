@@ -21,6 +21,16 @@
       >
         官网 ↗
       </a>
+      <a
+        v-if="!auth.isSuperadmin"
+        href="https://cc.mwdec25.cn/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="site-link-pill desktop-only"
+        title="打开 LOL 自定义战绩助手：https://cc.mwdec25.cn/"
+      >
+        LOL助手 ↗
+      </a>
 
       <template v-if="!auth.isSuperadmin">
         <span class="ph-divider desktop-only"></span>
@@ -177,6 +187,9 @@
             <el-dropdown-item v-if="!auth.isSuperadmin && app.websiteUrl" command="website">
               访问官网 ↗
             </el-dropdown-item>
+            <el-dropdown-item v-if="!auth.isSuperadmin" command="lol-helper">
+              LOL助手 ↗
+            </el-dropdown-item>
             <el-dropdown-item v-if="!auth.isSuperadmin" command="settings">店铺设置</el-dropdown-item>
             <el-dropdown-item command="changelog">更新日志</el-dropdown-item>
             <el-dropdown-item
@@ -259,6 +272,8 @@ function triggerSearch() {
 async function onMobileCommand(cmd: string) {
   if (cmd === 'website') {
     if (app.websiteUrl) window.open(app.websiteUrl, '_blank', 'noopener,noreferrer')
+  } else if (cmd === 'lol-helper') {
+    window.open('https://cc.mwdec25.cn/', '_blank', 'noopener,noreferrer')
   } else if (cmd === 'settings') router.push({ name: 'settings' })
   else if (cmd.startsWith('theme:')) app.setTheme(cmd.slice(6) as ThemeId)
   else if (cmd === 'changelog') app.changelogVisible = true

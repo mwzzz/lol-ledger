@@ -156,7 +156,6 @@
       <div
         v-loading="loading"
         class="pos-list-panel panel desktop-only"
-        :class="{ 'has-settle': settleModeEnabled }"
       >
         <div class="pl-header">
           <span class="col-player">玩家 / 备注</span>
@@ -255,17 +254,10 @@
               >
                 划押
               </button>
-              <button
-                v-if="settleModeEnabled && !row.is_blacklisted"
-                type="button"
-                class="cash-btn settle-join"
-                @click="joinSettleTable(row)"
-              >
-                + 入房
-              </button>
               <el-dropdown trigger="click" @command="(cmd: string) => onMoreCommand(cmd, row)">
                 <button type="button" class="cash-btn more" aria-label="更多操作">
-                  <el-icon><MoreFilled /></el-icon>
+                  <span>更多操作</span>
+                  <el-icon class="more-caret"><ArrowDown /></el-icon>
                 </button>
                 <template #dropdown>
                   <el-dropdown-menu>
@@ -374,17 +366,10 @@
             <button type="button" class="cash-btn add" @click="openDeposit(row, 'add')">+ 加押</button>
             <button type="button" class="cash-btn refund" @click="openDeposit(row, 'refund')">退押</button>
             <button type="button" class="cash-btn" @click="openTransfer(row)">划押</button>
-            <button
-              v-if="settleModeEnabled && !row.is_blacklisted"
-              type="button"
-              class="cash-btn settle-join"
-              @click="joinSettleTable(row)"
-            >
-              + 入房
-            </button>
             <el-dropdown trigger="click" @command="(cmd: string) => onMoreCommand(cmd, row)">
               <button type="button" class="cash-btn more">
-                <el-icon><MoreFilled /></el-icon>
+                <span>更多操作</span>
+                <el-icon class="more-caret"><ArrowDown /></el-icon>
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -479,9 +464,9 @@
 
 <script setup lang="ts">
 import {
+  ArrowDown,
   Delete,
   Download,
-  MoreFilled,
   Plus,
   Refresh,
   Search,
@@ -784,10 +769,6 @@ function onTransferSaved() {
 function onSettled() {
   void load()
   syncAllStats()
-}
-
-function joinSettleTable(row: PlayerRow) {
-  void settleWorkbenchRef.value?.addPlayerToActiveTable(row)
 }
 
 function onPlayerChanged(player: PlayerRow) {
@@ -1218,24 +1199,10 @@ onMounted(async () => {
 .pl-header,
 .pl-row {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 186px 76px 104px 228px;
+  grid-template-columns: minmax(220px, 1fr) 186px 76px 104px 268px;
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-}
-
-.pos-list-panel.has-settle .pl-header,
-.pos-list-panel.has-settle .pl-row {
-  grid-template-columns: minmax(220px, 1fr) 186px 76px 104px 288px;
-}
-
-.cash-btn.settle-join {
-  border-color: rgba(103, 194, 58, 0.45);
-  color: var(--el-color-success);
-}
-
-.cash-btn.settle-join:hover {
-  background: rgba(103, 194, 58, 0.12);
 }
 
 .pl-header {
@@ -1382,10 +1349,15 @@ onMounted(async () => {
 }
 
 .cash-btn.more {
-  width: 26px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.more-caret {
+  font-size: 11px;
 }
 
 .pl-footer {
@@ -1455,7 +1427,7 @@ onMounted(async () => {
 
   .mc-actions .cash-btn.more {
     flex: none;
-    width: 30px;
+    padding: 0 10px;
   }
 
   .m-pager {

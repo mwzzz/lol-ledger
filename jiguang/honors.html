@@ -3,35 +3,35 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#05080E">
+<meta name="theme-color" content="#141E2E">
 <title>荣誉榜 · 极光电竞</title>
 <meta name="description" content="极光电竞频道荣誉榜：清包对局胜负实时排位，独角马、上等马、中等马、下等马、牛马五档立体徽章。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305080E'/%3E%3Cpath d='M26 12h12l-6 14h10L28 52l4-18H22z' fill='%23C8AA6E'/%3E%3C/svg%3E">
 <style>
   :root{
-    --ink:#05080E;
-    --ink-2:#070C14;
-    --panel:#0A121C;
-    --panel-2:#0D1826;
+    --ink:#141E2E;
+    --ink-2:#192639;
+    --panel:#1E2C42;
+    --panel-2:#253650;
 
-    --gold:#C8AA6E;
-    --gold-lt:#F0E6D2;
-    --gold-dp:#8B6F3A;
-    --gold-glow:rgba(var(--accent-rgb),.28);
-    --cyan:#22D3EE;
+    --gold:#D4B878;
+    --gold-lt:#F8F0DC;
+    --gold-dp:#A88B4E;
+    --gold-glow:rgba(var(--accent-rgb),.32);
+    --cyan:#38BDF8;
     --cyan-dp:#0E7490;
-    --red:#E4404A;
+    --red:#F87171;
     --mint:#34D399;
 
-    --text:#ECE7DC;
-    --text-2:#D5DCE6;
-    --muted:#93A1B5;
-    --dim:#5D6B7D;
+    --text:#F6F2E8;
+    --text-2:#E6ECF5;
+    --muted:#BAC7D8;
+    --dim:#8B9CB3;
 
-    --line:rgba(var(--accent-rgb),.16);
-    --line-2:rgba(var(--accent-rgb),.34);
-    --line-3:rgba(var(--accent-rgb),.55);
-    --hair:rgba(var(--glass-rgb),.07);
+    --line:rgba(var(--accent-rgb),.24);
+    --line-2:rgba(var(--accent-rgb),.44);
+    --line-3:rgba(var(--accent-rgb),.65);
+    --hair:rgba(var(--glass-rgb),.12);
 
     --font:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
     --mono:"JetBrains Mono","Cascadia Mono",ui-monospace,Consolas,"Courier New",monospace;
@@ -43,15 +43,15 @@
     --cut:12px;
 
     --accent-0:#FFF9EC;
-    --accent-1:#EBD9B4;
-    --accent-2:#9C7C42;
-    --accent-ink:#0A0E14;
-    --chip-a:#1a2432;
-    --chip-b:#0b1420;
-    --accent-rgb:200,170,110;
+    --accent-1:#F0DFB9;
+    --accent-2:#A68548;
+    --accent-ink:#0E1622;
+    --chip-a:#2C3F5A;
+    --chip-b:#1E2D44;
+    --accent-rgb:212,184,120;
     --glass-rgb:255,255,255;
-    --panel-rgb:5,8,14;
-    --shade-rgb:0,0,0;
+    --panel-rgb:22,33,50;
+    --shade-rgb:8,15,28;
   }
 
   html[data-theme="light"]{
@@ -125,9 +125,9 @@
   .bg-aurora{
     position:absolute;inset:-20% -10% auto -10%;height:70vh;
     background:
-      radial-gradient(closest-side at 22% 30%,rgba(168,85,247,.22),transparent 70%),
-      radial-gradient(closest-side at 70% 10%,rgba(var(--accent-rgb),.24),transparent 72%),
-      radial-gradient(closest-side at 55% 55%,rgba(34,211,238,.14),transparent 70%);
+      radial-gradient(closest-side at 22% 30%,rgba(168,85,247,.26),transparent 70%),
+      radial-gradient(closest-side at 70% 10%,rgba(var(--accent-rgb),.28),transparent 72%),
+      radial-gradient(closest-side at 55% 55%,rgba(56,189,248,.2),transparent 70%);
     filter:blur(48px);
     animation:aurora 26s var(--ease) infinite alternate;
   }
@@ -141,7 +141,7 @@
     background:repeating-linear-gradient(to bottom,rgba(var(--glass-rgb),.026) 0 1px,transparent 1px 3px);
     mix-blend-mode:screen;
   }
-  .bg-vig{position:absolute;inset:0;background:radial-gradient(ellipse 100% 70% at 50% 0%,transparent 30%,rgba(var(--panel-rgb),.92) 100%)}
+  .bg-vig{position:absolute;inset:0;background:radial-gradient(ellipse 100% 70% at 50% 0%,transparent 36%,rgba(var(--panel-rgb),.48) 100%)}
 
   /* LAYOUT & TOPBAR */
   .wrap{width:min(1200px,calc(100% - 48px));margin:0 auto;position:relative;z-index:1}
