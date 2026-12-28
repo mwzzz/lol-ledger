@@ -74,6 +74,8 @@ def preview_settle(
         payload.tea_only_ids,
         skip_tea=payload.skip_tea,
         external_game_id=payload.external_game_id,
+        settle_stake_cents=payload.settle_stake_cents,
+        tea_fee_cents=payload.tea_fee_cents,
     )
 
 
@@ -92,6 +94,8 @@ def create_settle(
         tea_only_ids=payload.tea_only_ids,
         skip_tea=payload.skip_tea,
         external_game_id=payload.external_game_id,
+        settle_stake_cents=payload.settle_stake_cents,
+        tea_fee_cents=payload.tea_fee_cents,
         name=payload.name,
         played_at=payload.played_at,
         note=payload.note,

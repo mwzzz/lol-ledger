@@ -9,7 +9,58 @@
     class="settle-dialog"
     @update:model-value="(val: boolean) => !saving && emit('update:modelValue', val)"
   >
-    <div v-loading="loading" class="sd-body">
+    <div class="sd-body">
+      <div class="sd-rate-bar">
+        <span class="sd-rate-label">本局档位</span>
+        <div class="sd-rate-chips">
+          <button
+            v-for="preset in SETTLE_PRESETS"
+            :key="`${preset.stake}-${preset.tea}`"
+            type="button"
+            class="sd-rate-chip"
+            :class="{ 'is-active': isPresetActive(preset) }"
+            :disabled="saving"
+            @click="applySettlePreset(preset)"
+          >
+            {{
+              skipTea
+                ? `${formatYuanShort(preset.stake)}元`
+                : `${formatYuanShort(preset.stake)}元/${formatYuanShort(preset.tea)}茶`
+            }}
+          </button>
+        </div>
+        <div class="sd-rate-field">
+          <span class="muted small">本金</span>
+          <el-input
+            v-model="stakeInput"
+            size="small"
+            class="sd-rate-input"
+            :disabled="saving"
+            autocomplete="off"
+          >
+            <template #prefix>¥</template>
+          </el-input>
+        </div>
+        <div class="sd-rate-field">
+          <span class="muted small">茶水</span>
+          <el-input
+            :model-value="skipTea ? '0' : teaInput"
+            size="small"
+            class="sd-rate-input"
+            :disabled="saving || skipTea"
+            autocomplete="off"
+            @update:model-value="(val: string) => (teaInput = val)"
+          >
+            <template #prefix>¥</template>
+          </el-input>
+        </div>
+        <span v-if="!feeValid" class="sd-rate-err small">
+          {{ skipTea ? '本金须 > 0' : '本金须 > 0，茶水须 ≥ 0' }}
+        </span>
+        <span v-else class="muted small">仅本局生效</span>
+      </div>
+
+      <div v-loading="loading" class="sd-preview-wrap">
       <template v-if="errorText">
         <el-alert :title="errorText" type="error" show-icon :closable="false" />
       </template>
@@ -246,6 +297,7 @@
           </el-checkbox>
         </div>
       </template>
+      </div>
     </div>
 
     <template #footer>
@@ -253,7 +305,7 @@
       <el-button
         :type="skipTea ? 'warning' : 'primary'"
         :loading="saving"
-        :disabled="loading || !preview || !!errorText"
+        :disabled="loading || !feeValid || !preview || !!errorText"
         @click="submitSettle"
       >
         {{ skipTea ? '确认纯清包（不扣茶水）' : '确认一键清包' }}
@@ -267,11 +319,11 @@ import { WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 
-import { sessionApi } from '@/api'
+import { sessionApi, settingsApi } from '@/api'
 import type { SessionRow, SettlePreviewPayload } from '@/api/types'
 import { useAppStore } from '@/stores/app'
 import { compressMatchImage } from '@/utils/imageCompress'
-import { formatCents, formatChange } from '@/utils/money'
+import { formatCents, formatChange, formatYuanShort, parseYuan } from '@/utils/money'
 
 const app = useAppStore()
 
@@ -288,6 +340,8 @@ const props = withDefaults(
     matchImageFile?: File | null
     externalGameId?: string | null
     defaultNote?: string
+    stakeCents?: number
+    teaFeeCents?: number
   }>(),
   {
     teaOnlyIds: () => [],
@@ -298,6 +352,8 @@ const props = withDefaults(
     matchImageFile: null,
     externalGameId: null,
     defaultNote: '',
+    stakeCents: undefined,
+    teaFeeCents: undefined,
   },
 )
 
@@ -314,6 +370,59 @@ const sessionName = ref('')
 const sessionNote = ref('')
 const syncToTable = ref(false)
 
+const SETTLE_PRESETS = [
+  { stake: 2000, tea: 200 },
+  { stake: 3000, tea: 300 },
+]
+const stakeInput = ref('30')
+const teaInput = ref('3')
+const feeInitialized = ref(false)
+let previewTimer: number | undefined
+let previewSeq = 0
+
+const parsedStakeCents = computed(() => parseYuan(stakeInput.value))
+const parsedTeaCents = computed(() => parseYuan(teaInput.value))
+const feeValid = computed(() => {
+  if (parsedStakeCents.value === null || parsedStakeCents.value <= 0) return false
+  if (props.skipTea) return true
+  return parsedTeaCents.value !== null && parsedTeaCents.value >= 0
+})
+
+function isPresetActive(preset: { stake: number; tea: number }) {
+  if (parsedStakeCents.value !== preset.stake) return false
+  return props.skipTea ? true : parsedTeaCents.value === preset.tea
+}
+
+function applySettlePreset(preset: { stake: number; tea: number }) {
+  stakeInput.value = formatYuanShort(preset.stake)
+  if (!props.skipTea) {
+    teaInput.value = formatYuanShort(preset.tea)
+  }
+}
+
+async function initFeesAndPreview() {
+  feeInitialized.value = false
+  let stake = props.stakeCents
+  let tea = props.teaFeeCents
+  if (stake === undefined || (!props.skipTea && tea === undefined)) {
+    try {
+      const s = await settingsApi.get()
+      if (stake === undefined && Number.isFinite(s.settle_stake_cents) && (s.settle_stake_cents || 0) > 0) {
+        stake = s.settle_stake_cents
+      }
+      if (!props.skipTea && tea === undefined && Number.isFinite(s.last_tea_cents) && s.last_tea_cents >= 0) {
+        tea = s.last_tea_cents
+      }
+    } catch {
+      /* 忽略配置拉取失败，回退默认 */
+    }
+  }
+  stakeInput.value = formatYuanShort(stake !== undefined ? stake : 3000)
+  teaInput.value = formatYuanShort(props.skipTea ? 0 : (tea !== undefined ? tea : 300))
+  feeInitialized.value = true
+  await loadPreview()
+}
+
 const scaleLabel = computed(() => {
   const base = `${props.winnerIds.length}V${props.loserIds.length}`
   if (props.skipTea) return `${base}（纯清包）`
@@ -321,6 +430,7 @@ const scaleLabel = computed(() => {
 })
 
 async function loadPreview() {
+  const seq = ++previewSeq
   const wLen = props.winnerIds.length
   const lLen = props.loserIds.length
   const tLen = props.skipTea ? 0 : props.teaOnlyIds.length
@@ -337,32 +447,55 @@ async function loadPreview() {
     preview.value = null
     return
   }
+  if (!feeValid.value) {
+    preview.value = null
+    errorText.value = ''
+    loading.value = false
+    return
+  }
   loading.value = true
   errorText.value = ''
-  preview.value = null
   try {
-    preview.value = await sessionApi.previewSettle(
+    const res = await sessionApi.previewSettle(
       props.winnerIds,
       props.loserIds,
       props.skipTea ? [] : props.teaOnlyIds,
       props.skipTea,
       props.externalGameId || null,
+      {
+        settle_stake_cents: parsedStakeCents.value,
+        tea_fee_cents: props.skipTea ? 0 : parsedTeaCents.value,
+      },
     )
+    if (seq !== previewSeq) return
+    preview.value = res
   } catch (err: any) {
+    if (seq !== previewSeq) return
+    preview.value = null
     errorText.value = err?.response?.data?.detail || err?.message || '预览失败，请检查玩家状态'
   } finally {
-    loading.value = false
+    if (seq === previewSeq) loading.value = false
   }
 }
+
+watch([parsedStakeCents, parsedTeaCents], () => {
+  if (!props.modelValue || !feeInitialized.value) return
+  window.clearTimeout(previewTimer)
+  previewTimer = window.setTimeout(() => void loadPreview(), 250)
+})
 
 watch(
   () => props.modelValue,
   (open) => {
+    window.clearTimeout(previewTimer)
     if (open) {
       sessionName.value = ''
       sessionNote.value = props.defaultNote || ''
       syncToTable.value = Boolean(props.defaultSyncToTable)
-      void loadPreview()
+      void initFeesAndPreview()
+    } else {
+      feeInitialized.value = false
+      previewSeq += 1
     }
   },
 )
@@ -415,6 +548,8 @@ async function submitSettle() {
       tea_only_ids: props.skipTea ? [] : props.teaOnlyIds,
       skip_tea: props.skipTea,
       external_game_id: props.externalGameId || null,
+      settle_stake_cents: parsedStakeCents.value,
+      tea_fee_cents: props.skipTea ? 0 : parsedTeaCents.value,
       name: sessionName.value.trim(),
       note: sessionNote.value.trim(),
     })
@@ -446,7 +581,75 @@ async function submitSettle() {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 160px;
+}
+
+.sd-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 120px;
+}
+
+.sd-rate-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+}
+
+.sd-rate-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text-main);
+}
+
+.sd-rate-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sd-rate-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-panel);
+  color: var(--app-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sd-rate-chip:hover:not(:disabled) {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+}
+
+.sd-rate-chip.is-active {
+  background: var(--app-primary-soft);
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+.sd-rate-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sd-rate-input {
+  width: 86px;
+}
+
+.sd-rate-err {
+  color: var(--el-color-danger);
 }
 
 .sd-banner {

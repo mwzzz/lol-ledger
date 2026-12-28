@@ -1452,3 +1452,108 @@ def test_records_sessions_filter_by_mode_and_skip_tea(
         ).json()["items"]
     }
     assert skip_tea_ids == {id_settle_skip}
+
+
+def test_settle_per_session_stake_and_tea_override(
+    client, admin_headers, staff_headers
+) -> None:
+    """清包支持单局覆盖本金与茶水（店员可用、不影响全店默认、纯清包强制 0 茶、专属茶水优先）。"""
+    _enable_settle(client, admin_headers, stake_cents=3000, tea_cents=300)
+    players = _create_10_players(client, admin_headers, "双档位测")
+    # 给 winners[0] 设专属茶水 ¥1（应优先于本局默认 ¥2）
+    assert (
+        client.patch(
+            f"/api/v1/players/{players[0]['id']}",
+            json={"custom_tea_cents": 100},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 非法参数拦截：本金 <= 0、茶水 < 0
+    assert (
+        client.post(
+            "/api/v1/sessions/settle/preview",
+            json={
+                "winner_ids": [p["id"] for p in players[:5]],
+                "loser_ids": [p["id"] for p in players[5:]],
+                "settle_stake_cents": 0,
+                "tea_fee_cents": 200,
+            },
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/sessions/settle/preview",
+            json={
+                "winner_ids": [p["id"] for p in players[:5]],
+                "loser_ids": [p["id"] for p in players[5:]],
+                "settle_stake_cents": 2000,
+                "tea_fee_cents": -100,
+            },
+            headers=staff_headers,
+        ).status_code
+        == 400
+    )
+
+    # 1) 常规清包覆盖为 20元/2茶（店员可用）
+    pv = client.post(
+        "/api/v1/sessions/settle/preview",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+            "settle_stake_cents": 2000,
+            "tea_fee_cents": 200,
+        },
+        headers=staff_headers,
+    )
+    assert pv.status_code == 200, pv.text
+    assert pv.json()["stake_cents"] == 2000
+    assert pv.json()["tea_fee_cents"] == 200
+    # 9 人 × ¥2 + 1 人专属 ¥1 = ¥19
+    assert pv.json()["tea_total_cents"] == 1900
+
+    res = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:5]],
+            "loser_ids": [p["id"] for p in players[5:]],
+            "settle_stake_cents": 2000,
+            "tea_fee_cents": 200,
+            "name": "20元2茶局",
+        },
+        headers=staff_headers,
+    )
+    assert res.status_code == 201, res.text
+    assert res.json()["tea_fee_cents"] == 200
+    assert res.json()["settle_stake_cents"] == 2000
+    assert res.json()["tea_total_cents"] == 1900
+    # winners[0] 10000 + 2000 - 100 = 11900；winners[1] 10000 + 2000 - 200 = 11800；losers[0] 10000 - 2000 - 200 = 7800
+    assert client.get(f"/api/v1/players/{players[0]['id']}", headers=admin_headers).json()["deposit_cents"] == 11900
+    assert client.get(f"/api/v1/players/{players[1]['id']}", headers=admin_headers).json()["deposit_cents"] == 11800
+    assert client.get(f"/api/v1/players/{players[5]['id']}", headers=admin_headers).json()["deposit_cents"] == 7800
+
+    # 2) 纯清包传了 tea_fee_cents=500 仍强制为 0，本金 2000 生效
+    skip_res = client.post(
+        "/api/v1/sessions/settle",
+        json={
+            "winner_ids": [p["id"] for p in players[:2]],
+            "loser_ids": [p["id"] for p in players[5:7]],
+            "skip_tea": True,
+            "settle_stake_cents": 2000,
+            "tea_fee_cents": 500,
+        },
+        headers=staff_headers,
+    )
+    assert skip_res.status_code == 201, skip_res.text
+    assert skip_res.json()["tea_fee_cents"] == 0
+    assert skip_res.json()["settle_stake_cents"] == 2000
+    assert skip_res.json()["tea_total_cents"] == 0
+
+    # 3) 全店默认设置完全不被覆盖
+    settings = client.get("/api/v1/settings", headers=admin_headers).json()
+    assert settings["settle_stake_cents"] == 3000
+    assert settings["last_tea_cents"] == 300
+    assert client.get("/api/v1/reconcile", headers=admin_headers).json()["ok"] is True

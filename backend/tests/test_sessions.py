@@ -142,11 +142,13 @@ def test_session_players_link_ledger(client, admin_headers) -> None:
     assert reason == "normal_deduct"
 
 
-def test_open_session_updates_last_tea(client, admin_headers) -> None:
+def test_open_session_does_not_overwrite_last_tea(client, admin_headers) -> None:
+    before = client.get("/api/v1/settings", headers=admin_headers).json()["last_tea_cents"]
     pid = new_player(client, admin_headers, "记茶水")["id"]
-    create_session(client, admin_headers, [pid], tea=350)
-    settings = client.get("/api/v1/settings", headers=admin_headers).json()
-    assert settings["last_tea_cents"] == 350
+    created = create_session(client, admin_headers, [pid], tea=350)
+    assert created["tea_fee_cents"] == 350
+    after = client.get("/api/v1/settings", headers=admin_headers).json()["last_tea_cents"]
+    assert after == before
 
 
 def test_sessions_sorted_by_played_at_desc(client, admin_headers) -> None:

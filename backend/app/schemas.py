@@ -232,6 +232,8 @@ class SettlePreviewIn(BaseModel):
     tea_only_ids: list[int] = []
     skip_tea: bool = False
     external_game_id: str | None = Field(default=None, max_length=64)
+    settle_stake_cents: int | None = None
+    tea_fee_cents: int | None = None
 
 
 class SettleCreateIn(BaseModel):
@@ -240,6 +242,8 @@ class SettleCreateIn(BaseModel):
     tea_only_ids: list[int] = []
     skip_tea: bool = False
     external_game_id: str | None = Field(default=None, max_length=64)
+    settle_stake_cents: int | None = None
+    tea_fee_cents: int | None = None
     name: str = Field(default="", max_length=64)
     played_at: str | None = None
     note: str = Field(default="", max_length=200)

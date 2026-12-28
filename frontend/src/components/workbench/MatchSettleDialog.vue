@@ -18,6 +18,49 @@
         </span>
       </div>
 
+      <div class="msd-rate-bar">
+        <span class="msd-rate-label">本局档位</span>
+        <div class="msd-rate-chips">
+          <button
+            v-for="preset in SETTLE_PRESETS"
+            :key="`${preset.stake}-${preset.tea}`"
+            type="button"
+            class="msd-rate-chip"
+            :class="{ 'is-active': isPresetActive(preset) }"
+            @click="applySettlePreset(preset)"
+          >
+            {{
+              skipTea
+                ? `${formatYuanShort(preset.stake)}元`
+                : `${formatYuanShort(preset.stake)}元/${formatYuanShort(preset.tea)}茶`
+            }}
+          </button>
+        </div>
+        <div class="msd-rate-field">
+          <span class="muted small">本金</span>
+          <el-input v-model="stakeInput" size="small" class="msd-rate-input" autocomplete="off">
+            <template #prefix>¥</template>
+          </el-input>
+        </div>
+        <div class="msd-rate-field">
+          <span class="muted small">茶水</span>
+          <el-input
+            :model-value="skipTea ? '0' : teaInput"
+            size="small"
+            class="msd-rate-input"
+            :disabled="skipTea"
+            autocomplete="off"
+            @update:model-value="(val: string) => (teaInput = val)"
+          >
+            <template #prefix>¥</template>
+          </el-input>
+        </div>
+        <span v-if="!feeValid" class="danger small">
+          {{ skipTea ? '本金须 > 0' : '本金须 > 0，茶水须 ≥ 0' }}
+        </span>
+        <span v-else class="muted small">仅本局生效</span>
+      </div>
+
       <el-alert
         v-if="skipTea"
         title="当前为「仅清包（不扣茶水）」模式：全员不扣任何茶水、不增加局数，发包玩家可直接点 × 移出，剩余胜负人数相等（1V1 ~ 5V5）即可清包；请确认已通过【开一局】扣过茶水！"
@@ -632,6 +675,8 @@
       :match-image-file="sourceFile"
       :external-game-id="externalGameId"
       :default-note="defaultSettleNote"
+      :stake-cents="parsedStakeCents ?? undefined"
+      :tea-fee-cents="skipTea ? 0 : (parsedTeaCents ?? undefined)"
       @settled="onSettleDone"
     />
   </el-dialog>
@@ -642,7 +687,7 @@ import { Loading, MagicStick } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
-import { aiApi, matchLookupApi, playerApi } from '@/api'
+import { aiApi, matchLookupApi, playerApi, settingsApi } from '@/api'
 import type {
   AiCandidate,
   AiMatchRecognizePayload,
@@ -658,7 +703,7 @@ import type {
 import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import SettleDialog from '@/components/workbench/SettleDialog.vue'
 import { useAppStore } from '@/stores/app'
-import { formatBalance } from '@/utils/money'
+import { formatBalance, formatYuanShort, parseYuan } from '@/utils/money'
 
 interface MatchSlot {
   key: string
@@ -783,8 +828,49 @@ const blacklistedNames = computed(() =>
     .map((s) => s.selectedPlayer?.game_id || s.rawName),
 )
 
+const SETTLE_PRESETS = [
+  { stake: 2000, tea: 200 },
+  { stake: 3000, tea: 300 },
+]
+const stakeInput = ref('30')
+const teaInput = ref('3')
+const parsedStakeCents = computed(() => parseYuan(stakeInput.value))
+const parsedTeaCents = computed(() => parseYuan(teaInput.value))
+const feeValid = computed(() => {
+  if (parsedStakeCents.value === null || parsedStakeCents.value <= 0) return false
+  if (props.skipTea) return true
+  return parsedTeaCents.value !== null && parsedTeaCents.value >= 0
+})
+
+function isPresetActive(preset: { stake: number; tea: number }) {
+  if (parsedStakeCents.value !== preset.stake) return false
+  return props.skipTea ? true : parsedTeaCents.value === preset.tea
+}
+
+function applySettlePreset(preset: { stake: number; tea: number }) {
+  stakeInput.value = formatYuanShort(preset.stake)
+  if (!props.skipTea) {
+    teaInput.value = formatYuanShort(preset.tea)
+  }
+}
+
+async function loadDefaultFees() {
+  try {
+    const s = await settingsApi.get()
+    if (Number.isFinite(s.settle_stake_cents) && (s.settle_stake_cents || 0) > 0) {
+      stakeInput.value = formatYuanShort(s.settle_stake_cents)
+    }
+    if (Number.isFinite(s.last_tea_cents) && s.last_tea_cents >= 0) {
+      teaInput.value = formatYuanShort(s.last_tea_cents)
+    }
+  } catch {
+    /* 读取失败保持默认值 */
+  }
+}
+
 const canProceedSettle = computed(
   () =>
+    feeValid.value &&
     (props.skipTea || totalResolvedCount.value === 10) &&
     resolvedWinnerIds.value.length >= 1 &&
     resolvedWinnerIds.value.length <= 5 &&
@@ -1143,6 +1229,7 @@ watch(
   (open) => {
     if (open) {
       window.addEventListener('paste', onPaste)
+      void loadDefaultFees()
       if (activeTab.value === 'lookup') {
         void ensureLookupStatus()
       }
@@ -1173,6 +1260,68 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.msd-rate-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+}
+
+.msd-rate-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text-main);
+}
+
+.msd-rate-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.msd-rate-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-panel);
+  color: var(--app-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.msd-rate-chip:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+}
+
+.msd-rate-chip.is-active {
+  background: var(--app-primary-soft);
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+.msd-rate-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.msd-rate-input {
+  width: 86px;
+}
+
+.danger {
+  color: var(--el-color-danger);
 }
 
 .msd-loaded-bar {

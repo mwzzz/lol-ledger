@@ -349,6 +349,7 @@ export const sessionApi = {
     tea_only_ids: number[] = [],
     skip_tea = false,
     external_game_id?: string | null,
+    opts?: { settle_stake_cents?: number | null; tea_fee_cents?: number | null },
   ) =>
     http
       .post('/sessions/settle/preview', {
@@ -357,6 +358,10 @@ export const sessionApi = {
         tea_only_ids,
         skip_tea,
         external_game_id: external_game_id || null,
+        ...(opts?.settle_stake_cents !== undefined
+          ? { settle_stake_cents: opts.settle_stake_cents }
+          : {}),
+        ...(opts?.tea_fee_cents !== undefined ? { tea_fee_cents: opts.tea_fee_cents } : {}),
       })
       .then((res) => res.data as SettlePreviewPayload),
   createSettle: (payload: {
@@ -365,6 +370,8 @@ export const sessionApi = {
     tea_only_ids?: number[]
     skip_tea?: boolean
     external_game_id?: string | null
+    settle_stake_cents?: number | null
+    tea_fee_cents?: number | null
     name?: string
     played_at?: string
     note?: string

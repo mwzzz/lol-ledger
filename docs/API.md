@@ -172,9 +172,9 @@ Authorization: Bearer <access_token>
 | --- | --- | --- |
 | GET | `/sessions` | `keyword, date_from, date_to, page, page_size`；仅返回未撤回场次，每行带 `voidable`、`void_block_reason` |
 | POST | `/sessions/preview` | `{player_ids, tea_fee_cents}` → 每人扣前/扣后/是否变负 |
-| POST | `/sessions` | `{name?, played_at?, note?, tea_fee_cents, player_ids}` |
-| POST | `/sessions/settle/preview` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, tea_fee_cents?}` 预览清包扣费、±本金、欠费与 120 秒重复预警 |
-| POST | `/sessions/settle` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, external_game_id?, played_at?, note?, name?}` 一次性执行对称清包（`skip_tea=false` 必满 10 人可混打发包；`skip_tea=true` 灵活偶数不扣茶不加局数） |
+| POST | `/sessions` | `{name?, played_at?, note?, tea_fee_cents, player_ids}`（单局茶水仅作用于本局，不覆盖全店默认 `last_tea_cents`） |
+| POST | `/sessions/settle/preview` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, external_game_id?, settle_stake_cents?, tea_fee_cents?}` 预览清包扣费、±本金、欠费与 120 秒重复预警；不传则取店铺默认，`skip_tea=true` 时茶水强制为 `0` |
+| POST | `/sessions/settle` | `{winner_ids, loser_ids, tea_only_ids?, skip_tea?, external_game_id?, settle_stake_cents?, tea_fee_cents?, played_at?, note?, name?}` 一次性执行对称清包（`skip_tea=false` 必满 10 人可混打发包；`skip_tea=true` 灵活偶数不扣茶不加局数；单局本金须 `>0`、茶水须 `≥0`，均不覆盖全店默认） |
 | POST | `/sessions/{id}/match-image` | `multipart/form-data` 上传首次场次图片（压缩后 ≤2MB，仅支持一次写入禁止替换；清包战绩图 30 天 / 开局图 14 天清理） |
 | GET | `/sessions/{id}/match-image` | 鉴权读取场次战绩图或开局图 |
 | GET | `/sessions/{id}` | 场次详情，含每人扣费与撤回状态 `voided`/`voided_at`/`voided_by`/`void_note`/`voidable`/`void_block_reason`/`restorable` |

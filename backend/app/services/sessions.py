@@ -263,7 +263,7 @@ def open_session(
         session.add(member)
         members.append(member)
 
-    options.set_int(session, merchant_id, "last_tea_cents", int(tea_fee_cents), actor.id)
+    # 单局茶水仅作用于本局，不覆盖全店默认 last_tea_cents
     session.flush()
 
     write_audit(
@@ -303,11 +303,25 @@ def _validate_settle_sides(
     tea_only_ids: list[int] | None = None,
     *,
     skip_tea: bool = False,
+    settle_stake_cents: int | None = None,
+    tea_fee_cents: int | None = None,
 ) -> tuple[int, int, list[Player], list[Player], list[Player]]:
     if not options.settle_mode_enabled(session, merchant_id):
         raise AppError("本店尚未开启记账清包模式，请先在设置中启用")
-    stake_cents = options.settle_stake_cents(session, merchant_id)
-    tea_fee_cents = 0 if skip_tea else options.last_tea_cents(session, merchant_id)
+    if settle_stake_cents is None:
+        stake_cents = options.settle_stake_cents(session, merchant_id)
+    else:
+        stake_cents = int(settle_stake_cents)
+        if stake_cents <= 0:
+            raise AppError("单局本金必须大于 0")
+    if skip_tea:
+        resolved_tea_cents = 0
+    elif tea_fee_cents is None:
+        resolved_tea_cents = options.last_tea_cents(session, merchant_id)
+    else:
+        resolved_tea_cents = int(tea_fee_cents)
+        if resolved_tea_cents < 0:
+            raise AppError("茶水不能为负数")
 
     raw_tea_only = list(tea_only_ids or [])
     w_ids = _unique_ids(winner_ids)
@@ -341,7 +355,7 @@ def _validate_settle_sides(
     blocked = [p.game_id for p in (*winners, *losers, *tea_only) if p.is_blacklisted]
     if blocked:
         raise AppError("黑名单玩家不能参与清包：" + "、".join(blocked))
-    return stake_cents, tea_fee_cents, winners, losers, tea_only
+    return stake_cents, resolved_tea_cents, winners, losers, tea_only
 
 
 def _recent_duplicate_settle(
@@ -419,9 +433,18 @@ def preview_settle_session(
     *,
     skip_tea: bool = False,
     external_game_id: str | None = None,
+    settle_stake_cents: int | None = None,
+    tea_fee_cents: int | None = None,
 ) -> dict:
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
+        session,
+        merchant_id,
+        winner_ids,
+        loser_ids,
+        tea_only_ids,
+        skip_tea=skip_tea,
+        settle_stake_cents=settle_stake_cents,
+        tea_fee_cents=tea_fee_cents,
     )
     low, high = options.thresholds(session, merchant_id)
     tea_free = tea_free_name_keys(session, merchant_id)
@@ -540,6 +563,8 @@ def create_settle_session(
     tea_only_ids: list[int] | None = None,
     skip_tea: bool = False,
     external_game_id: str | None = None,
+    settle_stake_cents: int | None = None,
+    tea_fee_cents: int | None = None,
     name: str = "",
     played_at: str | None = None,
     note: str = "",
@@ -548,7 +573,14 @@ def create_settle_session(
     """记账清包模式结算：默认扣茶水并计局数；skip_tea=True 时仅划转 ±stake，全员 0 茶水且不增加局数/看板场次/分红。"""
     merchant_id = actor.merchant_id
     stake_cents, tea_fee_cents, winners, losers, tea_only = _validate_settle_sides(
-        session, merchant_id, winner_ids, loser_ids, tea_only_ids, skip_tea=skip_tea
+        session,
+        merchant_id,
+        winner_ids,
+        loser_ids,
+        tea_only_ids,
+        skip_tea=skip_tea,
+        settle_stake_cents=settle_stake_cents,
+        tea_fee_cents=tea_fee_cents,
     )
     try:
         moment = normalize_played_at(played_at)

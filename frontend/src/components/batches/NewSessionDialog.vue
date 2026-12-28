@@ -16,6 +16,33 @@
       @deposited="onPlayerDeposited"
     />
 
+    <div class="tea-bar">
+      <span class="tea-bar-label">本局茶水</span>
+      <el-input
+        v-model="teaInput"
+        size="small"
+        class="tea-bar-input"
+        placeholder="0"
+        autocomplete="off"
+      >
+        <template #prefix>¥</template>
+      </el-input>
+      <div class="tea-chips">
+        <button
+          v-for="preset in TEA_PRESETS"
+          :key="preset"
+          type="button"
+          class="tea-chip"
+          :class="{ 'is-active': parsedTeaCents === preset }"
+          @click="selectTeaPreset(preset)"
+        >
+          ¥{{ formatYuanShort(preset) }}
+        </button>
+      </div>
+      <span v-if="!teaValid" class="danger small">请输入 ≥0 的金额（最多两位小数）</span>
+      <span v-else class="muted small">仅本局生效，免茶水与专属茶水仍优先</span>
+    </div>
+
     <div class="players-head">
       <span class="section-title">参与玩家</span>
       <span class="count" :class="{ full: filledCount === 10 }">{{ filledCount }}/10</span>
@@ -112,7 +139,7 @@ import PlayerSelect from '@/components/common/PlayerSelect.vue'
 import DepositDialog from '@/components/players/DepositDialog.vue'
 import { useAppStore } from '@/stores/app'
 import { compressLobbyImage } from '@/utils/imageCompress'
-import { formatCents } from '@/utils/money'
+import { formatCents, formatYuanShort, parseYuan } from '@/utils/money'
 import { nameKey } from '@/utils/names'
 
 const app = useAppStore()
@@ -147,7 +174,20 @@ const preview = ref<PreviewPayload | null>(null)
 const previewLoading = ref(false)
 const previewError = ref(false)
 const teaFreeKeys = ref<string[]>([])
-const teaCents = ref(200)
+const TEA_PRESETS = [200, 300, 500]
+const defaultTeaCents = ref(200)
+const teaInput = ref('2')
+const parsedTeaCents = computed(() => parseYuan(teaInput.value))
+const teaValid = computed(() => parsedTeaCents.value !== null && parsedTeaCents.value >= 0)
+const teaCents = computed(() =>
+  parsedTeaCents.value !== null && parsedTeaCents.value >= 0
+    ? parsedTeaCents.value
+    : defaultTeaCents.value,
+)
+
+function selectTeaPreset(cents: number) {
+  teaInput.value = formatYuanShort(cents)
+}
 
 const filledIds = computed(() => slots.value.filter((item): item is number => Boolean(item)))
 const filledCount = computed(() => filledIds.value.length)
@@ -204,7 +244,9 @@ const previewState = computed<PreviewState>(() => {
 const previewReady = computed(
   () => previewState.value === 'safe' || previewState.value === 'negative',
 )
-const canCreate = computed(() => filledCount.value > 0 && previewReady.value && !saving.value)
+const canCreate = computed(
+  () => filledCount.value > 0 && teaValid.value && previewReady.value && !saving.value,
+)
 
 async function loadTeaFreePlayers() {
   try {
@@ -219,9 +261,12 @@ async function loadTeaFreePlayers() {
 async function loadTeaCents() {
   try {
     const settings = await settingsApi.get()
-    teaCents.value = Number.isFinite(settings.last_tea_cents) ? settings.last_tea_cents : 200
+    const cents = Number.isFinite(settings.last_tea_cents) ? settings.last_tea_cents : 200
+    defaultTeaCents.value = cents
+    teaInput.value = formatYuanShort(cents)
   } catch {
-    teaCents.value = 200
+    defaultTeaCents.value = 200
+    teaInput.value = '2'
   }
 }
 
@@ -329,7 +374,7 @@ function schedulePreview(immediate = false) {
   const seq = previewSeq
   preview.value = null
   previewError.value = false
-  if (!filledCount.value) {
+  if (!filledCount.value || !teaValid.value) {
     previewLoading.value = false
     return
   }
@@ -375,7 +420,7 @@ function onSlotDepositSaved(updated: PlayerRow) {
   void app.refreshMyShift()
 }
 
-watch([() => filledIds.value.join(','), teaCents], () => schedulePreview())
+watch([() => filledIds.value.join(','), parsedTeaCents], () => schedulePreview())
 
 function close() {
   resetPreviewState()
@@ -385,6 +430,10 @@ function close() {
 async function submit() {
   if (!filledCount.value) {
     ElMessage.warning('请至少选择 1 个玩家')
+    return
+  }
+  if (!teaValid.value) {
+    ElMessage.warning('请输入有效的茶水金额（≥0，最多两位小数）')
     return
   }
   if (!previewReady.value) {
@@ -433,6 +482,59 @@ async function submit() {
 </script>
 
 <style scoped>
+.tea-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--app-bg-subtle);
+  border: 1px solid var(--app-border);
+}
+
+.tea-bar-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text-main);
+}
+
+.tea-bar-input {
+  width: 96px;
+}
+
+.tea-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tea-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-bg-panel);
+  color: var(--app-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tea-chip:hover {
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+}
+
+.tea-chip.is-active {
+  background: var(--app-primary-soft);
+  border-color: var(--app-primary);
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
 .players-head {
   display: flex;
   align-items: baseline;
