@@ -43,18 +43,22 @@ def _resolve_password(value: str | None) -> str:
     return value if value else _ask_password()
 
 
-def _resolve_merchant(session, ref: str) -> Merchant:
+def _resolve_merchant(session, ref: str, *, allow_system: bool = False) -> Merchant:
     text = (ref or "").strip()
     if not text:
-        raise SystemExit("请用 --merchant 指定商家（id 或名称）")
+        raise SystemExit("请用 --merchant 指定商家（id、编码或名称）")
     merchant = None
     if text.isdigit():
         merchant = session.get(Merchant, int(text))
     if merchant is None:
+        merchant = session.scalar(
+            select(Merchant).where(Merchant.login_code == text.lower())
+        )
+    if merchant is None:
         merchant = session.scalar(select(Merchant).where(Merchant.name == text))
     if merchant is None:
         raise SystemExit(f"找不到商家：{text}（先跑 list-merchants 看看）")
-    if merchant.is_system:
+    if merchant.is_system and not allow_system:
         raise SystemExit("平台商家是系统保留商家，不能这样操作")
     return merchant
 
@@ -73,6 +77,7 @@ def _ensure_platform_merchant(session):
     merchant = Merchant(
         name=name,
         note="开发者账号专属系统商家，不参与门店经营",
+        login_code="platform",
         status="active",
         is_system=True,
         created_at=stamp,
@@ -83,7 +88,7 @@ def _ensure_platform_merchant(session):
     return merchant
 
 
-def _create_merchant(name: str, note: str) -> int:
+def _create_merchant(name: str, note: str, login_code: str | None = None) -> int:
     clean = (name or "").strip()
     if not clean:
         raise SystemExit("商家名不能为空")
@@ -94,19 +99,38 @@ def _create_merchant(name: str, note: str) -> int:
         if exists is not None:
             print(f"商家「{clean}」已存在（id={exists}）")
             return 1
+        code = None
+        if login_code and login_code.strip():
+            code = login_code.strip().lower()
+            if code == "platform":
+                raise SystemExit("platform 为系统保留编码，请换一个")
+            if session.scalar(select(Merchant.id).where(Merchant.login_code == code)) is not None:
+                raise SystemExit(f"门店编码 {code} 已被占用")
         stamp = now_text()
         merchant = Merchant(
             name=clean,
             note=(note or "").strip()[:200],
+            login_code=code,
             status="active",
             created_at=stamp,
             updated_at=stamp,
         )
         session.add(merchant)
         session.flush()
+        if not merchant.login_code:
+            candidate = f"m{merchant.id}"
+            suffix = 2
+            while (
+                session.scalar(select(Merchant.id).where(Merchant.login_code == candidate))
+                is not None
+            ):
+                candidate = f"m{merchant.id}-{suffix}"
+                suffix += 1
+            merchant.login_code = candidate
+            session.flush()
         options.seed_defaults(session, merchant.id)
-        print(f"已创建商家：{merchant.name}（id={merchant.id}）")
-        print(f"接着建管理员：python -m app.cli create-admin --username <账号> --merchant \"{merchant.name}\"")
+        print(f"已创建商家：{merchant.name}（id={merchant.id}，编码={merchant.login_code}）")
+        print(f"接着建管理员：python -m app.cli create-admin --username <账号> --merchant \"{merchant.login_code}\"")
     return 0
 
 
@@ -195,9 +219,15 @@ def _create_user(
         if merchant.status != "active":
             print(f"商家「{merchant.name}」已停用，不能新增账号")
             return 1
-        existing = session.scalar(select(User).where(User.username == name))
+        existing = session.scalar(
+            select(User).where(
+                User.merchant_id == merchant.id,
+                User.username == name,
+                User.deleted_at.is_(None),
+            )
+        )
         if existing is not None:
-            print(f"账号 {name} 已存在，未做修改")
+            print(f"商家「{merchant.name}」下账号 {name} 已存在，未做修改")
             return 1
         stamp = now_text()
         user = User(
@@ -223,36 +253,24 @@ def _create_superadmin(username: str, password: str, display_name: str) -> int:
     validate_password_strength(password, name)
     with db.write_session() as session:
         platform = _ensure_platform_merchant(session)
-        user = session.scalar(select(User).where(User.username == name))
+        user = session.scalar(
+            select(User).where(
+                User.merchant_id == platform.id,
+                User.username == name,
+                User.deleted_at.is_(None),
+            )
+        )
         stamp = now_text()
         if user is not None:
-            if user.merchant_id != platform.id and user.role == "admin" and user.is_active:
-                others = session.scalar(
-                    select(func.count())
-                    .select_from(User)
-                    .where(
-                        User.merchant_id == user.merchant_id,
-                        User.role == "admin",
-                        User.is_active.is_(True),
-                        User.id != user.id,
-                    )
-                )
-                if int(others or 0) <= 0:
-                    old = session.get(Merchant, user.merchant_id)
-                    raise SystemExit(
-                        f"账号 {name} 是商家「{old.name if old else user.merchant_id}」"
-                        "唯一的管理员，先给该店加一个管理员，或换一个用户名"
-                    )
             user.is_superadmin = True
             user.role = "admin"
             user.is_active = True
-            user.merchant_id = platform.id
             user.password_hash = hash_password(password)
             user.password_changed_at = stamp
             user.updated_at = stamp
             if display_name:
                 user.display_name = display_name
-            print(f"已把 {name} 升级为开发者账号，现在可以在网页「平台管理」里操作")
+            print(f"已更新开发者账号 {name}，现在可以在网页「平台管理」里操作")
             return 0
 
         session.add(
@@ -274,13 +292,41 @@ def _create_superadmin(username: str, password: str, display_name: str) -> int:
     return 0
 
 
-def _reset_password(username: str, password: str) -> int:
+def _reset_password(username: str, password: str, merchant_ref: str | None = None) -> int:
     name = (username or "").strip().lower()
     with db.write_session() as session:
-        user = session.scalar(select(User).where(User.username == name))
-        if user is None:
-            print(f"找不到账号 {name}")
-            return 1
+        if merchant_ref:
+            merchant = _resolve_merchant(session, merchant_ref, allow_system=True)
+            user = session.scalar(
+                select(User).where(
+                    User.merchant_id == merchant.id,
+                    User.username == name,
+                    User.deleted_at.is_(None),
+                )
+            )
+            if user is None:
+                print(f"在商家「{merchant.name}」下找不到账号 {name}")
+                return 1
+        else:
+            candidates = list(
+                session.scalars(
+                    select(User).where(
+                        User.username == name,
+                        User.deleted_at.is_(None),
+                    )
+                )
+            )
+            if not candidates:
+                print(f"找不到账号 {name}")
+                return 1
+            if len(candidates) > 1:
+                print(f"存在多个同名账号 {name}，请加上 --merchant（id、编码或名称，超管用 platform）：")
+                for row in candidates:
+                    m = session.get(Merchant, row.merchant_id)
+                    label = f"{m.name} ({m.login_code})" if m else f"merchant#{row.merchant_id}"
+                    print(f"  - {label}")
+                return 1
+            user = candidates[0]
         validate_password_strength(password, user.username)
         stamp = now_text()
         user.password_hash = hash_password(password)
@@ -319,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     merchant = sub.add_parser("create-merchant", help="创建商家")
     merchant.add_argument("--name", required=True)
     merchant.add_argument("--note", default="")
+    merchant.add_argument("--login-code", default=None, help="门店登录编码（2~24 位字母/数字/-，留空自动生成）")
 
     sub.add_parser("list-merchants", help="列出商家")
 
@@ -350,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
 
     reset = sub.add_parser("reset-password", help="重置密码")
     reset.add_argument("--username", required=True)
+    reset.add_argument("--merchant", default=None, help="商家 id、编码或名称（同名时必填，超管用 platform）")
     reset.add_argument("--password")
 
     sub.add_parser("list-users", help="列出账号（带商家）")
@@ -363,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "create-merchant":
         db.ensure_schema()
-        return _create_merchant(args.name, args.note)
+        return _create_merchant(args.name, args.note, args.login_code)
     if args.command == "list-merchants":
         db.ensure_schema()
         return _list_merchants()
@@ -391,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
             args.merchant,
         )
     if args.command == "reset-password":
-        return _reset_password(args.username, _resolve_password(args.password))
+        return _reset_password(args.username, _resolve_password(args.password), args.merchant)
     if args.command == "list-users":
         return _list_users()
     parser.print_help()

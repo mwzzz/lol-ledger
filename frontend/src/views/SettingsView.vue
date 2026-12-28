@@ -222,6 +222,9 @@
         <div class="toolbar">
           <el-button type="primary" :icon="Plus" @click="openCreateAccount">新增账号</el-button>
           <el-button :icon="Refresh" @click="loadAccounts">刷新</el-button>
+          <el-button v-if="auth.merchantLoginCode" @click="copyMerchantLoginUrl">
+            复制本店登录链接（{{ auth.merchantLoginCode }}）
+          </el-button>
           <div class="spacer"></div>
           <span class="muted small">
             {{ auth.merchantName }} · 只能管理本店账号；分红比例留空则跟随全店默认 {{ form.dividend_rate }}%
@@ -565,6 +568,21 @@ async function copyPortalLoginUrl() {
     ElMessage.success('已复制玩家端登录入口地址')
   } catch {
     ElMessage.warning('请手动复制输入框内的地址')
+  }
+}
+
+async function copyMerchantLoginUrl() {
+  const code = auth.merchantLoginCode
+  if (!code) {
+    ElMessage.warning('当前门店尚未设置编码')
+    return
+  }
+  const url = `${window.location.origin}/login?m=${encodeURIComponent(code)}`
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('已复制本店专属登录链接')
+  } catch {
+    ElMessage.info(url)
   }
 }
 const saving = ref(false)

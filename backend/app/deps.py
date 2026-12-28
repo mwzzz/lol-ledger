@@ -30,6 +30,7 @@ class Actor:
     role: str
     merchant_id: int
     merchant_name: str
+    merchant_login_code: str = ""
     is_superadmin: bool = False
     can_edit_ledger_operator: bool = False
     can_pay_salary: bool = False
@@ -118,6 +119,7 @@ def get_current_user(
         role=user.role,
         merchant_id=merchant.id,
         merchant_name=merchant.name,
+        merchant_login_code=merchant.login_code or "",
         is_superadmin=bool(user.is_superadmin),
         can_edit_ledger_operator=bool(user.can_edit_ledger_operator),
         can_pay_salary=bool(user.can_pay_salary),

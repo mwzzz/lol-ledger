@@ -43,6 +43,7 @@ def create_merchant(
         actor,
         name=payload.name,
         note=payload.note,
+        login_code=payload.login_code,
         admin_username=payload.admin_username,
         admin_password=payload.admin_password,
         admin_display_name=payload.admin_display_name,
@@ -68,6 +69,7 @@ def update_merchant(
         merchant_id,
         name=payload.name,
         note=payload.note,
+        login_code=payload.login_code,
         status=payload.status,
         ip=client_ip(request),
     )

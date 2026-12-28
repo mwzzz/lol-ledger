@@ -327,6 +327,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"(deleted_at\s+TEXT),\s*\n(\s*\))", r"\1\n\2", statement
             )
+        if version < 44 and "CREATE TABLE IF NOT EXISTS merchants" in statement:
+            statement = re.sub(
+                r"^\s*login_code\s+TEXT,\s*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 40 and "honor_configs" in statement:
             continue
         if version < 43 and "checkin_manual_days" in statement:
@@ -503,6 +507,10 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
         and not (version < 9 and "zj_" in item)
         and not (version < 34 and "ux_users_salary_quick_token" in item)
     ]
+    if version < 44:
+        indexes.append("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username)")
+    else:
+        indexes.extend(migrations.MERCHANT_LOGIN_CODE_INDEX_STATEMENTS)
     return statements, indexes
 
 
@@ -2567,6 +2575,74 @@ def test_upgrade_v42_to_v43_adds_checkin_manual_days(tmp_path) -> None:
         assert len(list((tmp_path / "backups").glob("pre-v43-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v43-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_v43_to_v44_migration(tmp_path) -> None:
+    """v43 → v44：merchants.login_code 回填 + users 改为按商家局部唯一用户名索引，幂等非破坏。"""
+    path = tmp_path / "v43.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(43)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.executemany(
+            "INSERT INTO merchants (id, name, note, status, is_system, created_at, updated_at)"
+            " VALUES (?, ?, '', 'active', ?, ?, ?)",
+            [
+                (1, "极光电竞", 0, STAMP, STAMP),
+                (2, "小鸭电竞", 0, STAMP, STAMP),
+                (3, "平台管理", 1, STAMP, STAMP),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at, deleted_at)"
+            " VALUES (1, 1, 'qiqi', 'hash', '七七', 'staff', 1, 0, ?, ?, ?, ?)",
+            (STAMP, STAMP, STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 43")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            codes = dict(
+                conn.execute("SELECT id, login_code FROM merchants ORDER BY id").fetchall()
+            )
+            assert codes == {1: "jg", 2: "m2", 3: "platform"}
+            idx_names = {
+                row[1]
+                for row in conn.execute("PRAGMA index_list(users)").fetchall()
+            }
+            assert "ux_users_username" not in idx_names
+            assert "ux_users_merchant_username" in idx_names
+            # 同名账号允许跨商家插入，且已删除账号不占位
+            conn.execute(
+                "INSERT INTO users (merchant_id, username, password_hash, display_name, role,"
+                " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+                " VALUES (1, 'qiqi', 'hash2', '新七七', 'staff', 1, 0, ?, ?, ?)",
+                (STAMP, STAMP, STAMP),
+            )
+            conn.execute(
+                "INSERT INTO users (merchant_id, username, password_hash, display_name, role,"
+                " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+                " VALUES (2, 'qiqi', 'hash3', '小鸭七七', 'staff', 1, 0, ?, ?, ?)",
+                (STAMP, STAMP, STAMP),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v44-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v44-*.db"))) == 1
     finally:
         dbmod.dispose()
 

@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 
 class AppError(Exception):
     status_code = 400
+    code: str | None = None
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
 
 
 class AuthError(AppError):
@@ -27,6 +33,10 @@ class NotFoundError(AppError):
     status_code = 404
 
 
+class ConflictError(AppError):
+    status_code = 409
+
+
 class RateLimitError(AppError):
     status_code = 429
 
@@ -34,7 +44,10 @@ class RateLimitError(AppError):
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+        body: dict[str, object] = {"detail": str(exc)}
+        if exc.code:
+            body["code"] = exc.code
+        return JSONResponse(status_code=exc.status_code, content=body)
 
     @app.exception_handler(IntegrityError)
     async def _integrity(_: Request, exc: IntegrityError) -> JSONResponse:

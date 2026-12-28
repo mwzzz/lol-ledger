@@ -11,13 +11,22 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import Actor
-from app.errors import AppError, AuthError, ForbiddenError, NotFoundError, RateLimitError
+from app.errors import (
+    AppError,
+    AuthError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    RateLimitError,
+)
 from app.models import Merchant, User
 from app.security import hash_password, validate_password_strength, verify_password
 from app.services.audit import write_audit
 from app.timeutil import now_text
 
 USERNAME_PATTERN = re.compile(r"^[a-z0-9_.-]{3,32}$")
+LOGIN_CODE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
+RESERVED_LOGIN_CODE = "platform"
 
 FAILURE_WINDOW_SECONDS = 300
 FAILURE_LIMIT = 5
@@ -30,6 +39,26 @@ def normalize_username(raw: str) -> str:
     if not USERNAME_PATTERN.fullmatch(name):
         raise AppError("用户名只能用 3~32 位字母、数字、下划线、点或减号")
     return name
+
+
+def normalize_login_code(raw: str | None) -> str:
+    code = (raw or "").strip().lower()
+    if not LOGIN_CODE_PATTERN.fullmatch(code):
+        raise AppError("门店编码只能用 2~24 位小写字母、数字或减号，且须以字母或数字开头")
+    return code
+
+
+def merchant_hint_by_code(session: Session, raw_code: str) -> dict:
+    """公开查询门店编码对应的名称，仅返回最小信息供专属登录页展示。"""
+    code = normalize_login_code(raw_code)
+    merchant = session.scalar(select(Merchant).where(Merchant.login_code == code))
+    if merchant is None or merchant.status != "active":
+        raise NotFoundError("找不到对应的门店")
+    return {
+        "code": merchant.login_code,
+        "name": merchant.name,
+        "is_platform": bool(merchant.is_system),
+    }
 
 
 def _check_rate(username: str) -> None:
@@ -76,12 +105,51 @@ def get_user_in_merchant(session: Session, user_id: int, merchant_id: int) -> Us
     return user
 
 
-def authenticate(session: Session, username: str, password: str, ip: str = "") -> User:
+def authenticate(
+    session: Session,
+    username: str,
+    password: str,
+    ip: str = "",
+    *,
+    merchant_code: str | None = None,
+) -> User:
     name = (username or "").strip().lower()
-    _check_rate(name)
-    user = session.scalar(select(User).where(User.username == name))
+    code = (merchant_code or "").strip().lower()
+    rate_key = f"{code}:{name}" if code else name
+    _check_rate(rate_key)
+
+    if code:
+        merchant = session.scalar(select(Merchant).where(Merchant.login_code == code))
+        if merchant is None:
+            _note_failure(rate_key)
+            raise AuthError("门店编码或用户名、密码错误")
+        if merchant.status != "active":
+            raise AuthError("商家已停用，请联系管理员")
+        user = session.scalar(
+            select(User).where(
+                User.merchant_id == merchant.id,
+                User.username == name,
+                User.deleted_at.is_(None),
+            )
+        )
+    else:
+        candidates = list(
+            session.scalars(
+                select(User).where(
+                    User.username == name,
+                    User.deleted_at.is_(None),
+                )
+            )
+        )
+        if len(candidates) > 1:
+            raise ConflictError(
+                "该用户名在多家门店存在，请输入门店编码或使用本店专属登录链接登录",
+                code="MERCHANT_REQUIRED",
+            )
+        user = candidates[0] if candidates else None
+
     if user is None or not verify_password(password, user.password_hash):
-        _note_failure(name)
+        _note_failure(rate_key)
         raise AuthError("用户名或密码错误")
     if not user.is_active or user.deleted_at is not None:
         raise AuthError("账号已停用")
@@ -105,7 +173,7 @@ def authenticate(session: Session, username: str, password: str, ip: str = "") -
         detail="登录成功",
         ip=ip,
     )
-    _clear_failures(name)
+    _clear_failures(rate_key)
     return user
 
 
@@ -146,7 +214,11 @@ def user_row(
             else None
         )
     if merchant is not None:
-        data["merchant"] = {"id": merchant.id, "name": merchant.name}
+        data["merchant"] = {
+            "id": merchant.id,
+            "name": merchant.name,
+            "login_code": merchant.login_code or "",
+        }
     return data
 
 
@@ -184,9 +256,15 @@ def create_user(
     if role not in ("admin", "staff"):
         raise AppError("角色不正确")
     rate = _validate_dividend_rate(dividend_rate_percent)
-    exists = session.scalar(select(User).where(User.username == name))
+    exists = session.scalar(
+        select(User).where(
+            User.merchant_id == merchant.id,
+            User.username == name,
+            User.deleted_at.is_(None),
+        )
+    )
     if exists is not None:
-        raise AppError("用户名已存在")
+        raise AppError("本店已存在该用户名")
 
     stamp = now_text()
     user = User(

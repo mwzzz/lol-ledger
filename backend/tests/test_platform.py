@@ -112,18 +112,177 @@ def test_create_merchant_validation(client, superadmin_headers) -> None:
     )
 
 
-def test_username_is_globally_unique(client, superadmin_headers, admin) -> None:
-    response = client.post(
+def test_same_username_allowed_across_merchants_with_code_login(
+    client, superadmin_headers, admin
+) -> None:
+    # 1) platform 为系统保留编码，禁止业务商家占用
+    reserved = client.post(
+        "/api/v1/platform/merchants",
+        json={"name": "伪装平台", "login_code": "platform"},
+        headers=superadmin_headers,
+    )
+    assert reserved.status_code == 400
+    assert "保留" in reserved.json()["detail"]
+
+    # 2) 不同商家可使用相同用户名，并支持自定义 login_code
+    created = client.post(
         "/api/v1/platform/merchants",
         json={
-            "name": "重名店",
+            "name": "小鸭电竞",
+            "login_code": "xy",
             "admin_username": admin["username"],
-            "admin_password": DEFAULT_PASSWORD,
+            "admin_password": "DuckPass123",
+            "admin_display_name": "鸭店长",
         },
         headers=superadmin_headers,
     )
-    assert response.status_code == 400
-    assert "已存在" in response.json()["detail"]
+    assert created.status_code == 201, created.text
+    xy = created.json()["merchant"]
+    assert xy["login_code"] == "xy"
+
+    # 同商家内仍拒绝重复用户名
+    dup_same = client.post(
+        f"/api/v1/platform/merchants/{xy['id']}/users",
+        json={
+            "username": admin["username"],
+            "password": DEFAULT_PASSWORD,
+            "role": "staff",
+        },
+        headers=superadmin_headers,
+    )
+    assert dup_same.status_code == 400
+    assert "已存在" in dup_same.json()["detail"]
+
+    # 门店编码重复也被拦截
+    dup_code = client.post(
+        "/api/v1/platform/merchants",
+        json={"name": "另一个小鸭", "login_code": "xy"},
+        headers=superadmin_headers,
+    )
+    assert dup_code.status_code == 400
+    assert "编码" in dup_code.json()["detail"]
+
+    # 3) 公开 hint 接口只返回编码与店名，停用/不存在返回 404
+    hint = client.get("/api/v1/auth/merchant-hint", params={"code": "xy"})
+    assert hint.status_code == 200
+    assert hint.json() == {"code": "xy", "name": "小鸭电竞", "is_platform": False}
+    assert client.get("/api/v1/auth/merchant-hint", params={"code": "missing"}).status_code == 404
+
+    # 4) 不带门店编码时，撞名返回 409 MERCHANT_REQUIRED 且不泄露任何店名
+    clash = _login(client, admin["username"], DEFAULT_PASSWORD)
+    assert clash.status_code == 409
+    assert clash.json()["code"] == "MERCHANT_REQUIRED"
+    assert "小鸭电竞" not in clash.json()["detail"]
+    assert "默认商家" not in clash.json()["detail"]
+
+    # 5) 带门店编码分别登录两家店，各进各店且返回 login_code
+    login_m1 = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": admin["username"],
+            "password": DEFAULT_PASSWORD,
+            "merchant_code": "m1",
+        },
+    )
+    assert login_m1.status_code == 200, login_m1.text
+    assert login_m1.json()["user"]["merchant"]["id"] == admin["merchant_id"]
+    assert login_m1.json()["user"]["merchant"]["login_code"] == "m1"
+
+    login_xy = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": admin["username"],
+            "password": "DuckPass123",
+            "merchant_code": "xy",
+        },
+    )
+    assert login_xy.status_code == 200, login_xy.text
+    assert login_xy.json()["user"]["merchant"]["id"] == xy["id"]
+    assert login_xy.json()["user"]["merchant"]["login_code"] == "xy"
+
+    # 6) 门店 A 的输错密码限流不会锁死门店 B 的同名账号
+    for _ in range(5):
+        bad = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": admin["username"],
+                "password": "WrongPass123",
+                "merchant_code": "xy",
+            },
+        )
+        assert bad.status_code == 401
+    locked = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": admin["username"],
+            "password": "DuckPass123",
+            "merchant_code": "xy",
+        },
+    )
+    assert locked.status_code == 429
+    still_ok = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": admin["username"],
+            "password": DEFAULT_PASSWORD,
+            "merchant_code": "m1",
+        },
+    )
+    assert still_ok.status_code == 200
+
+    # 7) 修改门店编码后，旧编码 hint 失效，新编码生效
+    upd = client.patch(
+        f"/api/v1/platform/merchants/{xy['id']}",
+        json={"login_code": "duck"},
+        headers=superadmin_headers,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["login_code"] == "duck"
+    assert client.get("/api/v1/auth/merchant-hint", params={"code": "xy"}).status_code == 404
+    assert client.get("/api/v1/auth/merchant-hint", params={"code": "duck"}).status_code == 200
+
+
+def test_superadmin_platform_code_avoids_store_admin_clash(
+    client, superadmin_headers, superadmin
+) -> None:
+    created = client.post(
+        "/api/v1/platform/merchants",
+        json={
+            "name": "也有超管同名号的店",
+            "login_code": "sstore",
+            "admin_username": superadmin["username"],
+            "admin_password": "StorePass123",
+        },
+        headers=superadmin_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    # 无编码撞名 -> 409
+    assert _login(client, superadmin["username"], DEFAULT_PASSWORD).status_code == 409
+
+    # 超管用 platform 登录仍不受影响
+    sa_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": superadmin["username"],
+            "password": DEFAULT_PASSWORD,
+            "merchant_code": "platform",
+        },
+    )
+    assert sa_login.status_code == 200, sa_login.text
+    assert sa_login.json()["user"]["is_superadmin"] is True
+
+    # 门店管理员用 sstore 登录进入本店
+    st_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": superadmin["username"],
+            "password": "StorePass123",
+            "merchant_code": "sstore",
+        },
+    )
+    assert st_login.status_code == 200, st_login.text
+    assert st_login.json()["user"]["is_superadmin"] is False
 
 
 def test_manage_staff_accounts_across_merchants(client, superadmin_headers) -> None:

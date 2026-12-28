@@ -81,9 +81,25 @@ function filenameFromDisposition(value: unknown): string {
 }
 
 export const authApi = {
-  login: (username: string, password: string, remember = false) =>
+  merchantHint: (code: string) =>
     http
-      .post('/auth/login', { username, password, remember })
+      .get('/auth/merchant-hint', {
+        params: { code },
+        silentError: true,
+      } as any)
+      .then((res) => res.data as { code: string; name: string; is_platform: boolean }),
+  login: (username: string, password: string, remember = false, merchant_code?: string) =>
+    http
+      .post(
+        '/auth/login',
+        {
+          username,
+          password,
+          remember,
+          ...(merchant_code ? { merchant_code } : {}),
+        },
+        { silentError: true } as any,
+      )
       .then(
         (res) =>
           res.data as {

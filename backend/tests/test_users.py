@@ -294,6 +294,26 @@ def test_delete_inactive_user_physical_and_archive(
     assert player_row["creator"]["id"] == staff["id"]
     assert player_row["creator"]["display_name"]
 
+    # 归档删除后原用户名释放，本店可重建同名账号且可正常登录
+    recreated = client.post(
+        "/api/v1/users",
+        json={
+            "username": staff["username"],
+            "password": "NewStaffPass123",
+            "display_name": "新同名店员",
+            "role": "staff",
+        },
+        headers=admin_headers,
+    )
+    assert recreated.status_code == 201, recreated.text
+    assert recreated.json()["id"] != staff["id"]
+    relogin = client.post(
+        "/api/v1/auth/login",
+        json={"username": staff["username"], "password": "NewStaffPass123"},
+    )
+    assert relogin.status_code == 200
+    assert relogin.json()["user"]["id"] == recreated.json()["id"]
+
 
 def test_legacy_custodian_admin_can_be_disabled_and_deleted(
     client, superadmin_headers, admin_headers, admin

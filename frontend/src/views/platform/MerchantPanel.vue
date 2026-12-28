@@ -27,7 +27,10 @@
         <el-table-column label="商家" min-width="240">
           <template #default="{ row }">
             <div class="cell-main">{{ row.name }}</div>
-            <div v-if="row.note" class="cell-sub">{{ row.note }}</div>
+            <div class="cell-sub code-line">
+              <span class="mono">编码 {{ row.login_code || '-' }}</span>
+              <span v-if="row.note"> · {{ row.note }}</span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -56,10 +59,11 @@
             <span class="muted">{{ formatShort(row.created_at) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="360" align="right">
+        <el-table-column label="操作" width="430" align="right">
           <template #default="{ row }">
+            <el-button link type="primary" @click="copyLoginLink(row)">复制登录链接</el-button>
             <el-button link type="primary" @click="openAccounts(row)">账号管理</el-button>
-            <el-button link type="primary" @click="openEdit(row)">改名</el-button>
+            <el-button link type="primary" @click="openEdit(row)">改名/编码</el-button>
             <el-button
               link
               :type="row.status === 'active' ? 'warning' : 'success'"
@@ -82,15 +86,19 @@
               {{ row.status === 'active' ? '营业中' : '已停用' }}
             </el-tag>
           </div>
-          <div v-if="row.note" class="cell-sub">{{ row.note }}</div>
+          <div class="cell-sub code-line">
+            <span class="mono">编码 {{ row.login_code || '-' }}</span>
+            <span v-if="row.note"> · {{ row.note }}</span>
+          </div>
           <div class="merchant-card-meta">
             <span>账号 {{ row.user_count }}</span>
             <span>玩家 {{ row.player_count }}</span>
             <span>{{ formatShort(row.created_at) }}</span>
           </div>
           <div class="merchant-card-ops">
+            <el-button size="small" @click="copyLoginLink(row)">复制链接</el-button>
             <el-button size="small" @click="openAccounts(row)">账号管理</el-button>
-            <el-button size="small" @click="openEdit(row)">改名</el-button>
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-button
               size="small"
               plain
@@ -115,6 +123,13 @@
       <el-form label-width="96px">
         <el-form-item label="商家名" required>
           <el-input v-model="createForm.name" maxlength="64" placeholder="例如 极光电竞" />
+        </el-form-item>
+        <el-form-item label="门店编码">
+          <el-input
+            v-model="createForm.login_code"
+            maxlength="24"
+            placeholder="例如 xy（留空自动生成，2~24 位字母/数字/-）"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="createForm.note" maxlength="200" placeholder="联系人、地址等（可空）" />
@@ -141,7 +156,8 @@
         </template>
       </el-form>
       <div class="hint">
-        用户名全平台唯一，建议带门店前缀；密码至少 8 位，含字母和数字。开店后再关掉开关也行。
+        不同商家可用相同用户名（仅需在同一门店内唯一）；密码至少 8 位，含字母和数字。专属登录链接为
+        <span class="mono">/login?m=门店编码</span>。
       </div>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
@@ -154,10 +170,14 @@
         <el-form-item label="商家名" required>
           <el-input v-model="editForm.name" maxlength="64" />
         </el-form-item>
+        <el-form-item label="门店编码" required>
+          <el-input v-model="editForm.login_code" maxlength="24" placeholder="2~24 位小写字母/数字/-" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="editForm.note" maxlength="200" />
         </el-form-item>
       </el-form>
+      <div class="hint">修改门店编码后，原有专属登录链接会立即失效，请重新复制发给店长。</div>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
         <el-button type="primary" :loading="editing" @click="submitEdit">保存</el-button>
@@ -172,6 +192,9 @@
       <div class="toolbar">
         <el-button type="primary" :icon="Plus" @click="openCreateAccount">新增账号</el-button>
         <el-button :icon="Refresh" @click="loadAccounts">刷新</el-button>
+        <el-button v-if="current?.login_code" @click="copyLoginLink(current)">
+          复制登录链接（{{ current.login_code }}）
+        </el-button>
         <div class="spacer"></div>
         <span class="muted small">停用账号会立即踢下线；改密码需要重新登录</span>
       </div>
@@ -398,6 +421,7 @@ const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({
   name: '',
+  login_code: '',
   note: '',
   withAdmin: true,
   admin_username: '',
@@ -408,7 +432,7 @@ const createForm = reactive({
 const editVisible = ref(false)
 const editing = ref(false)
 const editTarget = ref<PlatformMerchantRow | null>(null)
-const editForm = reactive({ name: '', note: '' })
+const editForm = reactive({ name: '', login_code: '', note: '' })
 
 const drawerVisible = ref(false)
 const current = ref<PlatformMerchantRow | null>(null)
@@ -455,12 +479,31 @@ async function loadMerchants() {
 
 function openCreate() {
   createForm.name = ''
+  createForm.login_code = ''
   createForm.note = ''
   createForm.withAdmin = true
   createForm.admin_username = ''
   createForm.admin_display_name = ''
   createForm.admin_password = ''
   createVisible.value = true
+}
+
+function buildLoginUrl(code: string) {
+  return `${window.location.origin}/login?m=${encodeURIComponent(code)}`
+}
+
+async function copyLoginLink(row: PlatformMerchantRow) {
+  if (!row.login_code) {
+    ElMessage.warning('该商家尚未设置门店编码')
+    return
+  }
+  const url = buildLoginUrl(row.login_code)
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success(`已复制「${row.name}」专属登录链接`)
+  } catch {
+    ElMessage.info(url)
+  }
 }
 
 async function submitCreate() {
@@ -482,6 +525,7 @@ async function submitCreate() {
   try {
     await platformApi.createMerchant({
       name: createForm.name.trim(),
+      login_code: createForm.login_code.trim() || null,
       note: createForm.note.trim(),
       admin_username: createForm.withAdmin ? createForm.admin_username.trim() : null,
       admin_password: createForm.withAdmin ? createForm.admin_password : null,
@@ -548,6 +592,7 @@ async function submitPurge() {
 function openEdit(row: PlatformMerchantRow) {
   editTarget.value = row
   editForm.name = row.name
+  editForm.login_code = row.login_code || ''
   editForm.note = row.note
   editVisible.value = true
 }
@@ -558,10 +603,15 @@ async function submitEdit() {
     ElMessage.warning('商家名不能为空')
     return
   }
+  if (!editForm.login_code.trim()) {
+    ElMessage.warning('门店编码不能为空')
+    return
+  }
   editing.value = true
   try {
     await platformApi.updateMerchant(editTarget.value.id, {
       name: editForm.name.trim(),
+      login_code: editForm.login_code.trim().toLowerCase(),
       note: editForm.note.trim(),
     })
     ElMessage.success('已保存')

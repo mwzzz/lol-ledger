@@ -11,6 +11,7 @@ class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
     remember: bool = False
+    merchant_code: str | None = Field(default=None, max_length=32)
 
 
 class ChangePasswordIn(BaseModel):
@@ -45,6 +46,7 @@ class MerchantCreateIn(BaseModel):
 
     name: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=200)
+    login_code: str | None = Field(default=None, max_length=32)
     admin_username: str | None = Field(default=None, max_length=64)
     admin_password: str | None = Field(default=None, max_length=128)
     admin_display_name: str = Field(default="", max_length=64)
@@ -53,6 +55,7 @@ class MerchantCreateIn(BaseModel):
 class MerchantUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=200)
+    login_code: str | None = Field(default=None, max_length=32)
     status: Literal["active", "disabled"] | None = None
 
 

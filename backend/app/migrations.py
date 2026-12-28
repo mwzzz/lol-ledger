@@ -48,6 +48,7 @@ v40 引入荣誉榜配置表 honor_configs：每商家一行，支持开关、�
 v41 支持删除已停用账号：users 新增可空列 deleted_at，用于有历史外键引用的已停用账号从账号管理列表归档隐藏（零引用账号可直接物理删除），完整保留历史流水与操作人名称。仅加列、非破坏。
 v42 引入荣誉榜社区互动：players 新增 honor_motto / honor_motto_updated_at（玩家自定义荣誉宣言，20 字内）；新增 honor_reactions 表记录玩家实名趣味表态（膜拜/约战/加油，按日去重）。仅加列/加表、非破坏。
 v43 频道签到支持管理员手动打卡/补卡：新增 checkin_manual_days 表记录管理员手工补记的打卡自然日（不伪造 sessions/流水，不污染分红/荣誉榜），仅加表、非破坏。
+v44 支持多商家同名账号：merchants 新增可空唯一短码 login_code（平台保留词 platform，存量极光电竞回填 jg，其余回填 m{id}），users 唯一索引从全局 ux_users_username 重建为按商家局部唯一 ux_users_merchant_username(merchant_id, username) WHERE deleted_at IS NULL（已删除账号释放用户名）。非破坏迁移。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -83,7 +84,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -271,6 +272,18 @@ SESSION_EXTERNAL_GAME_INDEX_STATEMENTS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS ix_sessions_external_game
         ON sessions(merchant_id, external_game_id)
         WHERE external_game_id IS NOT NULL
+    """,
+)
+
+# v44 起启用：依赖 merchants.login_code 与 users.deleted_at，勿放入老迁移共用的 INDEX_STATEMENTS
+MERCHANT_LOGIN_CODE_INDEX_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_merchants_login_code
+        ON merchants(login_code) WHERE login_code IS NOT NULL AND login_code != ''
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_users_merchant_username
+        ON users(merchant_id, username) WHERE deleted_at IS NULL
     """,
 )
 
@@ -805,6 +818,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         status     TEXT    NOT NULL DEFAULT 'active'
                            CHECK (status IN ('active', 'disabled')),
         is_system  INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),
+        login_code TEXT,
         custodian_user_id INTEGER,
         created_at TEXT    NOT NULL,
         updated_at TEXT    NOT NULL
@@ -974,7 +988,6 @@ TABLE_STATEMENTS: tuple[str, ...] = (
 INDEX_STATEMENTS: tuple[str, ...] = (
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_merchants_name ON merchants(name)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_merchants_system ON merchants(is_system) WHERE is_system = 1",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username)",
     "CREATE INDEX IF NOT EXISTS ix_users_merchant ON users(merchant_id)",
     """
     CREATE UNIQUE INDEX IF NOT EXISTS ux_players_game_id_alive
@@ -1136,14 +1149,25 @@ def _column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
 
 
 def _insert_merchant(
-    conn: sqlite3.Connection, name: str, note: str = "", is_system: int = 0
+    conn: sqlite3.Connection,
+    name: str,
+    note: str = "",
+    is_system: int = 0,
+    login_code: str | None = None,
 ) -> int:
     stamp = now_text()
-    cursor = conn.execute(
-        "INSERT INTO merchants (name, note, status, is_system, created_at, updated_at) "
-        "VALUES (?, ?, 'active', ?, ?, ?)",
-        (name, note, int(is_system), stamp, stamp),
-    )
+    if _column_exists(conn, "merchants", "login_code"):
+        cursor = conn.execute(
+            "INSERT INTO merchants (name, note, status, is_system, login_code, created_at, updated_at) "
+            "VALUES (?, ?, 'active', ?, ?, ?, ?)",
+            (name, note, int(is_system), login_code, stamp, stamp),
+        )
+    else:
+        cursor = conn.execute(
+            "INSERT INTO merchants (name, note, status, is_system, created_at, updated_at) "
+            "VALUES (?, ?, 'active', ?, ?, ?)",
+            (name, note, int(is_system), stamp, stamp),
+        )
     return int(cursor.lastrowid or 0)
 
 
@@ -1158,8 +1182,57 @@ def _ensure_platform_merchant(conn: sqlite3.Connection) -> int:
         name = f"{PLATFORM_MERCHANT_NAME}{suffix}"
         suffix += 1
     return _insert_merchant(
-        conn, name, "开发者账号专属系统商家，不参与门店经营", is_system=1
+        conn,
+        name,
+        "开发者账号专属系统商家，不参与门店经营",
+        is_system=1,
+        login_code="platform",
     )
+
+
+def _backfill_merchant_login_codes(conn: sqlite3.Connection) -> None:
+    """给存量商家回填唯一 login_code：系统商家=platform，极光电竞=jg，其余=m{id}。"""
+    existing_rows = conn.execute(
+        "SELECT id, name, is_system, login_code FROM merchants ORDER BY id"
+    ).fetchall()
+    used: set[str] = {
+        str(row[3]).strip().lower()
+        for row in existing_rows
+        if row[3] is not None and str(row[3]).strip()
+    }
+    # 1) 先给系统商家预留 platform
+    for mid, _name, is_system, code in existing_rows:
+        if int(is_system or 0) != 1:
+            continue
+        if code and str(code).strip():
+            continue
+        candidate = "platform"
+        suffix = 2
+        while candidate in used:
+            candidate = f"platform-{suffix}"
+            suffix += 1
+        conn.execute(
+            "UPDATE merchants SET login_code = ? WHERE id = ?",
+            (candidate, mid),
+        )
+        used.add(candidate)
+    # 2) 再给业务商家补短码
+    for mid, name, is_system, code in existing_rows:
+        if int(is_system or 0) == 1:
+            continue
+        if code and str(code).strip():
+            continue
+        base = "jg" if str(name or "").strip() == JIGUANG_MERCHANT_NAME else f"m{mid}"
+        candidate = base
+        suffix = 2
+        while candidate in used or candidate == "platform":
+            candidate = f"m{mid}-{suffix}"
+            suffix += 1
+        conn.execute(
+            "UPDATE merchants SET login_code = ? WHERE id = ?",
+            (candidate, mid),
+        )
+        used.add(candidate)
 
 
 def _seed_settings(conn: sqlite3.Connection, merchant_id: int) -> None:
@@ -1281,7 +1354,7 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
     try:
         for statement in TABLE_STATEMENTS:
             conn.execute(statement)
-        merchant_id = _insert_merchant(conn, DEFAULT_MERCHANT_NAME)
+        merchant_id = _insert_merchant(conn, DEFAULT_MERCHANT_NAME, login_code="m1")
         _seed_settings(conn, merchant_id)
         _seed_tool_lists(conn)
         _seed_jiguang_roster(conn)
@@ -1294,6 +1367,7 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
             + SALARY_INDEX_STATEMENTS
             + SALARY_QUICK_INDEX_STATEMENTS
             + SESSION_EXTERNAL_GAME_INDEX_STATEMENTS
+            + MERCHANT_LOGIN_CODE_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in PLAYER_GROUP_STATEMENTS + PLAYER_GROUP_INDEX_STATEMENTS:
@@ -1343,6 +1417,7 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
                 conn.execute(f'DROP TABLE "{table}__old"')
 
         _ensure_platform_merchant(conn)
+        _backfill_merchant_login_codes(conn)
         _seed_dividend_rate(conn)
         _set_initial_custodians(conn)
         _convert_manual_deduct(conn)
@@ -1364,6 +1439,7 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
             + SALARY_INDEX_STATEMENTS
             + SALARY_QUICK_INDEX_STATEMENTS
             + SESSION_EXTERNAL_GAME_INDEX_STATEMENTS
+            + MERCHANT_LOGIN_CODE_INDEX_STATEMENTS
         ):
             conn.execute(statement)
         for statement in PLAYER_GROUP_STATEMENTS + PLAYER_GROUP_INDEX_STATEMENTS:
@@ -2986,6 +3062,31 @@ def _upgrade_v42_to_v43(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v43_to_v44(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v43 → v44：支持多商家同名账号（merchants.login_code + 按商家局部唯一用户名索引），非破坏。"""
+    backup = _backup(conn, db_path, "pre-v44")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "merchants", "login_code"):
+            conn.execute("ALTER TABLE merchants ADD COLUMN login_code TEXT")
+        _backfill_merchant_login_codes(conn)
+        conn.execute("DROP INDEX IF EXISTS ux_users_username")
+        for statement in MERCHANT_LOGIN_CODE_INDEX_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 44")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v43 → v44 迁移完成：merchants.login_code 与按商家用户名唯一索引已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -3082,6 +3183,8 @@ def ensure_schema() -> None:
             _upgrade_v41_to_v42(conn, path)
         if version < 43:
             _upgrade_v42_to_v43(conn, path)
+        if version < 44:
+            _upgrade_v43_to_v44(conn, path)
     finally:
         conn.close()
 

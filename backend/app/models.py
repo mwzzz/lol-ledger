@@ -18,6 +18,7 @@ class Merchant(Base):
     note: Mapped[str] = mapped_column(String(200), default="")
     status: Mapped[str] = mapped_column(String(16), default="active")
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    login_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
     custodian_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))

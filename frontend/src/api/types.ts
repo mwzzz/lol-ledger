@@ -21,12 +21,13 @@ export interface AuthUser {
   can_edit_ledger_operator?: boolean
   can_pay_salary?: boolean
   merchant_id?: number
-  merchant?: { id: number; name: string }
+  merchant?: { id: number; name: string; login_code?: string }
 }
 
 export interface PlatformMerchantRow {
   id: number
   name: string
+  login_code: string
   note: string
   status: 'active' | 'disabled'
   user_count: number

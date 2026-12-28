@@ -43,12 +43,13 @@ export const useAuthStore = defineStore('auth', {
       state.user?.can_pay_salary === true,
     displayName: (state) => state.user?.display_name || state.user?.username || '',
     merchantName: (state) => state.user?.merchant?.name || '',
+    merchantLoginCode: (state) => state.user?.merchant?.login_code || '',
   },
   actions: {
-    async login(username: string, password: string, remember = false) {
+    async login(username: string, password: string, remember = false, merchantCode?: string) {
       this.loading = true
       try {
-        const data = await authApi.login(username, password, remember)
+        const data = await authApi.login(username, password, remember, merchantCode)
         const remembered = Boolean(data.remember ?? remember)
         this.token = data.access_token
         this.user = data.user
@@ -58,6 +59,9 @@ export const useAuthStore = defineStore('auth', {
           remember: remembered,
           expiresIn: data.expires_in,
         })
+        if (data.user?.merchant?.login_code) {
+          localStorage.setItem('lol_last_merchant_code', data.user.merchant.login_code)
+        }
         return data
       } finally {
         this.loading = false

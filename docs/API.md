@@ -1,13 +1,13 @@
 # 接口说明
 
-统一前缀 `/api/v1`。除 `POST /auth/login` 和 `GET /api/health` 外都要带：
+统一前缀 `/api/v1`。除 `POST /auth/login`、`GET /auth/merchant-hint` 和 `GET /api/health` 外都要带：
 
 ```
 Authorization: Bearer <access_token>
 ```
 
-金额字段一律是**整数分**，字段名以 `_cents` 结尾。错误统一返回 `{"detail": "中文提示"}`：
-业务错误 400、未登录/过期 401、越权 403、不存在 404、登录试错过多 429。
+金额字段一律是**整数分**，字段名以 `_cents` 结尾。错误统一返回 `{"detail": "中文提示"}`（部分冲突场景附加 `code`，如撞名登录 `code: "MERCHANT_REQUIRED"`）：
+业务错误 400、未登录/过期 401、越权 403、不存在 404、多商家撞名需补编码 409、登录试错过多 429。
 
 所有业务接口都会自动按**当前账号所属商家**过滤，请求体不需要也不能传 `merchant_id`。
 用别家的 id 访问玩家、场次、流水、账号，一律返回 **404**（不暴露数据是否存在）。
@@ -21,9 +21,10 @@ Authorization: Bearer <access_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/auth/login` | `{username, password, remember?}` → `{access_token, token_type, expires_in, remember, user}`；默认 `remember=false`（12 小时，前端存 `sessionStorage` 关页即退），`remember=true` 签发 30 天可续期令牌（`REMEMBER_TOKEN_TTL_DAYS`，前端存 `localStorage`） |
+| GET | `/auth/merchant-hint?code=` | 公开接口，供 `/login?m=编码` 展示店名，返回 `{code, name, is_platform}`；不存在或停用返回 404 |
+| POST | `/auth/login` | `{username, password, remember?, merchant_code?}` → `{access_token, token_type, expires_in, remember, user}`；不传 `merchant_code` 时若全平台未删除同名账号唯一则直接登录，若多家存在返回 `409`（`code: "MERCHANT_REQUIRED"`，不暴露店名）；传 `merchant_code` 时按 `(merchant_code, username)` 鉴权并独立限流。默认 `remember=false`（12 小时，前端存 `sessionStorage` 关页即退），`remember=true` 签发 30 天可续期令牌（`REMEMBER_TOKEN_TTL_DAYS`，前端存 `localStorage`） |
 | POST | `/auth/refresh` | 滑动续期：仅对 `remember=true` 令牌生效，校验账号/商家启用且密码未改后换发全新 30 天令牌与最新 `user` 信息；临时登录调用返回 400 |
-| GET | `/auth/me` | 当前用户，含 `merchant_id`、`merchant: {id, name}`、`is_superadmin`、`can_pay_salary` |
+| GET | `/auth/me` | 当前用户，含 `merchant_id`、`merchant: {id, name, login_code}`、`is_superadmin`、`can_pay_salary` |
 | POST | `/auth/password` | `{old_password, new_password}`，改完旧令牌立即失效 |
 | POST | `/auth/logout` | 只写审计日志，前端清本地与会话存储令牌 |
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.deps import Actor, client_ip, get_current_user, get_read_db, get_write_db
@@ -16,13 +16,28 @@ from app.services.audit import write_audit
 router = APIRouter(prefix="/auth", tags=["认证"])
 
 
+@router.get("/merchant-hint")
+def merchant_hint(
+    code: str = Query(min_length=1, max_length=32),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    """专属登录页展示店名（仅返回编码与名称，不暴露账号/经营数据）。"""
+    return user_service.merchant_hint_by_code(session, code)
+
+
 @router.post("/login")
 def login(
     payload: LoginIn,
     request: Request,
     session: Session = Depends(get_write_db),
 ) -> dict:
-    user = user_service.authenticate(session, payload.username, payload.password, client_ip(request))
+    user = user_service.authenticate(
+        session,
+        payload.username,
+        payload.password,
+        client_ip(request),
+        merchant_code=payload.merchant_code,
+    )
     merchant = user_service.active_merchant(session, user.merchant_id)
     token, expires_in = create_access_token(
         user.id, user.role, user.password_hash, remember=payload.remember
@@ -71,7 +86,11 @@ def me(actor: Actor = Depends(get_current_user)) -> dict:
         "can_edit_ledger_operator": actor.can_edit_ledger_operator,
         "can_pay_salary": actor.can_pay_salary,
         "merchant_id": actor.merchant_id,
-        "merchant": {"id": actor.merchant_id, "name": actor.merchant_name},
+        "merchant": {
+            "id": actor.merchant_id,
+            "name": actor.merchant_name,
+            "login_code": actor.merchant_login_code,
+        },
     }
 
 

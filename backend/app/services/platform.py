@@ -46,7 +46,12 @@ from app.models import (
 from app.security import hash_password, validate_password_strength
 from app.services import options
 from app.services.audit import write_audit
-from app.services.users import normalize_username, user_row
+from app.services.users import (
+    RESERVED_LOGIN_CODE,
+    normalize_login_code,
+    normalize_username,
+    user_row,
+)
 from app.timeutil import now_cn, now_text
 
 def _ensure_superadmin(actor: Actor) -> None:
@@ -79,6 +84,7 @@ def merchant_row(session: Session, merchant: Merchant) -> dict:
     return {
         "id": merchant.id,
         "name": merchant.name,
+        "login_code": merchant.login_code or "",
         "note": merchant.note,
         "status": merchant.status,
         "user_count": int(user_count or 0),
@@ -113,6 +119,33 @@ def _clean_merchant_name(session: Session, raw: str, *, exclude_id: int | None =
     return name
 
 
+def _clean_login_code(
+    session: Session, raw: str, *, exclude_id: int | None = None
+) -> str:
+    code = normalize_login_code(raw)
+    if code == RESERVED_LOGIN_CODE:
+        raise AppError(f"{RESERVED_LOGIN_CODE} 为系统保留编码，请换一个")
+    query = select(Merchant.id).where(Merchant.login_code == code)
+    if exclude_id is not None:
+        query = query.where(Merchant.id != exclude_id)
+    if session.scalar(query) is not None:
+        raise AppError("门店编码已被占用，请换一个")
+    return code
+
+
+def _generate_default_login_code(session: Session, merchant_id: int) -> str:
+    candidate = f"m{merchant_id}"
+    suffix = 2
+    while (
+        candidate == RESERVED_LOGIN_CODE
+        or session.scalar(select(Merchant.id).where(Merchant.login_code == candidate))
+        is not None
+    ):
+        candidate = f"m{merchant_id}-{suffix}"
+        suffix += 1
+    return candidate
+
+
 def _create_merchant_admin(
     session: Session,
     actor: Actor,
@@ -127,8 +160,17 @@ def _create_merchant_admin(
         raise AppError("请填写管理员的初始密码")
     name = normalize_username(username)
     validate_password_strength(password, name)
-    if session.scalar(select(User.id).where(User.username == name)) is not None:
-        raise AppError(f"用户名 {name} 已存在")
+    if (
+        session.scalar(
+            select(User.id).where(
+                User.merchant_id == merchant.id,
+                User.username == name,
+                User.deleted_at.is_(None),
+            )
+        )
+        is not None
+    ):
+        raise AppError(f"该商家下用户名 {name} 已存在")
     stamp = now_text()
     user = User(
         merchant_id=merchant.id,
@@ -164,6 +206,7 @@ def create_merchant(
     *,
     name: str,
     note: str = "",
+    login_code: str | None = None,
     admin_username: str | None = None,
     admin_password: str | None = None,
     admin_display_name: str = "",
@@ -171,6 +214,11 @@ def create_merchant(
 ) -> tuple[Merchant, User | None]:
     _ensure_superadmin(actor)
     clean = _clean_merchant_name(session, name)
+    clean_code = (
+        _clean_login_code(session, login_code)
+        if login_code is not None and login_code.strip()
+        else None
+    )
     if admin_username and not admin_password:
         raise AppError("填写了管理员用户名，就要同时填写初始密码")
     if admin_password and not admin_username:
@@ -180,6 +228,7 @@ def create_merchant(
     merchant = Merchant(
         name=clean,
         note=(note or "").strip()[:200],
+        login_code=clean_code,
         status="active",
         is_system=False,
         created_at=stamp,
@@ -187,6 +236,9 @@ def create_merchant(
     )
     session.add(merchant)
     session.flush()
+    if not merchant.login_code:
+        merchant.login_code = _generate_default_login_code(session, merchant.id)
+        session.flush()
     options.seed_defaults(session, merchant.id, actor.id)
 
     admin = None
@@ -221,6 +273,7 @@ def update_merchant(
     *,
     name: str | None = None,
     note: str | None = None,
+    login_code: str | None = None,
     status: str | None = None,
     ip: str = "",
 ) -> Merchant:
@@ -233,6 +286,11 @@ def update_merchant(
         if clean != merchant.name:
             merchant.name = clean
             changes.append("商家名")
+    if login_code is not None:
+        clean_code = _clean_login_code(session, login_code, exclude_id=merchant.id)
+        if clean_code != (merchant.login_code or ""):
+            merchant.login_code = clean_code
+            changes.append("门店编码")
     if note is not None:
         merchant.note = note.strip()[:200]
         changes.append("备注")
@@ -294,8 +352,17 @@ def create_user(
     validate_password_strength(password, name)
     if role not in ("admin", "staff"):
         raise AppError("角色不正确")
-    if session.scalar(select(User.id).where(User.username == name)) is not None:
-        raise AppError("用户名已存在")
+    if (
+        session.scalar(
+            select(User.id).where(
+                User.merchant_id == merchant.id,
+                User.username == name,
+                User.deleted_at.is_(None),
+            )
+        )
+        is not None
+    ):
+        raise AppError("该商家下已存在该用户名")
 
     stamp = now_text()
     user = User(
