@@ -113,6 +113,9 @@
               :style="{ width: '326px' }"
               @change="onManualRangeChange"
             />
+            <el-button size="small" @click="applyRangeUntilNow">
+              截止现在
+            </el-button>
             <el-button v-if="auth.canPaySalary" size="small" @click="continueFromLastPay">
               续接上次发薪
             </el-button>
@@ -531,19 +534,31 @@ function initialRange(): { value: [string, string]; needAutoContinue: boolean } 
 const day = todayText()
 const init = initialRange()
 const range = ref<[string, string]>(init.value)
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const formatLocalMoment = (d: Date) =>
+  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+
+function rangeUntilNowDates(): [Date, Date] {
+  const now = new Date()
+  const curStart = range.value?.[0] ? new Date(range.value[0]) : null
+  const start =
+    curStart && !Number.isNaN(curStart.getTime()) && curStart <= now
+      ? curStart
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+  return [start, now]
+}
+
+function applyRangeUntilNow() {
+  const [start, now] = rangeUntilNowDates()
+  range.value = [formatLocalMoment(start), formatLocalMoment(now)]
+  onManualRangeChange()
+}
+
 const shortcuts = [
   ...momentShortcuts(),
   {
     text: '截止现在 (Now)',
-    value: () => {
-      const now = new Date()
-      const curStart = range.value?.[0] ? new Date(range.value[0]) : null
-      const start =
-        curStart && !Number.isNaN(curStart.getTime()) && curStart <= now
-          ? curStart
-          : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-      return [start, now]
-    },
+    value: rangeUntilNowDates,
   },
 ]
 
