@@ -82,8 +82,9 @@ Authorization: Bearer <access_token>
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/platform/merchants` | 所有商家（不含平台商家），带 `user_count`、`player_count` |
-| POST | `/platform/merchants` | `{name, note?, admin_username?, admin_password?, admin_display_name?}`，可同时建第一个管理员 |
-| PATCH | `/platform/merchants/{id}` | 改 `name` / `note` / `status(active/disabled)`；停用后该店账号立即无法登录 |
+| POST | `/platform/merchants` | `{name, login_code?, note?, admin_username?, admin_password?, admin_display_name?}`，可同时建第一个管理员；`login_code` 留空自动生成 `m{id}` |
+| PATCH | `/platform/merchants/{id}` | 改 `name` / `login_code` / `note` / `status(active/disabled)`；停用后该店账号立即无法登录 |
+| POST | `/platform/merchants/{id}/delete` | `{confirm_name}`，归档删除**已停用**商家（无回收站）：隐藏并释放商家名与 `login_code`，同步归档该店账号并保留历史审计记录 |
 | GET | `/platform/merchants/{id}/purge-preview` | 清空前预览：各表将删除的行数、当前在库现金、保留项、风险提示。只读 |
 | POST | `/platform/merchants/{id}/purge` | `{confirm_name, note?}`，清空该店玩家/场次/流水/分红结算（旧版班次、交接残留一并清理）；`confirm_name` 必须与商家名完全一致，删除前自动整库备份，写审计 |
 | GET | `/platform/merchants/{id}/users` | 指定商家的账号（不含开发者账号） |

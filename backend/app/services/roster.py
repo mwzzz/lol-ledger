@@ -660,6 +660,7 @@ def _resolve_public_merchant(session: Session, merchant_name: str) -> Merchant:
             Merchant.name == target_name,
             Merchant.is_system == False,  # noqa: E712
             Merchant.status == "active",
+            Merchant.deleted_at.is_(None),
         )
         .order_by(Merchant.id)
         .limit(1)

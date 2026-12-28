@@ -334,7 +334,9 @@ def update(
             raise AppError("店名不能为空")
         clash = session.scalar(
             select(Merchant.id).where(
-                Merchant.name == name, Merchant.id != merchant_id
+                Merchant.name == name,
+                Merchant.id != merchant_id,
+                Merchant.deleted_at.is_(None),
             )
         )
         if clash is not None:

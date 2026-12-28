@@ -551,6 +551,10 @@ export const platformApi = {
     http
       .post(`/platform/merchants/${id}/purge`, payload)
       .then((res) => res.data as MerchantPurgeResult),
+  deleteMerchant: (id: number, confirm_name: string) =>
+    http
+      .post(`/platform/merchants/${id}/delete`, { confirm_name })
+      .then((res) => res.data as { id: number; name: string; login_code: string }),
 }
 
 export const aiApi = {

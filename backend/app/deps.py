@@ -102,7 +102,7 @@ def get_current_user(
         raise AuthError("账号已停用")
 
     merchant = session.get(Merchant, user.merchant_id)
-    if merchant is None:
+    if merchant is None or merchant.deleted_at is not None:
         raise AuthError("账号所属商家不存在，请联系管理员")
     if merchant.status != "active":
         raise AuthError("商家已停用，请联系管理员")
@@ -158,7 +158,7 @@ def get_current_player(
         raise AuthError("查询码已重置，请联系店员获取新链接")
 
     merchant = session.get(Merchant, merchant_id)
-    if merchant is None or merchant.status != "active":
+    if merchant is None or merchant.deleted_at is not None or merchant.status != "active":
         raise AuthError("门店暂不可用")
     if not options.player_portal_enabled(session, merchant_id):
         raise AuthError("门店暂未开放玩家端")

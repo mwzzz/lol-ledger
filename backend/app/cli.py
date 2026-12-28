@@ -50,12 +50,22 @@ def _resolve_merchant(session, ref: str, *, allow_system: bool = False) -> Merch
     merchant = None
     if text.isdigit():
         merchant = session.get(Merchant, int(text))
+        if merchant is not None and merchant.deleted_at is not None:
+            merchant = None
     if merchant is None:
         merchant = session.scalar(
-            select(Merchant).where(Merchant.login_code == text.lower())
+            select(Merchant).where(
+                Merchant.login_code == text.lower(),
+                Merchant.deleted_at.is_(None),
+            )
         )
     if merchant is None:
-        merchant = session.scalar(select(Merchant).where(Merchant.name == text))
+        merchant = session.scalar(
+            select(Merchant).where(
+                Merchant.name == text,
+                Merchant.deleted_at.is_(None),
+            )
+        )
     if merchant is None:
         raise SystemExit(f"找不到商家：{text}（先跑 list-merchants 看看）")
     if merchant.is_system and not allow_system:
@@ -95,7 +105,12 @@ def _create_merchant(name: str, note: str, login_code: str | None = None) -> int
     if len(clean) > 64:
         raise SystemExit("商家名不能超过 64 个字符")
     with db.write_session() as session:
-        exists = session.scalar(select(Merchant.id).where(Merchant.name == clean))
+        exists = session.scalar(
+            select(Merchant.id).where(
+                Merchant.name == clean,
+                Merchant.deleted_at.is_(None),
+            )
+        )
         if exists is not None:
             print(f"商家「{clean}」已存在（id={exists}）")
             return 1
@@ -104,7 +119,15 @@ def _create_merchant(name: str, note: str, login_code: str | None = None) -> int
             code = login_code.strip().lower()
             if code == "platform":
                 raise SystemExit("platform 为系统保留编码，请换一个")
-            if session.scalar(select(Merchant.id).where(Merchant.login_code == code)) is not None:
+            if (
+                session.scalar(
+                    select(Merchant.id).where(
+                        Merchant.login_code == code,
+                        Merchant.deleted_at.is_(None),
+                    )
+                )
+                is not None
+            ):
                 raise SystemExit(f"门店编码 {code} 已被占用")
         stamp = now_text()
         merchant = Merchant(
@@ -121,7 +144,12 @@ def _create_merchant(name: str, note: str, login_code: str | None = None) -> int
             candidate = f"m{merchant.id}"
             suffix = 2
             while (
-                session.scalar(select(Merchant.id).where(Merchant.login_code == candidate))
+                session.scalar(
+                    select(Merchant.id).where(
+                        Merchant.login_code == candidate,
+                        Merchant.deleted_at.is_(None),
+                    )
+                )
                 is not None
             ):
                 candidate = f"m{merchant.id}-{suffix}"
@@ -136,7 +164,13 @@ def _create_merchant(name: str, note: str, login_code: str | None = None) -> int
 
 def _list_merchants() -> int:
     with db.read_session() as session:
-        merchants = list(session.scalars(select(Merchant).order_by(Merchant.id)))
+        merchants = list(
+            session.scalars(
+                select(Merchant)
+                .where(Merchant.deleted_at.is_(None))
+                .order_by(Merchant.id)
+            )
+        )
         if not merchants:
             print("还没有商家，先执行 create-merchant --name ...")
             return 0

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.deps import Actor, client_ip, get_read_db, get_write_db, require_superadmin
 from app.schemas import (
     MerchantCreateIn,
+    MerchantDeleteIn,
     MerchantPurgeIn,
     MerchantUpdateIn,
     PasswordResetIn,
@@ -74,6 +75,24 @@ def update_merchant(
         ip=client_ip(request),
     )
     return platform_service.merchant_row(session, merchant)
+
+
+@router.post("/merchants/{merchant_id}/delete")
+def delete_merchant(
+    merchant_id: int,
+    payload: MerchantDeleteIn,
+    request: Request,
+    actor: Actor = Depends(require_superadmin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    """归档删除已停用商家，隐藏并释放名称与门店编码（保留历史审计记录）。"""
+    return platform_service.delete_merchant(
+        session,
+        actor,
+        merchant_id,
+        confirm_name=payload.confirm_name,
+        ip=client_ip(request),
+    )
 
 
 @router.get("/merchants/{merchant_id}/purge-preview")

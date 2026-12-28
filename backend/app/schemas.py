@@ -66,6 +66,12 @@ class MerchantPurgeIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+class MerchantDeleteIn(BaseModel):
+    """归档删除已停用商家。必须原样输入商家名，防止误点。"""
+
+    confirm_name: str = Field(min_length=1, max_length=64)
+
+
 class QueueCreateIn(BaseModel):
     game_id: str = Field(min_length=1, max_length=64)
     note: str = Field(default="", max_length=100)

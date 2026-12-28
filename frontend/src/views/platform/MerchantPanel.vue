@@ -59,7 +59,7 @@
             <span class="muted">{{ formatShort(row.created_at) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="430" align="right">
+        <el-table-column label="操作" width="470" align="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="copyLoginLink(row)">复制登录链接</el-button>
             <el-button link type="primary" @click="openAccounts(row)">账号管理</el-button>
@@ -72,6 +72,14 @@
               {{ row.status === 'active' ? '停用' : '启用' }}
             </el-button>
             <el-button link type="danger" @click="openPurge(row)">清空数据</el-button>
+            <el-button
+              v-if="row.status === 'disabled'"
+              link
+              type="danger"
+              @click="openDelete(row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -108,6 +116,14 @@
               {{ row.status === 'active' ? '停用' : '启用' }}
             </el-button>
             <el-button size="small" plain type="danger" @click="openPurge(row)">清空数据</el-button>
+            <el-button
+              v-if="row.status === 'disabled'"
+              size="small"
+              type="danger"
+              @click="openDelete(row)"
+            >
+              删除
+            </el-button>
           </div>
         </div>
         <div v-if="!loading && !merchants.length" class="empty-hint">还没有商家，点右上角开通</div>
@@ -396,6 +412,45 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="deleteVisible"
+      :title="`删除商家「${deleteTarget?.name || ''}」`"
+      width="460px"
+      :close-on-click-modal="false"
+    >
+      <div class="purge-body">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          title="删除后将从平台列表隐藏（无回收站）"
+          description="商家名和门店编码会立即释放，可被新商家复用；历史审计记录保留在库中。"
+        />
+        <div v-if="deleteTarget" class="muted small" style="line-height: 1.65">
+          将同步停用并归档该店 {{ deleteTarget.user_count }} 个账号，专属登录链接立即失效。
+          <template v-if="deleteTarget.player_count > 0">
+            <br />当前仍有 {{ deleteTarget.player_count }} 名玩家，如想同时清理业务数据与图片，可先点「清空数据」再删除。
+          </template>
+        </div>
+        <el-form label-width="64px">
+          <el-form-item label="确认" required>
+            <el-input
+              v-model="deleteConfirm"
+              :placeholder="`逐字输入商家名：${deleteTarget?.name || ''}`"
+              autocomplete="off"
+              @keyup.enter="submitDelete"
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="deleteVisible = false">取消</el-button>
+        <el-button type="danger" :disabled="!canDelete" :loading="deleting" @click="submitDelete">
+          确认删除
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -467,6 +522,41 @@ const canPurge = computed(
     purgeConfirm.value.trim() === purgeTarget.value.name &&
     !purging.value,
 )
+
+const deleteVisible = ref(false)
+const deleting = ref(false)
+const deleteTarget = ref<PlatformMerchantRow | null>(null)
+const deleteConfirm = ref('')
+const canDelete = computed(
+  () =>
+    !!deleteTarget.value &&
+    deleteConfirm.value.trim() === deleteTarget.value.name &&
+    !deleting.value,
+)
+
+function openDelete(row: PlatformMerchantRow) {
+  deleteTarget.value = row
+  deleteConfirm.value = ''
+  deleteVisible.value = true
+}
+
+async function submitDelete() {
+  if (!deleteTarget.value || !canDelete.value) return
+  const target = deleteTarget.value
+  deleting.value = true
+  try {
+    await platformApi.deleteMerchant(target.id, deleteConfirm.value.trim())
+    ElMessage.success(`已删除「${target.name}」`)
+    deleteVisible.value = false
+    if (current.value?.id === target.id) {
+      drawerVisible.value = false
+      current.value = null
+    }
+    await loadMerchants()
+  } finally {
+    deleting.value = false
+  }
+}
 
 async function loadMerchants() {
   loading.value = true
@@ -868,6 +958,7 @@ onMounted(loadMerchants)
 
 .merchant-card-ops {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
 }

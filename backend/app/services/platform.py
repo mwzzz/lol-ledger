@@ -61,7 +61,7 @@ def _ensure_superadmin(actor: Actor) -> None:
 
 def _merchant_or_404(session: Session, merchant_id: int) -> Merchant:
     merchant = session.get(Merchant, merchant_id)
-    if merchant is None or merchant.is_system:
+    if merchant is None or merchant.is_system or merchant.deleted_at is not None:
         raise NotFoundError("找不到这个商家")
     return merchant
 
@@ -99,7 +99,7 @@ def list_merchants(session: Session, actor: Actor) -> list[Merchant]:
     return list(
         session.scalars(
             select(Merchant)
-            .where(Merchant.is_system.is_(False))
+            .where(Merchant.is_system.is_(False), Merchant.deleted_at.is_(None))
             .order_by(Merchant.id)
         )
     )
@@ -111,7 +111,7 @@ def _clean_merchant_name(session: Session, raw: str, *, exclude_id: int | None =
         raise AppError("商家名不能为空")
     if len(name) > 64:
         raise AppError("商家名不能超过 64 个字符")
-    query = select(Merchant.id).where(Merchant.name == name)
+    query = select(Merchant.id).where(Merchant.name == name, Merchant.deleted_at.is_(None))
     if exclude_id is not None:
         query = query.where(Merchant.id != exclude_id)
     if session.scalar(query) is not None:
@@ -125,7 +125,7 @@ def _clean_login_code(
     code = normalize_login_code(raw)
     if code == RESERVED_LOGIN_CODE:
         raise AppError(f"{RESERVED_LOGIN_CODE} 为系统保留编码，请换一个")
-    query = select(Merchant.id).where(Merchant.login_code == code)
+    query = select(Merchant.id).where(Merchant.login_code == code, Merchant.deleted_at.is_(None))
     if exclude_id is not None:
         query = query.where(Merchant.id != exclude_id)
     if session.scalar(query) is not None:
@@ -138,7 +138,12 @@ def _generate_default_login_code(session: Session, merchant_id: int) -> str:
     suffix = 2
     while (
         candidate == RESERVED_LOGIN_CODE
-        or session.scalar(select(Merchant.id).where(Merchant.login_code == candidate))
+        or session.scalar(
+            select(Merchant.id).where(
+                Merchant.login_code == candidate,
+                Merchant.deleted_at.is_(None),
+            )
+        )
         is not None
     ):
         candidate = f"m{merchant_id}-{suffix}"
@@ -397,6 +402,9 @@ def _user_or_404(session: Session, user_id: int) -> User:
     user = session.get(User, user_id)
     if user is None or user.is_superadmin or user.deleted_at is not None:
         raise NotFoundError("找不到这个账号")
+    merchant = session.get(Merchant, user.merchant_id)
+    if merchant is None or merchant.deleted_at is not None:
+        raise NotFoundError("找不到这个账号")
     return user
 
 
@@ -595,6 +603,56 @@ def purge_preview(session: Session, actor: Actor, merchant_id: int) -> dict:
         "keep": {"accounts": True, "settings": True, "merchant": True},
         "warnings": warnings,
     }
+
+
+def delete_merchant(
+    session: Session,
+    actor: Actor,
+    merchant_id: int,
+    *,
+    confirm_name: str,
+    ip: str = "",
+) -> dict:
+    """归档删除已停用商家：隐藏并释放名称与门店编码，同步归档其账号，保留审计日志。"""
+    _ensure_superadmin(actor)
+    merchant = _merchant_or_404(session, merchant_id)
+    if merchant.id == actor.merchant_id:
+        raise AppError("不能删除自己所在的商家")
+    if merchant.status != "disabled":
+        raise AppError("请先停用该商家后再删除")
+    if (confirm_name or "").strip() != merchant.name:
+        raise AppError("商家名不一致，未执行删除")
+
+    stamp = now_text()
+    mid = int(merchant.id)
+    mname = merchant.name
+    mcode = merchant.login_code or ""
+
+    merchant.status = "disabled"
+    merchant.deleted_at = stamp
+    merchant.updated_at = stamp
+    session.execute(
+        update(User)
+        .where(User.merchant_id == mid, User.deleted_at.is_(None))
+        .values(
+            is_active=False,
+            deleted_at=stamp,
+            salary_quick_token=None,
+            updated_at=stamp,
+        )
+    )
+    session.flush()
+    write_audit(
+        session,
+        merchant_id=mid,
+        user_id=actor.id,
+        action="delete_merchant",
+        target_type="merchant",
+        target_id=mid,
+        detail=f"开发者归档删除商家 {mname}（释放名称与编码 {mcode or '-'}，保留历史审计记录）",
+        ip=ip,
+    )
+    return {"id": mid, "name": mname, "login_code": mcode}
 
 
 def _backup_before_purge(merchant_id: int) -> str:

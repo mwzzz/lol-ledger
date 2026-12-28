@@ -285,6 +285,81 @@ def test_superadmin_platform_code_avoids_store_admin_clash(
     assert st_login.json()["user"]["is_superadmin"] is False
 
 
+def test_delete_disabled_merchant_hides_and_releases_name_and_code(
+    client, superadmin_headers, admin
+) -> None:
+    created = client.post(
+        "/api/v1/platform/merchants",
+        json={
+            "name": "小羊电竞",
+            "login_code": "sheep",
+            "admin_username": admin["username"],
+            "admin_password": "SheepPass123",
+        },
+        headers=superadmin_headers,
+    )
+    assert created.status_code == 201, created.text
+    sheep = created.json()["merchant"]
+
+    # 营业中不可删除
+    active_del = client.post(
+        f"/api/v1/platform/merchants/{sheep['id']}/delete",
+        json={"confirm_name": "小羊电竞"},
+        headers=superadmin_headers,
+    )
+    assert active_del.status_code == 400
+    assert "停用" in active_del.json()["detail"]
+
+    # 停用后确认名不对不可删除
+    assert (
+        client.patch(
+            f"/api/v1/platform/merchants/{sheep['id']}",
+            json={"status": "disabled"},
+            headers=superadmin_headers,
+        ).status_code
+        == 200
+    )
+    wrong_name = client.post(
+        f"/api/v1/platform/merchants/{sheep['id']}/delete",
+        json={"confirm_name": "写错了"},
+        headers=superadmin_headers,
+    )
+    assert wrong_name.status_code == 400
+
+    # 正确删除后从列表隐藏、专属链接 404、账号不可登录、且不再导致另一家同名号 409 撞名
+    deleted = client.post(
+        f"/api/v1/platform/merchants/{sheep['id']}/delete",
+        json={"confirm_name": "小羊电竞"},
+        headers=superadmin_headers,
+    )
+    assert deleted.status_code == 200, deleted.text
+    listed = client.get("/api/v1/platform/merchants", headers=superadmin_headers).json()
+    assert sheep["id"] not in [row["id"] for row in listed]
+    assert client.get("/api/v1/auth/merchant-hint", params={"code": "sheep"}).status_code == 404
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": admin["username"],
+                "password": "SheepPass123",
+                "merchant_code": "sheep",
+            },
+        ).status_code
+        == 401
+    )
+    assert _login(client, admin["username"], DEFAULT_PASSWORD).status_code == 200
+
+    # 释放后的商家名与编码可以立即复用
+    recreated = client.post(
+        "/api/v1/platform/merchants",
+        json={"name": "小羊电竞", "login_code": "sheep"},
+        headers=superadmin_headers,
+    )
+    assert recreated.status_code == 201, recreated.text
+    assert recreated.json()["merchant"]["id"] != sheep["id"]
+    assert recreated.json()["merchant"]["login_code"] == "sheep"
+
+
 def test_manage_staff_accounts_across_merchants(client, superadmin_headers) -> None:
     merchant = _new_merchant(client, superadmin_headers)["merchant"]
     merchant_id = merchant["id"]

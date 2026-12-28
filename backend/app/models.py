@@ -22,6 +22,7 @@ class Merchant(Base):
     custodian_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
+    deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     @property
     def is_active(self) -> bool:

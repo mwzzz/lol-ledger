@@ -327,6 +327,13 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             statement = re.sub(
                 r"(deleted_at\s+TEXT),\s*\n(\s*\))", r"\1\n\2", statement
             )
+        if version < 45 and "CREATE TABLE IF NOT EXISTS merchants" in statement:
+            statement = re.sub(
+                r"^\s*deleted_at\s+TEXT\s*\n", "", statement, flags=re.MULTILINE
+            )
+            statement = re.sub(
+                r"(updated_at\s+TEXT\s+NOT NULL),\s*\n(\s*\))", r"\1\n\2", statement
+            )
         if version < 44 and "CREATE TABLE IF NOT EXISTS merchants" in statement:
             statement = re.sub(
                 r"^\s*login_code\s+TEXT,\s*\n", "", statement, flags=re.MULTILINE
@@ -511,6 +518,13 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
         indexes.append("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username)")
     else:
         indexes.extend(migrations.MERCHANT_LOGIN_CODE_INDEX_STATEMENTS)
+    if version >= 45:
+        indexes = [
+            item
+            for item in indexes
+            if "ux_merchants_name" not in item and "ux_merchants_login_code" not in item
+        ]
+        indexes.extend(migrations.MERCHANT_DELETED_AT_INDEX_STATEMENTS)
     return statements, indexes
 
 
@@ -2643,6 +2657,50 @@ def test_v43_to_v44_migration(tmp_path) -> None:
         assert len(list((tmp_path / "backups").glob("pre-v44-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v44-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_v44_to_v45_migration(tmp_path) -> None:
+    """v44 → v45：merchants 增加 deleted_at 并重建局部唯一索引释放已归档商家名称与编码。"""
+    path = tmp_path / "v44.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(44)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, login_code, created_at, updated_at)"
+            " VALUES (1, '小羊电竞', '', 'disabled', 0, 'xy', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 44")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            # 归档商家后可立即复用相同商家名与 login_code
+            conn.execute(
+                "UPDATE merchants SET deleted_at = ? WHERE id = 1", (STAMP,)
+            )
+            conn.execute(
+                "INSERT INTO merchants (id, name, note, status, is_system, login_code, created_at, updated_at)"
+                " VALUES (2, '小羊电竞', '', 'active', 0, 'xy', ?, ?)",
+                (STAMP, STAMP),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v45-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v45-*.db"))) == 1
     finally:
         dbmod.dispose()
 

@@ -49,6 +49,7 @@ v41 支持删除已停用账号：users 新增可空列 deleted_at，用于有�
 v42 引入荣誉榜社区互动：players 新增 honor_motto / honor_motto_updated_at（玩家自定义荣誉宣言，20 字内）；新增 honor_reactions 表记录玩家实名趣味表态（膜拜/约战/加油，按日去重）。仅加列/加表、非破坏。
 v43 频道签到支持管理员手动打卡/补卡：新增 checkin_manual_days 表记录管理员手工补记的打卡自然日（不伪造 sessions/流水，不污染分红/荣誉榜），仅加表、非破坏。
 v44 支持多商家同名账号：merchants 新增可空唯一短码 login_code（平台保留词 platform，存量极光电竞回填 jg，其余回填 m{id}），users 唯一索引从全局 ux_users_username 重建为按商家局部唯一 ux_users_merchant_username(merchant_id, username) WHERE deleted_at IS NULL（已删除账号释放用户名）。非破坏迁移。
+v45 支持归档删除已停用商家：merchants 新增可空列 deleted_at；ux_merchants_name 与 ux_merchants_login_code 重建为 WHERE deleted_at IS NULL 局部唯一索引，删除后隐藏商家并释放名称与编码，保留历史审计记录。非破坏迁移。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -84,7 +85,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -284,6 +285,19 @@ MERCHANT_LOGIN_CODE_INDEX_STATEMENTS: tuple[str, ...] = (
     """
     CREATE UNIQUE INDEX IF NOT EXISTS ux_users_merchant_username
         ON users(merchant_id, username) WHERE deleted_at IS NULL
+    """,
+)
+
+# v45 起启用：依赖 merchants.deleted_at，重建为局部唯一索引以释放已归档商家名称与编码
+MERCHANT_DELETED_AT_INDEX_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_merchants_name
+        ON merchants(name) WHERE deleted_at IS NULL
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_merchants_login_code
+        ON merchants(login_code)
+        WHERE login_code IS NOT NULL AND login_code != '' AND deleted_at IS NULL
     """,
 )
 
@@ -821,7 +835,8 @@ TABLE_STATEMENTS: tuple[str, ...] = (
         login_code TEXT,
         custodian_user_id INTEGER,
         created_at TEXT    NOT NULL,
-        updated_at TEXT    NOT NULL
+        updated_at TEXT    NOT NULL,
+        deleted_at TEXT
     )
     """,
     """
@@ -1370,6 +1385,10 @@ def _create_fresh(conn: sqlite3.Connection) -> None:
             + MERCHANT_LOGIN_CODE_INDEX_STATEMENTS
         ):
             conn.execute(statement)
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_name")
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_login_code")
+        for statement in MERCHANT_DELETED_AT_INDEX_STATEMENTS:
+            conn.execute(statement)
         for statement in PLAYER_GROUP_STATEMENTS + PLAYER_GROUP_INDEX_STATEMENTS:
             conn.execute(statement)
         for statement in ZJ_STATEMENTS:
@@ -1441,6 +1460,10 @@ def _upgrade_v1(conn: sqlite3.Connection, db_path: Path) -> None:
             + SESSION_EXTERNAL_GAME_INDEX_STATEMENTS
             + MERCHANT_LOGIN_CODE_INDEX_STATEMENTS
         ):
+            conn.execute(statement)
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_name")
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_login_code")
+        for statement in MERCHANT_DELETED_AT_INDEX_STATEMENTS:
             conn.execute(statement)
         for statement in PLAYER_GROUP_STATEMENTS + PLAYER_GROUP_INDEX_STATEMENTS:
             conn.execute(statement)
@@ -3087,6 +3110,31 @@ def _upgrade_v43_to_v44(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v44_to_v45(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v44 → v45：merchants 新增 deleted_at，释放已归档删除商家的名称与门店编码，非破坏。"""
+    backup = _backup(conn, db_path, "pre-v45")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _column_exists(conn, "merchants", "deleted_at"):
+            conn.execute("ALTER TABLE merchants ADD COLUMN deleted_at TEXT")
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_name")
+        conn.execute("DROP INDEX IF EXISTS ux_merchants_login_code")
+        for statement in MERCHANT_DELETED_AT_INDEX_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 45")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v44 → v45 迁移完成：merchants.deleted_at 与局部唯一索引已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -3185,6 +3233,8 @@ def ensure_schema() -> None:
             _upgrade_v42_to_v43(conn, path)
         if version < 44:
             _upgrade_v43_to_v44(conn, path)
+        if version < 45:
+            _upgrade_v44_to_v45(conn, path)
     finally:
         conn.close()
 

@@ -51,7 +51,12 @@ def normalize_login_code(raw: str | None) -> str:
 def merchant_hint_by_code(session: Session, raw_code: str) -> dict:
     """公开查询门店编码对应的名称，仅返回最小信息供专属登录页展示。"""
     code = normalize_login_code(raw_code)
-    merchant = session.scalar(select(Merchant).where(Merchant.login_code == code))
+    merchant = session.scalar(
+        select(Merchant).where(
+            Merchant.login_code == code,
+            Merchant.deleted_at.is_(None),
+        )
+    )
     if merchant is None or merchant.status != "active":
         raise NotFoundError("找不到对应的门店")
     return {
@@ -85,7 +90,7 @@ def _clear_failures(username: str) -> None:
 
 def active_merchant(session: Session, merchant_id: int) -> Merchant:
     merchant = session.get(Merchant, merchant_id)
-    if merchant is None:
+    if merchant is None or merchant.deleted_at is not None:
         raise NotFoundError("找不到这个商家")
     if merchant.status != "active":
         raise AppError("商家已停用，请联系管理员")
@@ -119,7 +124,12 @@ def authenticate(
     _check_rate(rate_key)
 
     if code:
-        merchant = session.scalar(select(Merchant).where(Merchant.login_code == code))
+        merchant = session.scalar(
+            select(Merchant).where(
+                Merchant.login_code == code,
+                Merchant.deleted_at.is_(None),
+            )
+        )
         if merchant is None:
             _note_failure(rate_key)
             raise AuthError("门店编码或用户名、密码错误")
@@ -155,7 +165,7 @@ def authenticate(
         raise AuthError("账号已停用")
 
     merchant = session.get(Merchant, user.merchant_id)
-    if merchant is None:
+    if merchant is None or merchant.deleted_at is not None:
         raise AuthError("账号所属商家不存在，请联系管理员")
     if merchant.status != "active":
         raise AuthError("商家已停用，请联系管理员")
