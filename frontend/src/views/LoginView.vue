@@ -6,20 +6,11 @@
 
     <div class="login-card">
       <div class="brand">
-        <img :src="brandIcon" alt="LOL" class="brand-mark-img" />
-        <div>
-          <div class="brand-title">LOL 记录管理</div>
-          <div class="brand-sub">快速收退押金 · 玩家库开局扣费 · 经营对账</div>
+        <div class="brand-emblem">
+          <img :src="brandIcon" alt="LOL" class="brand-mark-img" />
         </div>
-      </div>
-
-      <div v-if="merchantHintName" class="merchant-banner">
-        <div class="merchant-banner-text">
-          <span class="merchant-badge">{{ merchantHintPlatform ? '开发者入口' : '专属门店' }}</span>
-          <span class="merchant-name">{{ merchantHintName }}</span>
-          <span class="merchant-code">({{ merchantCode }})</span>
-        </div>
-        <button type="button" class="merchant-switch" @click="clearMerchantCode">切换门店</button>
+        <h1 class="brand-title">{{ heroTitle }}</h1>
+        <p class="brand-sub">{{ heroSubtitle }}</p>
       </div>
 
       <el-alert
@@ -70,19 +61,29 @@
           <button
             v-if="!showMerchantInput && !merchantHintName"
             type="button"
-            class="merchant-switch"
+            class="link-muted"
             @click="revealMerchantInput"
           >
             填写门店编码
           </button>
-          <span v-else class="remember-hint">常用设备勾选，活跃自动续期</span>
+          <span v-else class="remember-hint">常用设备勾选，自动续期</span>
         </div>
         <el-button class="submit" type="primary" size="large" :loading="loading" @click="submit">
           登录进入
         </el-button>
       </el-form>
 
-      <div class="foot">门店账号由店长分配，忘记密码请联系店长重置。</div>
+      <div class="foot">
+        <span>门店账号由店长分配，忘记密码请联系店长重置</span>
+        <button
+          v-if="merchantHintName && !lockedByUrl"
+          type="button"
+          class="foot-switch"
+          @click="clearMerchantCode"
+        >
+          切换账号归属
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -90,7 +91,7 @@
 <script setup lang="ts">
 import { Lock, Shop, User } from '@element-plus/icons-vue'
 import { ElMessage, type InputInstance } from 'element-plus'
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { authApi } from '@/api'
@@ -99,6 +100,7 @@ import ThemePicker from '@/components/common/ThemePicker.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const LAST_MERCHANT_CODE_KEY = 'lol_last_merchant_code'
+const DEFAULT_TITLE = 'LOL 记录管理'
 
 const route = useRoute()
 const router = useRouter()
@@ -107,6 +109,7 @@ const auth = useAuthStore()
 const merchantCode = ref('')
 const merchantHintName = ref('')
 const merchantHintPlatform = ref(false)
+const lockedByUrl = ref(false)
 const showMerchantInput = ref(false)
 const loginNotice = ref('')
 const merchantInputRef = ref<InputInstance | null>(null)
@@ -116,6 +119,13 @@ const password = ref('')
 const remember = ref(false)
 const loading = ref(false)
 
+const heroTitle = computed(() => merchantHintName.value || DEFAULT_TITLE)
+const heroSubtitle = computed(() =>
+  merchantHintPlatform.value
+    ? '商家与门店账号管理'
+    : '快速收退押金 · 玩家库开局扣费 · 经营对账',
+)
+
 async function loadMerchantHint(rawCode: string, fromUrl: boolean) {
   const code = rawCode.trim().toLowerCase()
   if (!code) return
@@ -124,13 +134,16 @@ async function loadMerchantHint(rawCode: string, fromUrl: boolean) {
     merchantCode.value = hint.code
     merchantHintName.value = hint.name
     merchantHintPlatform.value = Boolean(hint.is_platform)
+    lockedByUrl.value = fromUrl
     showMerchantInput.value = false
     loginNotice.value = ''
+    document.title = `${hint.name} · 登录`
   } catch {
     if (fromUrl) {
       merchantCode.value = code
       merchantHintName.value = ''
       merchantHintPlatform.value = false
+      lockedByUrl.value = false
       showMerchantInput.value = true
       loginNotice.value = `未找到门店编码「${code}」，请核对链接或手动输入`
     } else {
@@ -138,6 +151,7 @@ async function loadMerchantHint(rawCode: string, fromUrl: boolean) {
       merchantCode.value = ''
       merchantHintName.value = ''
       merchantHintPlatform.value = false
+      lockedByUrl.value = false
     }
   }
 }
@@ -147,8 +161,10 @@ function clearMerchantCode() {
   merchantCode.value = ''
   merchantHintName.value = ''
   merchantHintPlatform.value = false
+  lockedByUrl.value = false
   showMerchantInput.value = false
   loginNotice.value = ''
+  document.title = DEFAULT_TITLE
   if (route.query.m) {
     const nextQuery = { ...route.query }
     delete nextQuery.m
@@ -172,6 +188,10 @@ onMounted(() => {
   if (saved) {
     void loadMerchantHint(saved, false)
   }
+})
+
+onBeforeUnmount(() => {
+  document.title = DEFAULT_TITLE
 })
 
 async function submit() {
@@ -201,6 +221,7 @@ async function submit() {
     if (data?.code === 'MERCHANT_REQUIRED') {
       showMerchantInput.value = true
       merchantHintName.value = ''
+      lockedByUrl.value = false
       loginNotice.value = detail || '该用户名在多家门店存在，请输入门店编码'
       await nextTick()
       merchantInputRef.value?.focus()
@@ -220,7 +241,8 @@ async function submit() {
   display: grid;
   place-items: center;
   background:
-    radial-gradient(960px 520px at 50% -12%, var(--app-primary-soft), transparent 62%),
+    radial-gradient(880px 460px at 50% -10%, var(--app-primary-soft), transparent 64%),
+    radial-gradient(620px 360px at 85% 100%, var(--app-primary-soft), transparent 72%),
     var(--app-bg-canvas);
   padding: 24px;
 }
@@ -232,106 +254,95 @@ async function submit() {
 }
 
 .login-card {
-  width: min(396px, 100%);
-  padding: 34px 32px 26px;
+  width: min(408px, 100%);
+  padding: 40px 36px 28px;
   background: var(--app-bg-panel);
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-lg);
+  border-radius: 18px;
   box-shadow: var(--app-shadow), var(--app-panel-highlight);
 }
 
 .brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 13px;
-  margin-bottom: 28px;
+  text-align: center;
+  padding-bottom: 24px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.brand-emblem {
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--app-primary-soft);
+  border: 1px solid var(--app-border);
+  box-shadow: var(--app-panel-highlight), 0 6px 20px var(--app-primary-soft);
+  margin-bottom: 16px;
 }
 
 .brand-mark-img {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
-  flex: none;
   display: block;
 }
 
 .brand-title {
-  font-size: 18px;
+  margin: 0;
+  font-size: 23px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--app-text-main);
 }
 
 .brand-sub {
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--app-text-muted);
-}
-
-.merchant-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
-  background: var(--app-primary-soft);
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-md);
+  margin: 8px 0 0;
   font-size: 12.5px;
-}
-
-.merchant-banner-text {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.merchant-badge {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--app-primary);
-  color: var(--app-on-primary);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.merchant-name {
-  font-weight: 650;
-  color: var(--app-text-main);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.merchant-code {
-  flex: none;
   color: var(--app-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-}
-
-.merchant-switch {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--app-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.merchant-switch:hover {
-  text-decoration: underline;
+  letter-spacing: 0.01em;
 }
 
 .login-notice {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
 }
 
 .form :deep(.el-form-item) {
   margin-bottom: 16px;
+}
+
+.form :deep(.el-input__wrapper) {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 10px;
+  background: var(--app-bg-subtle);
+  box-shadow: 0 0 0 1px var(--app-border) inset;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.form :deep(.el-input__wrapper.is-focus) {
+  background: var(--app-bg-panel);
+  box-shadow: 0 0 0 1.5px var(--app-primary) inset, 0 0 0 4px var(--app-primary-ring);
+}
+
+.form :deep(.el-input__inner) {
+  color: var(--app-text-main);
+}
+
+/* 兼容浏览器自动填充，消除刺眼的蓝色底块 */
+.form :deep(.el-input__inner:-webkit-autofill),
+.form :deep(.el-input__inner:-webkit-autofill:hover),
+.form :deep(.el-input__inner:-webkit-autofill:focus) {
+  -webkit-box-shadow: 0 0 0 100px var(--app-bg-subtle) inset;
+  -webkit-text-fill-color: var(--app-text-main);
+  caret-color: var(--app-text-main);
+  border-radius: 6px;
+  transition: background-color 9999s ease-out 0s;
 }
 
 .remember-row {
@@ -339,7 +350,7 @@ async function submit() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: -4px 0 14px;
+  margin: -2px 0 18px;
 }
 
 .remember-row :deep(.el-checkbox) {
@@ -351,16 +362,67 @@ async function submit() {
   color: var(--app-text-muted);
 }
 
+.link-muted {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--app-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-muted:hover {
+  text-decoration: underline;
+}
+
 .submit {
   width: 100%;
-  margin-top: 4px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14.5px;
   font-weight: 650;
+  letter-spacing: 0.04em;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.submit:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px var(--app-primary-soft);
 }
 
 .foot {
-  margin-top: 20px;
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
   font-size: 12px;
   color: var(--app-text-muted);
-  line-height: 1.6;
+  line-height: 1.5;
+}
+
+.foot-switch {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--app-text-muted);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.foot-switch:hover {
+  color: var(--app-primary);
+  opacity: 1;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 34px 24px 24px;
+    border-radius: 16px;
+  }
 }
 </style>
