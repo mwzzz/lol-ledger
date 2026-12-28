@@ -40,19 +40,3 @@ export function formatChange(cents: number | null | undefined): string {
   const value = Number(cents || 0)
   return value > 0 ? `+${formatCents(value)}` : formatCents(value)
 }
-
-export function centsToYuanText(cents: number | null | undefined): string {
-  return formatCents(cents)
-}
-
-export function levelLabel(level: string): string {
-  if (level === 'low') return '不足'
-  if (level === 'warn') return '偏低'
-  return '充足'
-}
-
-export function levelType(level: string): 'danger' | 'warning' | 'success' {
-  if (level === 'low') return 'danger'
-  if (level === 'warn') return 'warning'
-  return 'success'
-}

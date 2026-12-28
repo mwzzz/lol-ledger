@@ -12,7 +12,8 @@
 
   .env：默认把本机 backend/.env 合并到服务器 /opt/lol-ledger/.env。
   只覆盖本机存在的键，保留服务器独有键；JWT_SECRET、DB_PATH、DEBUG、
-  CORS_ORIGINS 及 AI_* 配置永不覆盖；合并前自动备份为 data/backups/env-<时间>.bak。
+  CORS_ORIGINS、AI_*、PUBLIC_ROSTER_MERCHANT_NAME 及 LOL_HELPER_INTERNAL_*
+  配置永不覆盖；合并前自动备份为 data/backups/env-<时间>.bak。
 #>
 param(
     [string]$Server = "root@116.62.242.2",
@@ -45,7 +46,11 @@ $protectedEnvKeys = @(
     "AI_API_KEY",
     "AI_BASE_URL",
     "AI_MODEL",
-    "AI_TIMEOUT_SECONDS"
+    "AI_TIMEOUT_SECONDS",
+    "AI_ENABLE_THINKING",
+    "PUBLIC_ROSTER_MERCHANT_NAME",
+    "LOL_HELPER_INTERNAL_URL",
+    "LOL_HELPER_INTERNAL_KEY"
 )
 if (-not $SkipEnv -and (Test-Path -LiteralPath $localEnv)) {
     $kept = foreach ($line in (Get-Content -LiteralPath $localEnv -Encoding UTF8)) {

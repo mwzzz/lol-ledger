@@ -92,7 +92,7 @@ cd frontend; npm run typecheck; npm run test; npm run build
 - **备份不能用 `cp`**：WAL 模式必须用 SQLite backup API；`deploy/*.sh` 必须 `755` 且 LF 换行；`.ps1` 须存 **UTF-8 with BOM**。
 - **发布优先用 `deploy/push.ps1`**：`deploy/push.sh` 暂未打包 `jiguang/` 且未保护 `AI_*` 配置。
 - **单机 2GB/1.6G 内存**：别起多余进程，uvicorn 单 worker 足够。
-- **历史包袱（勿擅自清理或「修好」）**：v8 取消班次导致 `batches` 残留 6 条孤儿数据；v9 查战绩已拆至 `cc.mwdec25.cn`，5 张 `zj_*` 表保守保留；v14 两条历史分红认领记录勿改；`services/custody.py` 仅留 `is_holder()` 仍在用（不是死代码）。
+- **历史包袱（勿擅自清理或「修好」）**：v8 取消班次导致 `batches` 残留 6 条孤儿数据；v9 查战绩已拆至 `cc.mwdec25.cn`，5 张 `zj_*` 表保守保留；v14 两条历史分红认领记录勿改；`merchants.custodian_user_id` 列暂留兼容迁移链（`services/custody.py` 与保管人拦截已于 2026-12-28 移除）。
 
 ## 小工具约定
 

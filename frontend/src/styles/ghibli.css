@@ -134,7 +134,6 @@ html[data-theme='ghibli'] .brand-badge:hover {
   box-shadow: 0 5px 0 rgba(51, 78, 50, 0.12), 0 11px 22px rgba(71, 96, 61, 0.22);
 }
 
-html[data-theme='ghibli'] .rail-mark,
 html[data-theme='ghibli'] .brand-mark {
   font-family: 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   font-weight: 700;
@@ -239,9 +238,7 @@ html[data-theme='ghibli'] .panel,
 html[data-theme='ghibli'] .el-card,
 html[data-theme='ghibli'] .tool-card,
 html[data-theme='ghibli'] .kpi-card,
-html[data-theme='ghibli'] .stat-card,
 html[data-theme='ghibli'] .summary-card,
-html[data-theme='ghibli'] .cf-card,
 html[data-theme='ghibli'] .m-card {
   border-color: #cfd2b5;
   background-color: #fffaf0;
@@ -256,9 +253,7 @@ html[data-theme='ghibli'] .el-card {
 
 html[data-theme='ghibli'] .tool-card,
 html[data-theme='ghibli'] .kpi-card,
-html[data-theme='ghibli'] .stat-card,
-html[data-theme='ghibli'] .summary-card,
-html[data-theme='ghibli'] .cf-card {
+html[data-theme='ghibli'] .summary-card {
   border-radius: 17px 20px 16px 19px;
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }

@@ -801,11 +801,6 @@ onBeforeUnmount(() => {
   opacity: 0.65;
 }
 
-.config-hint {
-  margin: 0 0 14px;
-  line-height: 1.5;
-}
-
 .void-preview {
   padding: 10px 12px;
   margin-bottom: 10px;

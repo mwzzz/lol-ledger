@@ -301,7 +301,6 @@ watch(
   () => {
     fabDockHidden.value = false
     if (!auth.isSuperadmin && auth.user) {
-      app.loadUserShortcuts()
       void app.refreshMyShift()
     }
   },

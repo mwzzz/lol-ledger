@@ -693,14 +693,3 @@ def player_detail(
     data["bonus_used_cents"] = bonus_used
     data["entry_count"] = len(entries)
     return data
-
-
-def creator_rows(session: Session, ids: set[int], merchant_id: int) -> dict[int, User]:
-    if not ids:
-        return {}
-    return {
-        user.id: user
-        for user in session.scalars(
-            select(User).where(User.id.in_(ids), User.merchant_id == merchant_id)
-        )
-    }

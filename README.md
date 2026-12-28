@@ -6,7 +6,7 @@
 
 ## 技术栈
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，双引擎）+ JWT（Schema **v41** 本地工作区 / 线上基线 **v39**）
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，双引擎）+ JWT（Schema **v43** 本地工作区 / 线上基线 **v42**）
 - 前端：Vue 3 + Vite + TypeScript + Element Plus + Pinia（5 套主题，默认「暖纸护眼」）
 - 官网：`jiguang/` 纯静态站点，服务 `https://jg.mwdec25.cn/`（玩家端挂 `/p`）
 - 部署：`https://lol.mwdec25.cn/`（管理端）与 `https://jg.mwdec25.cn/`（官网 + 玩家端），nginx HTTPS 反代 uvicorn `127.0.0.1:8010`
@@ -92,7 +92,7 @@ cd backend
 ../.venv/Scripts/python -m pytest tests -q
 ```
 
-覆盖金额规则、事务回滚、余额恒等式、赠金与充值活动、撤销误加赠金、操作人分红、分红结算、Excel 批量导入、权限、并发不丢更新，以及**跨商家越权隔离**和 v11→v12、v12→v13 迁移。
+覆盖金额规则、事务回滚、余额恒等式、赠金与充值活动、撤销误加赠金、操作人分红、分红结算、Excel 批量导入、权限、并发不丢更新，以及**跨商家越权隔离**和 v1→v43 全量增量迁移（共 27 个测试文件）。
 
 ## 目录
 
@@ -101,7 +101,7 @@ backend/app
 ├── api/         路由（auth/users/platform/players/deposits/sessions/records/overview/settings/ai…）
 ├── services/    业务规则（money/players/deposits/sessions/records/reports/reconcile/options/platform/ai…）
 ├── models.py    SQLAlchemy 模型（Merchant / User / Player 等）
-├── migrations.py 建表 DDL + v1~v41 迁移（唯一结构来源）
+├── migrations.py 建表 DDL + v1~v43 迁移（唯一结构来源）
 ├── scope.py     商家作用域助手（越权统一 404）
 ├── db.py        读写两个 engine，写事务 BEGIN IMMEDIATE
 └── cli.py       建库、建商家、建账号、引导开发者账号、重置密码
@@ -131,15 +131,15 @@ deploy/          systemd、nginx、备份、安装与上传脚本
 - 访问别家数据一律返回 404（不暴露存在性），划转只能在同商家内进行。
 - 开发者账号是唯一的例外：只跨商家管商家和账号，不读门店经营数据，也不出现在任何门店的账号列表里。
 - 平台管理支持「清空数据」：删除该店玩家、场次、押金流水与分红结算（旧版班次/交接残留一并清理），保留账号、店铺设置和店名；删除前自动整库备份到 `data/backups/pre-purge-*.db`，并要求逐字输入商家名确认。
-- 「小工具」是可扩展的工具入口：**排队登记**、**常用名单**、**报名名单**、**玩家墙**、**频道签到**和**荣誉榜**（支持个人拖拽排序）。
-- 玩家列表默认按**押金升序**，欠费的人排最前面；看板、流水、分红与发工资的时间筛选**精确到秒**。
+- 「小工具」是可扩展的工具入口：**排队登记**、**常用名单**、**报名名单**、**玩家墙**、**频道签到**和**荣誉榜**（支持拖拽与箭头排序，按商家云端同步）。
+- 玩家列表后端接口 `GET /players` 默认按**押金升序**（`deposit_asc`），前端玩家库默认传**最近活跃降序**（`last_active_desc`）；看板、流水、分红与发工资的时间筛选**精确到秒**。
 
 ## 文档
 
 - [知识库总入口（文档索引）](docs/文档索引.md)
 - [业务规则](docs/规则.md)：茶水、押金、赠金、清包、对账差额、分红、发工资、签到、荣誉榜等完整口径
 - [接口文档](docs/API.md)：全部 `/api/v1` 路由与参数
-- [数据库设计](docs/数据库设计.md)：36 张表清单与 v1→v41 迁移史
+- [数据库设计](docs/数据库设计.md)：38 张表清单与 v1→v43 迁移史
 - [部署说明](deploy/部署说明.md)：生产部署、备份与回滚
 
 ## 部署

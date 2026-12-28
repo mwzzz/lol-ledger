@@ -119,7 +119,6 @@ _HANDOVER_REASON_LABELS: dict[str, str] = {
     "add_bonus": "加赠金",
     "bonus_void": "撤赠金",
     "session_void": "撤回场次",
-    "manual_deduct": "手动扣押",
     "settle_win": "清包胜方",
     "settle_loss": "清包败方",
     "settle_void_in": "撤回清包",
@@ -943,6 +942,7 @@ def _resolve_quick_actor(session: Session, token: str | None) -> tuple[Actor, st
     if (
         user is None
         or not bool(user.is_active)
+        or user.deleted_at is not None
         or user.role != "admin"
         or not bool(user.can_pay_salary)
         or bool(user.is_superadmin)

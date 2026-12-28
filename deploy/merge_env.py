@@ -8,7 +8,21 @@ import os
 import sys
 from pathlib import Path
 
-PROTECTED = {"JWT_SECRET", "DB_PATH", "DEBUG", "CORS_ORIGINS"}
+PROTECTED = {
+    "JWT_SECRET",
+    "DB_PATH",
+    "DEBUG",
+    "CORS_ORIGINS",
+    "AI_ENABLED",
+    "AI_API_KEY",
+    "AI_BASE_URL",
+    "AI_MODEL",
+    "AI_TIMEOUT_SECONDS",
+    "AI_ENABLE_THINKING",
+    "PUBLIC_ROSTER_MERCHANT_NAME",
+    "LOL_HELPER_INTERNAL_URL",
+    "LOL_HELPER_INTERNAL_KEY",
+}
 
 
 def parse(text: str) -> dict[str, str]:

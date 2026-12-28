@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal
 
 from app.errors import AppError
@@ -34,34 +33,10 @@ INCOMING_REASONS = {
 }
 
 
-def parse_yuan(text: str) -> int:
-    raw = str(text).strip().replace(",", "")
-    if not raw:
-        raise AppError("请输入金额")
-    if "e" in raw.lower():
-        raise AppError("金额格式不正确")
-    try:
-        value = Decimal(raw)
-    except InvalidOperation as exc:
-        raise AppError("金额格式不正确") from exc
-    if not value.is_finite():
-        raise AppError("金额格式不正确")
-    if value < 0:
-        raise AppError("金额不能为负")
-    quantized = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if quantized != value:
-        raise AppError("金额最多保留两位小数")
-    return int(quantized * 100)
-
-
 def format_yuan(cents: int) -> str:
     sign = "-" if cents < 0 else ""
     value = abs(int(cents))
     return f"{sign}{value // 100}.{value % 100:02d}"
-
-
-def format_change(cents: int) -> str:
-    return f"+{format_yuan(cents)}" if cents > 0 else format_yuan(cents)
 
 
 def signed_cents(reason: str, amount_cents: int) -> int:

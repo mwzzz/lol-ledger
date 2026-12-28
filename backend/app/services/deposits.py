@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import Actor
 from app.errors import AppError, ForbiddenError, NotFoundError
-from app.models import Batch, LedgerEntry, Player, RechargeCampaign, SalaryPayment, User
+from app.models import LedgerEntry, Player, RechargeCampaign, SalaryPayment, User
 from app.serializers import entry_payload, player_row
 from app.services import campaigns as campaign_service
 from app.services import options
@@ -119,14 +119,6 @@ def apply_tea_deduction(
     return cash_before, cash_after, bonus_before, bonus_after, bonus_used
 
 
-def current_batch_id(session: Session, merchant_id: int) -> int | None:
-    return session.scalar(
-        select(Batch.id).where(
-            Batch.merchant_id == merchant_id, Batch.status == "open"
-        )
-    )
-
-
 def _player_payload(session: Session, player_id: int, merchant_id: int) -> dict:
     player = get_player(session, player_id, merchant_id)
     low, high = options.thresholds(session, merchant_id)
@@ -202,7 +194,7 @@ def add_deposit(
         deposit_after=cash_after,
         bonus_before=bonus_before,
         bonus_after=bonus_after,
-        batch_id=current_batch_id(session, merchant_id),
+        batch_id=None,
         note=clean,
     )
 
@@ -228,7 +220,7 @@ def add_deposit(
             bonus_before=gift_before,
             bonus_after=gift_after,
             bonus_amount_cents=bonus_amount,
-            batch_id=current_batch_id(session, merchant_id),
+            batch_id=None,
             note=(
                 f"充值活动：满 ¥{format_yuan(campaign.threshold_cents)} "
                 f"送 ¥{format_yuan(campaign.bonus_cents)}"
@@ -268,7 +260,7 @@ def add_bonus(
         bonus_before=bonus_before,
         bonus_after=bonus_after,
         bonus_amount_cents=amount_cents,
-        batch_id=current_batch_id(session, merchant_id),
+        batch_id=None,
         note=clean,
     )
     return {
@@ -326,7 +318,7 @@ def void_bonus(
         deposit_after=cash_again,
         bonus_before=bonus_before,
         bonus_after=bonus_after,
-        batch_id=current_batch_id(session, merchant_id),
+        batch_id=None,
         reverses_ledger_id=entry.id,
         note=clean,
     )
@@ -366,7 +358,7 @@ def delete_bonus(
         deposit_after=cash_again,
         bonus_before=bonus_before,
         bonus_after=bonus_after,
-        batch_id=current_batch_id(session, merchant_id),
+        batch_id=None,
         note=clean,
     )
     return {
@@ -403,7 +395,7 @@ def refund(
         deposit_after=cash_after,
         bonus_before=bonus_before,
         bonus_after=bonus_after,
-        batch_id=current_batch_id(session, merchant_id),
+        batch_id=None,
         note=clean,
     )
     return {
@@ -436,7 +428,7 @@ def transfer(
     clean = clean_text(note, "备注", 200)
 
     group = uuid4().hex
-    batch_id = current_batch_id(session, merchant_id)
+    batch_id = None
     source_before, source_after, source_bonus_before, source_bonus_after = apply_cash_delta(
         session, from_player_id, -int(amount_cents), merchant_id=merchant_id
     )

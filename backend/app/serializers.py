@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from app.models import (
-    AuditLog,
     GameSession,
     LedgerEntry,
     Player,
@@ -179,19 +178,6 @@ def session_row(
         "voided_by": user_brief(session.voider),
         "void_note": session.void_note or "",
         "players": [session_player_row(item) for item in (players or [])],
-    }
-
-
-def audit_row(log: AuditLog) -> dict:
-    return {
-        "id": log.id,
-        "user_id": log.user_id,
-        "action": log.action,
-        "target_type": log.target_type,
-        "target_id": log.target_id,
-        "detail": log.detail,
-        "ip": log.ip,
-        "created_at": log.created_at,
     }
 
 

@@ -14,7 +14,6 @@ from app.deps import Actor
 from app.errors import AppError, AuthError, ForbiddenError, NotFoundError, RateLimitError
 from app.models import Merchant, User
 from app.security import hash_password, validate_password_strength, verify_password
-from app.services import custody
 from app.services.audit import write_audit
 from app.timeutil import now_text
 
@@ -205,9 +204,6 @@ def create_user(
     )
     session.add(user)
     session.flush()
-    if role == "admin" and merchant.custodian_user_id is None:
-        merchant.custodian_user_id = user.id
-        merchant.updated_at = stamp
     write_audit(
         session,
         merchant_id=merchant.id,
@@ -241,8 +237,6 @@ def update_user(
         (role is not None and role != user.role) or (is_active is False)
     ):
         raise AppError("不能改自己的角色或停用自己")
-    if is_active is False and custody.is_holder(session, user.merchant_id, user.id):
-        raise AppError("该账号正在保管现金，先完成交班再停用")
     if role is not None and role not in ("admin", "staff"):
         raise AppError("角色不正确")
     if (role == "staff" or is_active is False) and user.role == "admin" and user.is_active:
@@ -251,6 +245,7 @@ def update_user(
                 User.merchant_id == actor.merchant_id,
                 User.role == "admin",
                 User.is_active.is_(True),
+                User.deleted_at.is_(None),
             )
         )
         if int(active_admins or 0) <= 1:
@@ -327,8 +322,6 @@ def delete_user(
         raise AppError("不能删除自己")
     if user.is_active:
         raise AppError("请先停用该账号后再删除")
-    if custody.is_holder(session, user.merchant_id, user.id):
-        raise AppError("该账号正在保管现金，先完成交班再删除")
 
     uid = int(user.id)
     uname = user.username

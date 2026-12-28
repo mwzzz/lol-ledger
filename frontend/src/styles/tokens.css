@@ -17,7 +17,6 @@
   --app-primary: #3b82f6;
   --app-primary-hover: #2563eb;
   --app-on-primary: #ffffff;
-  --app-brand-gradient: linear-gradient(135deg, #3b82f6, #2563eb);
   --app-primary-soft: rgba(59, 130, 246, 0.1);
   --app-primary-ring: rgba(59, 130, 246, 0.2);
   --app-danger-soft: rgba(239, 68, 68, 0.09);
@@ -27,21 +26,10 @@
   --app-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --app-shadow: 0 12px 34px rgba(15, 23, 42, 0.09);
 
-  --app-space-1: 4px;
-  --app-space-2: 8px;
-  --app-space-3: 12px;
-  --app-space-4: 16px;
-  --app-space-6: 24px;
-
   --app-radius-xs: 6px;
   --app-radius-sm: 8px;
   --app-radius-md: 11px;
   --app-radius-lg: 14px;
-
-  --app-font-xs: 12px;
-  --app-font-sm: 13px;
-  --app-font-md: 15px;
-  --app-font-lg: 20px;
 }
 
 /* 主题 1：暗夜蓝（默认深色终端） */
@@ -63,7 +51,6 @@ html.dark {
   --app-primary: #4f8cff;
   --app-primary-hover: #6ba0ff;
   --app-on-primary: #ffffff;
-  --app-brand-gradient: linear-gradient(135deg, #4f8cff, #2563eb);
   --app-primary-soft: rgba(79, 140, 255, 0.14);
   --app-primary-ring: rgba(79, 140, 255, 0.25);
   --app-danger-soft: rgba(248, 113, 113, 0.12);
@@ -93,7 +80,6 @@ html[data-theme='warm'] {
   --app-primary: #1f7a7a;
   --app-primary-hover: #176363;
   --app-on-primary: #ffffff;
-  --app-brand-gradient: linear-gradient(135deg, #258d8d, #165e63);
   --app-primary-soft: rgba(31, 122, 122, 0.11);
   --app-primary-ring: rgba(31, 122, 122, 0.22);
   --app-danger-soft: rgba(220, 38, 38, 0.09);
@@ -106,13 +92,6 @@ html[data-theme='warm'] {
 
 /* 主题 3：可爱极简（StyleKit kawaii-minimal：暖白底 + 粉彩 + 大圆角 + 轻弹跳） */
 html[data-theme='kawaii'] {
-  --color-pink: #f9a8d4;
-  --color-warm-white: #fff7ed;
-  --color-lavender: #a78bfa;
-  --color-sky: #67e8f9;
-  --color-butter: #fde68a;
-  --color-deep-pink: #f47abd;
-
   --kawaii-shadow: 0 4px 12px rgba(249, 168, 212, 0.18);
   --kawaii-shadow-hover: 0 8px 24px rgba(249, 168, 212, 0.28);
   --kawaii-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -134,7 +113,6 @@ html[data-theme='kawaii'] {
   --app-primary: #f47abd;
   --app-primary-hover: #ec5fa9;
   --app-on-primary: #ffffff;
-  --app-brand-gradient: #f9a8d4;
   --app-primary-soft: rgba(249, 168, 212, 0.16);
   --app-primary-ring: rgba(249, 168, 212, 0.32);
   --app-danger-soft: rgba(244, 114, 182, 0.14);
@@ -151,11 +129,6 @@ html[data-theme='kawaii'] {
 }
 
 html[data-theme='ghibli'] {
-  --ghibli-forest: #52754f;
-  --ghibli-moss: #7f9567;
-  --ghibli-sun: #e6b85c;
-  --ghibli-paper: #fffaf0;
-  --ghibli-ink: #35463a;
   --ghibli-shadow: 0 3px 0 rgba(255, 255, 255, 0.56), 0 10px 26px rgba(74, 83, 55, 0.09);
   --ghibli-shadow-hover: 0 4px 0 rgba(255, 255, 255, 0.64), 0 14px 32px rgba(74, 83, 55, 0.14);
 
@@ -176,7 +149,6 @@ html[data-theme='ghibli'] {
   --app-primary: #52754f;
   --app-primary-hover: #3e6242;
   --app-on-primary: #fffdf4;
-  --app-brand-gradient: linear-gradient(135deg, #809a68, #466d4d);
   --app-primary-soft: rgba(82, 117, 79, 0.12);
   --app-primary-ring: rgba(82, 117, 79, 0.24);
   --app-danger-soft: rgba(180, 83, 66, 0.1);

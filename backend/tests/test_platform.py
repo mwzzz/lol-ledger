@@ -325,20 +325,48 @@ def test_platform_scoped_to_merchant(client, superadmin_headers) -> None:
 
 # ---------------------------------------------------------------- 清空商家经营数据
 def _seed_shop(client, headers, admin_id: int, *, tag: str = "极光") -> int:
-    """造一条完整链路：玩家 + 押金 + 班次 + 一局 + 关班 + 分红结算。"""
+    """造一条完整链路：玩家 + 押金 + 一局 + 历史分红结算存档行。"""
+    from app import db as dbmod
+    from app.models import DividendSettlement, DividendSettlementSession, GameSession, User
+    from app.timeutil import now_text
+
     player = new_player(client, headers, f"{tag}玩家")["id"]
     client.post(
         f"/api/v1/players/{player}/deposits",
         json={"amount_cents": 1000, "note": "开卡"},
         headers=headers,
     )
-    create_session(client, headers, [player], tea=300)
-    settle = client.post(
-        "/api/v1/reports/dividends/settle",
-        json={"user_ids": [admin_id]},
-        headers=headers,
-    )
-    assert settle.status_code == 201, settle.text
+    sess = create_session(client, headers, [player], tea=300)
+    with dbmod.write_session() as db:
+        u = db.get(User, admin_id)
+        gs = db.get(GameSession, sess["id"])
+        assert u is not None and gs is not None
+        stamp = now_text()
+        ds = DividendSettlement(
+            merchant_id=u.merchant_id,
+            user_id=admin_id,
+            username_snapshot=u.username,
+            period_start=stamp,
+            period_end=stamp,
+            session_count=1,
+            player_times=1,
+            tea_cents=300,
+            dividend_cents=150,
+            settled_by=admin_id,
+            created_at=stamp,
+        )
+        db.add(ds)
+        db.flush()
+        db.add(
+            DividendSettlementSession(
+                settlement_id=ds.id,
+                session_id=gs.id,
+                user_id=admin_id,
+                merchant_id=u.merchant_id,
+                tea_cents=300,
+                created_at=stamp,
+            )
+        )
     return 0
 
 
@@ -405,14 +433,15 @@ def test_purge_clears_target_and_keeps_everything_else(
     assert body["backup"].endswith(".db")
 
     # 目标商家：业务数据清零，账号/设置/商家保留
+    from sqlalchemy import func, select
+    from app import db as dbmod
+    from app.models import DividendSettlement, DividendSettlementSession
+
     assert client.get("/api/v1/players", headers=admin_headers).json()["total"] == 0
     assert client.get("/api/v1/sessions", headers=admin_headers).json()["total"] == 0
-    assert (
-        client.get("/api/v1/reports/dividends/settlements", headers=admin_headers).json()[
-            "total"
-        ]
-        == 0
-    )
+    with dbmod.read_session() as db:
+        assert db.scalar(select(func.count()).select_from(DividendSettlement).where(DividendSettlement.merchant_id == 1)) == 0
+        assert db.scalar(select(func.count()).select_from(DividendSettlementSession).where(DividendSettlementSession.merchant_id == 1)) == 0
     assert client.get("/api/v1/users", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/settings", headers=admin_headers).json()["shop_name"] == "默认商家"
     overview = client.get("/api/v1/overview", headers=admin_headers).json()
@@ -430,6 +459,166 @@ def test_purge_clears_target_and_keeps_everything_else(
     fresh = new_player(client, admin_headers, "重新开始")["id"]
     session = create_session(client, admin_headers, [fresh], tea=200)
     assert session["player_count"] == 1
+
+
+def test_purge_handles_checkin_salary_honor_groups_and_deleted_users(
+    client, superadmin_headers, admin_headers, admin
+) -> None:
+    """回归：存在签到奖励、手动补卡、发薪、荣誉榜表态、快捷分组、salary_player_id 与归档账号时，清空不报 FK 错误。"""
+    from sqlalchemy import func, select
+    from app import db as dbmod
+    from app.models import (
+        ChannelFinanceEntry,
+        CheckinManualDay,
+        CheckinReward,
+        HonorReaction,
+        LedgerEntry,
+        PlayerGroup,
+        PlayerGroupMember,
+        SalaryPayment,
+        User,
+    )
+    from app.timeutil import now_text
+
+    player_id = new_player(client, admin_headers, "全链路玩家")["id"]
+    dep = client.post(
+        f"/api/v1/players/{player_id}/deposits",
+        json={"amount_cents": 2000, "note": "充值"},
+        headers=admin_headers,
+    ).json()["entry"]["id"]
+    sess_id = create_session(client, admin_headers, [player_id], tea=300)["id"]
+    today = now_text()[:10]
+    stamp = now_text()
+
+    with dbmod.write_session() as db:
+        u = db.get(User, admin["id"])
+        assert u is not None
+        u.salary_player_id = player_id
+        cf = ChannelFinanceEntry(
+            merchant_id=admin["merchant_id"],
+            kind="expense",
+            reason="签到奖励测试",
+            amount_cents=100,
+            occurred_on=today,
+            source="manual",
+            recorder_id=admin["id"],
+            created_at=stamp,
+            updated_at=stamp,
+        )
+        db.add(cf)
+        db.flush()
+        db.add(
+            CheckinReward(
+                merchant_id=admin["merchant_id"],
+                player_id=player_id,
+                cycle_start_date=today,
+                milestone_days=1,
+                reward_cents=100,
+                achieved_on=today,
+                trigger_session_id=sess_id,
+                ledger_entry_id=dep,
+                channel_entry_id=cf.id,
+                operator_id=admin["id"],
+                created_at=stamp,
+            )
+        )
+        db.add(
+            CheckinManualDay(
+                merchant_id=admin["merchant_id"],
+                player_id=player_id,
+                checked_on=today,
+                note="补卡",
+                operator_id=admin["id"],
+                created_at=stamp,
+            )
+        )
+        db.add(
+            SalaryPayment(
+                merchant_id=admin["merchant_id"],
+                user_id=admin["id"],
+                player_id=player_id,
+                wage_date=today,
+                period_start=stamp,
+                period_end=stamp,
+                amount_cents=100,
+                batch_id="batch-test",
+                pay_method="deposit",
+                ledger_entry_id=dep,
+                paid_by=admin["id"],
+                created_at=stamp,
+            )
+        )
+        db.add(
+            HonorReaction(
+                merchant_id=admin["merchant_id"],
+                target_player_id=player_id,
+                actor_player_id=player_id,
+                reaction_type="worship",
+                reacted_on=today,
+                created_at=stamp,
+            )
+        )
+        grp = PlayerGroup(
+            merchant_id=admin["merchant_id"],
+            owner_user_id=admin["id"],
+            name="测试组",
+            sort_order=0,
+            created_at=stamp,
+            updated_at=stamp,
+        )
+        db.add(grp)
+        db.flush()
+        db.add(PlayerGroupMember(group_id=grp.id, player_id=player_id, created_at=stamp))
+
+    # 创建并归档删除一个有关联的账号，校验 merchant_row user_count 与 _user_or_404 均排除它
+    from tests.conftest import DEFAULT_PASSWORD
+
+    tmp_user = client.post(
+        "/api/v1/users",
+        json={"username": "gone_user", "password": DEFAULT_PASSWORD, "display_name": "已删", "role": "staff"},
+        headers=admin_headers,
+    ).json()
+    with dbmod.write_session() as db:
+        db.add(
+            LedgerEntry(
+                merchant_id=admin["merchant_id"],
+                player_id=player_id,
+                reason="add_deposit",
+                amount_cents=100,
+                bonus_amount_cents=0,
+                balance_before_cents=1700,
+                balance_after_cents=1800,
+                deposit_after_cents=1800,
+                bonus_after_cents=0,
+                operator_id=tmp_user["id"],
+                created_at=stamp,
+            )
+        )
+    assert client.patch(f"/api/v1/users/{tmp_user['id']}", json={"is_active": False}, headers=admin_headers).status_code == 200
+    assert client.delete(f"/api/v1/users/{tmp_user['id']}", headers=admin_headers).json()["mode"] == "archived"
+
+    merchants = client.get("/api/v1/platform/merchants", headers=superadmin_headers).json()
+    m1 = next(m for m in merchants if m["id"] == admin["merchant_id"])
+    assert m1["user_count"] == 1
+    assert (
+        client.patch(
+            f"/api/v1/platform/users/{tmp_user['id']}",
+            json={"is_active": True},
+            headers=superadmin_headers,
+        ).status_code
+        == 404
+    )
+
+    res = _purge(client, superadmin_headers, admin["merchant_id"], "默认商家", note="全链路清空")
+    assert res.status_code == 200, res.text
+    with dbmod.read_session() as db:
+        assert db.scalar(select(func.count()).select_from(CheckinReward)) == 0
+        assert db.scalar(select(func.count()).select_from(CheckinManualDay)) == 0
+        assert db.scalar(select(func.count()).select_from(SalaryPayment)) == 0
+        assert db.scalar(select(func.count()).select_from(HonorReaction)) == 0
+        assert db.scalar(select(func.count()).select_from(PlayerGroup)) == 0
+        u = db.get(User, admin["id"])
+        assert u is not None and u.salary_player_id is None
 
 
 def test_purge_writes_audit_and_backup(

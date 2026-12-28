@@ -11,7 +11,7 @@ import json
 import shutil
 import sqlite3
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app import db as dbmod
@@ -24,22 +24,27 @@ from app.models import (
     ChannelFinanceEntry,
     ChannelFinanceVoucher,
     CheckinConfig,
+    CheckinManualDay,
     CheckinReward,
     DividendSettlement,
     DividendSettlementBatch,
     DividendSettlementSession,
     GameSession,
+    HonorReaction,
     LedgerEntry,
     Merchant,
     Player,
     PlayerComment,
     PlayerCommentLike,
+    PlayerGroup,
+    PlayerGroupMember,
+    SalaryPayment,
     SessionPlayer,
     User,
     WorkbenchTable,
 )
 from app.security import hash_password, validate_password_strength
-from app.services import custody, options
+from app.services import options
 from app.services.audit import write_audit
 from app.services.users import normalize_username, user_row
 from app.timeutil import now_cn, now_text
@@ -47,13 +52,6 @@ from app.timeutil import now_cn, now_text
 def _ensure_superadmin(actor: Actor) -> None:
     if not actor.is_superadmin:
         raise ForbiddenError("只有开发者账号可以操作")
-
-
-def platform_merchant(session: Session) -> Merchant:
-    merchant = session.scalar(select(Merchant).where(Merchant.is_system.is_(True)))
-    if merchant is None:
-        raise AppError("平台商家未初始化，请先执行数据库迁移")
-    return merchant
 
 
 def _merchant_or_404(session: Session, merchant_id: int) -> Merchant:
@@ -67,7 +65,11 @@ def merchant_row(session: Session, merchant: Merchant) -> dict:
     user_count = session.scalar(
         select(func.count())
         .select_from(User)
-        .where(User.merchant_id == merchant.id, User.is_superadmin.is_(False))
+        .where(
+            User.merchant_id == merchant.id,
+            User.is_superadmin.is_(False),
+            User.deleted_at.is_(None),
+        )
     )
     player_count = session.scalar(
         select(func.count())
@@ -143,9 +145,6 @@ def _create_merchant_admin(
     )
     session.add(user)
     session.flush()
-    if merchant.custodian_user_id is None:
-        merchant.custodian_user_id = user.id
-        merchant.updated_at = stamp
     write_audit(
         session,
         merchant_id=merchant.id,
@@ -314,9 +313,6 @@ def create_user(
     )
     session.add(user)
     session.flush()
-    if role == "admin" and merchant.custodian_user_id is None:
-        merchant.custodian_user_id = user.id
-        merchant.updated_at = stamp
     write_audit(
         session,
         merchant_id=merchant.id,
@@ -332,7 +328,7 @@ def create_user(
 
 def _user_or_404(session: Session, user_id: int) -> User:
     user = session.get(User, user_id)
-    if user is None or user.is_superadmin:
+    if user is None or user.is_superadmin or user.deleted_at is not None:
         raise NotFoundError("找不到这个账号")
     return user
 
@@ -354,8 +350,6 @@ def update_user(
     user = _user_or_404(session, user_id)
     if role is not None and role not in ("admin", "staff"):
         raise AppError("角色不正确")
-    if is_active is False and custody.is_holder(session, user.merchant_id, user.id):
-        raise AppError("该账号正在保管现金，先让门店完成交班再停用")
 
     losing_admin = user.role == "admin" and user.is_active and (
         role == "staff" or is_active is False
@@ -369,6 +363,7 @@ def update_user(
                 User.is_superadmin.is_(False),
                 User.role == "admin",
                 User.is_active.is_(True),
+                User.deleted_at.is_(None),
                 User.id != user.id,
             )
         )
@@ -431,10 +426,6 @@ def reset_password(
         detail=f"开发者重置 {user.username} 的密码",
         ip=ip,
     )
-
-
-def account_row(user: User) -> dict:
-    return user_row(user)
 
 
 # ---------------------------------------------------------------- 清空商家经营数据
@@ -580,7 +571,20 @@ def purge_merchant_data(
     backup = _backup_before_purge(merchant_id)
 
     session_ids = select(GameSession.id).where(GameSession.merchant_id == merchant_id)
-    # 顺序：分红/交接 → 场次明细 → 流水 → 场次 → 班次 → 玩家
+    group_ids = select(PlayerGroup.id).where(PlayerGroup.merchant_id == merchant_id)
+    # 严格按子表 → 父表顺序清理，避免 PRAGMA foreign_keys=ON 下外键约束报错
+    session.execute(
+        delete(CheckinReward).where(CheckinReward.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(CheckinManualDay).where(CheckinManualDay.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(CheckinConfig).where(CheckinConfig.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(SalaryPayment).where(SalaryPayment.merchant_id == merchant_id)
+    )
     session.execute(
         delete(DividendSettlementSession).where(
             DividendSettlementSession.merchant_id == merchant_id
@@ -596,15 +600,14 @@ def purge_merchant_data(
     )
     session.execute(delete(CashHandover).where(CashHandover.merchant_id == merchant_id))
     session.execute(delete(SessionPlayer).where(SessionPlayer.session_id.in_(session_ids)))
+    session.execute(
+        update(LedgerEntry)
+        .where(LedgerEntry.merchant_id == merchant_id)
+        .values(reverses_ledger_id=None)
+    )
     session.execute(delete(LedgerEntry).where(LedgerEntry.merchant_id == merchant_id))
     session.execute(delete(GameSession).where(GameSession.merchant_id == merchant_id))
     session.execute(delete(Batch).where(Batch.merchant_id == merchant_id))
-    session.execute(
-        delete(CheckinReward).where(CheckinReward.merchant_id == merchant_id)
-    )
-    session.execute(
-        delete(CheckinConfig).where(CheckinConfig.merchant_id == merchant_id)
-    )
     session.execute(
         delete(ChannelFinanceVoucher).where(
             ChannelFinanceVoucher.merchant_id == merchant_id
@@ -621,15 +624,34 @@ def purge_merchant_data(
         )
     )
     session.execute(
+        delete(HonorReaction).where(HonorReaction.merchant_id == merchant_id)
+    )
+    session.execute(
         delete(PlayerCommentLike).where(
             PlayerCommentLike.merchant_id == merchant_id
         )
     )
     session.execute(
+        update(PlayerComment)
+        .where(PlayerComment.merchant_id == merchant_id)
+        .values(parent_id=None)
+    )
+    session.execute(
         delete(PlayerComment).where(PlayerComment.merchant_id == merchant_id)
     )
     session.execute(
+        delete(PlayerGroupMember).where(PlayerGroupMember.group_id.in_(group_ids))
+    )
+    session.execute(
+        delete(PlayerGroup).where(PlayerGroup.merchant_id == merchant_id)
+    )
+    session.execute(
         delete(WorkbenchTable).where(WorkbenchTable.merchant_id == merchant_id)
+    )
+    session.execute(
+        update(User)
+        .where(User.merchant_id == merchant_id, User.salary_player_id.is_not(None))
+        .values(salary_player_id=None)
     )
     session.execute(delete(Player).where(Player.merchant_id == merchant_id))
 

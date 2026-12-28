@@ -96,21 +96,6 @@ function isActive(name: string): boolean {
     font-size: 19px;
   }
 
-  .nav-badge {
-    position: absolute;
-    top: -4px;
-    right: -10px;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 3px;
-    border-radius: 999px;
-    background: var(--app-primary);
-    color: var(--app-on-primary);
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 15px;
-  }
-
   .bottom-item.active {
     color: var(--app-primary);
     font-weight: 650;

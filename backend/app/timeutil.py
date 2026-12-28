@@ -41,11 +41,6 @@ def day_after_text(day: date) -> str:
     return start.isoformat()
 
 
-def today_bounds() -> tuple[str, str]:
-    today = now_cn().date()
-    return day_start_text(today), day_after_text(today)
-
-
 def parse_moment(value: str) -> datetime:
     """解析 'YYYY-MM-DD'、'YYYY-MM-DDTHH:MM[:SS]'、'YYYY-MM-DD HH:MM'，缺时区按东八区。"""
     text = (value or "").strip()

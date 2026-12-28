@@ -214,9 +214,6 @@ def _create_user(
         )
         session.add(user)
         session.flush()
-        if role == "admin" and merchant.custodian_user_id is None:
-            merchant.custodian_user_id = user.id
-            merchant.updated_at = stamp
     print(f"已在「{merchant.name}」创建 {role} 账号：{name}")
     return 0
 

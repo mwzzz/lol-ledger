@@ -41,6 +41,14 @@ if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -print -quit
   echo "凭证备份完成：$VOUCHER_TARGET"
 fi
 
+POSTER_DIR="$APP_DIR/data/roster_posters"
+if [ -d "$POSTER_DIR" ] && [ -n "$(find "$POSTER_DIR" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+  POSTER_TARGET="$OUT/roster-posters-$STAMP.tar.gz"
+  tar -czf "$POSTER_TARGET" -C "$APP_DIR/data" roster_posters
+  find "$OUT" -name 'roster-posters-*.tar.gz' -type f -mtime +"$KEEP_DAYS" -delete
+  echo "赛事海报备份完成：$POSTER_TARGET"
+fi
+
 # 场次图片仅做自动清理（茶水开局图 14 天，清包战绩图 30 天），不打进每日备份包，避免备份体积倍增
 SESSION_IMG_DIR="$APP_DIR/data/session_images"
 if [ -d "$SESSION_IMG_DIR/normal" ]; then

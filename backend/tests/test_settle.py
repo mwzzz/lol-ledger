@@ -1275,12 +1275,12 @@ def test_settle_skip_tea_mode_math_stats_void_restore(
         ).status_code
         == 200
     )
-    dv = client.get(
-        f"/api/v1/reports/dividends/preview?date_from={today}&date_to={today}",
+    sm_fixed = client.get(
+        f"/api/v1/summary/operators?date_from={today}&date_to={today}",
         headers=admin_headers,
     ).json()
-    assert dv["totals"]["session_count"] == 0
-    assert dv["totals"]["pending_dividend_cents"] == 0
+    assert sm_fixed["totals"]["session_count"] == 0
+    assert sm_fixed["totals"]["dividend_cents"] == 0
 
     ov = client.get("/api/v1/checkin/overview", headers=admin_headers).json()
     p0_ck = next(r for r in ov["leaderboard"] if r["player_id"] == p0["id"])

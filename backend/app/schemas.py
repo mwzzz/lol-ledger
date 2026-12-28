@@ -134,17 +134,6 @@ class AiStatusOut(BaseModel):
     model: str
 
 
-class DividendSettleIn(BaseModel):
-    user_ids: list[int] = Field(min_length=1, max_length=50)
-    date_from: str | None = Field(default=None, max_length=20)
-    date_to: str | None = Field(default=None, max_length=20)
-    note: str = Field(default="", max_length=200)
-
-
-class DividendVoidIn(BaseModel):
-    note: str = Field(default="", max_length=200)
-
-
 class PlayerCreateIn(BaseModel):
     game_id: str = Field(min_length=1, max_length=64)
     nickname: str = Field(default="", max_length=64)

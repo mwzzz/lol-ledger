@@ -616,7 +616,7 @@ function apply(auto = false) {
   emit('apply', selectedIds.value, { auto, hasPending: hasPendingRows.value })
 }
 
-defineExpose({ recognizeFile: recognize, syncPlayer, getSourceFile: () => currentFile })
+defineExpose({ syncPlayer, getSourceFile: () => currentFile })
 </script>
 
 <style scoped>

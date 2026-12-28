@@ -261,8 +261,6 @@ export const salaryApi = {
       ),
   records: (params: Query = {}) =>
     http.get('/salary/records', { params }).then((res) => res.data as SalaryRecordsPayload),
-  getQuickLink: () =>
-    http.get('/salary/quick-link').then((res) => res.data as { token: string | null }),
   ensureQuickLink: (reset = false) =>
     http.post('/salary/quick-link', { reset }).then((res) => res.data as { token: string }),
 }
@@ -355,7 +353,6 @@ export const sessionApi = {
     played_at?: string
     note?: string
   }) => http.post('/sessions/settle', payload).then((res) => res.data as SessionRow),
-  get: (id: number) => http.get(`/sessions/${id}`).then((res) => res.data as SessionRow),
   void: (id: number, note = '') =>
     http
       .post(`/sessions/${id}/void`, { note })

@@ -119,9 +119,6 @@ class Batch(Base):
     dividend_mode: Mapped[str] = mapped_column(String(16), default="percent")
     dividend_fixed_cents: Mapped[int] = mapped_column(Integer, default=0)
 
-    opener: Mapped[User | None] = relationship(User, foreign_keys=[opened_by], lazy="joined")
-    closer: Mapped[User | None] = relationship(User, foreign_keys=[closed_by], lazy="joined")
-
 
 class GameSession(Base):
     __tablename__ = "sessions"
@@ -252,16 +249,6 @@ class CashHandover(Base):
     note: Mapped[str] = mapped_column(String(200), default="")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))
-
-    from_user: Mapped[User | None] = relationship(
-        User, foreign_keys=[from_user_id], lazy="joined"
-    )
-    deposit_to: Mapped[User | None] = relationship(
-        User, foreign_keys=[deposit_to_user_id], lazy="joined"
-    )
-    tea_to: Mapped[User | None] = relationship(
-        User, foreign_keys=[tea_to_user_id], lazy="joined"
-    )
 
 
 class MerchantSetting(Base):

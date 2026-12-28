@@ -146,7 +146,7 @@ function updatePlayerOption(player: PlayerRow) {
 
 watch(() => props.modelValue, ensureSelected, { immediate: true })
 
-defineExpose({ reload: load, focus: () => selectRef.value?.focus?.(), updatePlayerOption })
+defineExpose({ focus: () => selectRef.value?.focus?.(), updatePlayerOption })
 </script>
 
 <style scoped>

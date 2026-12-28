@@ -100,7 +100,7 @@ Authorization: Bearer <access_token>
 | POST | `/users` | `{username, password, display_name, role, dividend_rate_percent?}`，自动归属当前商家 |
 | PATCH | `/users/{id}` | 改显示名 / 角色 / 启停 / 个人分红比例 `dividend_rate_percent`（传 `null` 恢复跟随默认）；别家账号 404 |
 | POST | `/users/{id}/password` | 重置密码；别家账号 404 |
-| DELETE | `/users/{id}` | **（v41，本地未提交）** 删除已停用非本人非保管人账号：动态扫描外键，零引用物理删除（`mode: "deleted"`），有历史引用则软删除写 `deleted_at` 并清空 `salary_quick_token`（`mode: "archived"`），保留历史流水与操作人名称 |
+| DELETE | `/users/{id}` | 删除已停用非本人账号（v41；2026-12-28 已移除历史保管人拦截）：动态扫描外键，零引用物理删除（`mode: "deleted"`），有历史引用则软删除写 `deleted_at` 并清空 `salary_quick_token`（`mode: "archived"`），保留历史流水与操作人名称 |
 
 ## 玩家
 
@@ -134,7 +134,7 @@ Authorization: Bearer <access_token>
 
 `account` 字段现在用于存段位（常玩位置），例如「钻石II / 中单、打野」；前端表单、玩家列表和 AI 识别结果都按「段位」展示。
 
-`sort` 可选：`games_played_desc`（默认）、`deposit_desc`、`deposit_asc`、`last_active_desc`、`game_id_asc`。
+`sort` 可选：`deposit_asc`（后端接口默认值）、`deposit_desc`、`games_played_desc`（非法值回退项）、`last_active_desc`（前端玩家库默认传值）、`game_id_asc`。
 
 批量导入说明：取第一个工作表，第一行可以是表头；押金按元转成分，支持负数（写 `refund` 流水记期初欠费），最多两位小数；整批校验通过才写入，任何一行重复/非法都会返回 400 和 `errors: [{row, message}]`，不会导入一半。单文件上限 5MB、1000 行。
 
@@ -267,22 +267,13 @@ Authorization: Bearer <access_token>
 - `2026-11-06T09:30` 或 `2026-11-06 09:30`：精确到该分钟
 - `2026-11-06T09:30:15`：精确到该秒
 
-涉及接口：`/summary/operators`、`/records/*`、`/sessions`、`/reports/dividends/*`、`/salary/*`。
+涉及接口：`/summary/operators`、`/records/*`、`/sessions`、`/salary/*`。
 
 右边界一律补到该精度的最后一秒：`2026-11-06` → `23:59:59`，`2026-11-06T09:30` → `09:30:59`，`2026-11-06T09:30:15` → `09:30:15`（秒级原样，不再补）。汇总/报表/分红结算/发工资的前端区间选择器已精确到秒；相邻区间要从上一段结束 +1 秒开始，否则同一秒的场次会被两段都算到。
 
-## 分红结算的幂等口径（重要）
+## 分红结算接口（已于 2026-12-28 下线）
 
-幂等发生在**场次**上，不在区间上：
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/reports/dividends/preview` | 返回区间内每位操作人「未被认领」的场次与分红；`totals.claimed_session_count` 是本区间已结算过的局数 |
-| POST | `/reports/dividends/settle` | 结算并逐局写入 `dividend_settlement_sessions`；未冲销的认领行里 `session_id` 唯一（DB 级唯一索引），同一局不可能发两次 |
-| GET | `/reports/dividends/settlements?status=all\|live\|voided` | 结算记录；每行带 `status`、`voided_at/by`、`void_note`、`claimed_session_count` |
-| POST | `/reports/dividends/settlements/{id}/void` | `{note}`，仅管理员。软冲销：把该笔结算的金额保持原样、只标记 `voided_at`，同时释放它认领的场次回到待结算，写审计 `dividend_settlement_void` |
-
-因此区间重叠不再返回 0：已发过的局被跳过，剩下的（含结算之后补录进同一区间的）照常待结。历史结算行只存到日期时，比较前用 `timeutil.bound_start_text` / `bound_end_text` 归一化；解析不了的行跳过，不影响整页。
+> 原 `/reports/dividends/*`（`preview` / `settle` / `settlements` / `settlements/{id}/void`）因前端已全面改用「发工资（`/salary/*`）」且零调用，已于 2026-12-28 移除路由与服务代码；数据库历史表 `dividend_settlements` 与 `dividend_settlement_sessions` 仍保留只读存档。
 
 ## 发工资（仅管理员）
 

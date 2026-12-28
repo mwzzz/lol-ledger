@@ -135,10 +135,6 @@ function isActive(name: string): boolean {
 }
 
 async function onUserCommand(command: string) {
-  if (command === 'shortcut') {
-    app.shortcutDialogVisible = true
-    return
-  }
   if (command === 'password') {
     app.passwordDialogVisible = true
     return
@@ -245,22 +241,6 @@ async function onUserCommand(command: string) {
   display: inline-grid;
   place-items: center;
   font-size: 19px;
-}
-
-.rail-badge {
-  position: absolute;
-  top: -6px;
-  right: -10px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--app-primary);
-  color: var(--app-on-primary);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
 }
 
 .rail-theme-dot {

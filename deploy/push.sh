@@ -6,8 +6,9 @@
 # 要求：本机能用密钥 ssh 到服务器（密码登录已禁用），服务器上已跑过一次 install.sh。
 #
 # .env：默认把本机 backend/.env 合并进服务器 /opt/lol-ledger/.env。
-# 只覆盖本机存在的键，保留服务器独有键；JWT_SECRET、DB_PATH、DEBUG、CORS_ORIGINS
-# 永不覆盖；合并前自动备份为 data/backups/env-<时间>.bak。
+# 只覆盖本机存在的键，保留服务器独有键；JWT_SECRET、DB_PATH、DEBUG、CORS_ORIGINS、
+# AI_*、PUBLIC_ROSTER_MERCHANT_NAME 与 LOL_HELPER_INTERNAL_* 永不覆盖；
+# 合并前自动备份为 data/backups/env-<时间>.bak。
 set -euo pipefail
 
 SERVER="${SERVER:-root@116.62.242.2}"
@@ -21,7 +22,7 @@ if [ "$SKIP_ENV" != "1" ] && [ -f "$ROOT/backend/.env" ]; then
   tr -d '\r' < "$ROOT/backend/.env" \
     | grep -vE '^[[:space:]]*(#|$)' \
     | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
-    | grep -vE '^(JWT_SECRET|DB_PATH|DEBUG|CORS_ORIGINS)=' > "$ENV_MERGE" || true
+    | grep -vE '^(JWT_SECRET|DB_PATH|DEBUG|CORS_ORIGINS|AI_ENABLED|AI_API_KEY|AI_BASE_URL|AI_MODEL|AI_TIMEOUT_SECONDS|AI_ENABLE_THINKING|PUBLIC_ROSTER_MERCHANT_NAME|LOL_HELPER_INTERNAL_URL|LOL_HELPER_INTERNAL_KEY)=' > "$ENV_MERGE" || true
   if [ ! -s "$ENV_MERGE" ]; then
     rm -f "$ENV_MERGE"
     ENV_MERGE=""
@@ -57,14 +58,14 @@ ssh_run() { ssh "${SSH_ARGS[@]}" "$@"; }
 echo "==> 构建前端"
 (cd "$ROOT/frontend" && npm run build)
 
-echo "==> 上传后端与部署文件"
+echo "==> 上传后端、官网与部署文件"
 tar -czf - -C "$ROOT" \
   --exclude='__pycache__' \
   --exclude='*.pyc' \
   --exclude='backend/data' \
   --exclude='backend/.env' \
-  backend deploy \
-  | ssh_run "$SERVER" "sudo mkdir -p /opt/lol-ledger; if [ -d /opt/lol-ledger/backend ]; then sudo mkdir -p /opt/lol-ledger/data/backups; sudo tar -czf /opt/lol-ledger/data/backups/code-\$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S).tar.gz -C /opt/lol-ledger backend deploy frontend/dist; sudo ls -1t /opt/lol-ledger/data/backups/code-*.tar.gz | tail -n +6 | xargs -r sudo rm -f; fi; sudo tar -xzf - -C /opt/lol-ledger && if id lol >/dev/null 2>&1; then sudo chown -R lol:lol /opt/lol-ledger/backend /opt/lol-ledger/deploy; sudo find /opt/lol-ledger/deploy -type f -name '*.sh' -exec chmod 755 {} +; fi"
+  backend deploy jiguang \
+  | ssh_run "$SERVER" "sudo mkdir -p /opt/lol-ledger; if [ -d /opt/lol-ledger/backend ]; then sudo mkdir -p /opt/lol-ledger/data/backups; MEMBERS='backend deploy frontend/dist'; if [ -d /opt/lol-ledger/jiguang ]; then MEMBERS=\"\$MEMBERS jiguang\"; fi; sudo tar -czf /opt/lol-ledger/data/backups/code-\$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S).tar.gz -C /opt/lol-ledger \$MEMBERS; sudo ls -1t /opt/lol-ledger/data/backups/code-*.tar.gz | tail -n +6 | xargs -r sudo rm -f; fi; sudo tar -xzf - -C /opt/lol-ledger && if id lol >/dev/null 2>&1; then sudo chown -R lol:lol /opt/lol-ledger/backend /opt/lol-ledger/deploy /opt/lol-ledger/jiguang; sudo find /opt/lol-ledger/deploy -type f ! -name '*.sh' -exec chmod 644 {} +; sudo find /opt/lol-ledger/deploy -type f -name '*.sh' -exec chmod 755 {} +; sudo find /opt/lol-ledger/jiguang -type d -exec chmod 755 {} +; sudo find /opt/lol-ledger/jiguang -type f -exec chmod 644 {} +; fi"
 
 echo "==> 上传前端静态文件"
 tar -czf - -C "$ROOT/frontend" dist \
@@ -79,10 +80,8 @@ fi
 
 echo "==> 安装依赖并迁移数据库"
 if ssh_run "$SERVER" "test -x /opt/lol-ledger/venv/bin/python"; then
-  # 迁移会重建表，先停服务，避免迁移过程中还有写请求进来
-  ssh_run "$SERVER" "sudo systemctl stop lol-ledger-api || true"
-  ssh_run "$SERVER" "cd /opt/lol-ledger/backend && sudo -u lol /opt/lol-ledger/venv/bin/pip install -q -r requirements.txt && sudo -u lol env DB_PATH=/opt/lol-ledger/data/ledger.db /opt/lol-ledger/venv/bin/python -m app.migrations"
-  ssh_run "$SERVER" "sudo cp -f /opt/lol-ledger/deploy/nginx-lol-ledger.conf /etc/nginx/conf.d/lol-ledger.conf && sudo nginx -t && sudo systemctl reload nginx"
+  # 迁移会重建表，先停服务，避免迁移过程中还有写请求进来；若中断则尝试恢复服务
+  ssh_run "$SERVER" "set -e; trap 'echo \"!! 部署中断，尝试启动服务\"; sudo systemctl start lol-ledger-api || true' ERR; sudo systemctl stop lol-ledger-api || true; cd /opt/lol-ledger/backend && sudo -u lol /opt/lol-ledger/venv/bin/pip install -q -r requirements.txt && sudo -u lol env DB_PATH=/opt/lol-ledger/data/ledger.db /opt/lol-ledger/venv/bin/python -m app.migrations; sudo cp -f /opt/lol-ledger/deploy/nginx-lol-ledger.conf /etc/nginx/conf.d/lol-ledger.conf && sudo nginx -t && sudo systemctl reload nginx"
 else
   echo "服务器上还没有 venv，走首次安装（会停用原 80 官网并接管 80 端口）"
   ssh_run "$SERVER" "sudo bash /opt/lol-ledger/deploy/install.sh"

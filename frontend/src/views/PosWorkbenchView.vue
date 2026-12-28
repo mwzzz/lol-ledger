@@ -540,7 +540,6 @@ const lastTeaCents = ref(200)
 const settleModeEnabled = ref(false)
 const settleStakeCents = ref(3000)
 const settleWorkbenchRef = ref<{
-  addPlayerToActiveTable: (row: PlayerRow) => Promise<void>
   refreshTables: () => Promise<void>
 } | null>(null)
 

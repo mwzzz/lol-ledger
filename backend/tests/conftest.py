@@ -99,8 +99,6 @@ def create_user_direct(
         )
         session.add(user)
         session.flush()
-        if role == "admin" and merchant.custodian_user_id is None:
-            merchant.custodian_user_id = user.id
         user_id = user.id
     token, _ = create_access_token(user_id, role, password_hash)
     return {
@@ -113,19 +111,6 @@ def create_user_direct(
         "token": token,
         "headers": {"Authorization": f"Bearer {token}"},
     }
-
-
-def current_user_id(client, headers) -> int:
-    return int(client.get("/api/v1/auth/me", headers=headers).json()["id"])
-
-
-def settle_dividends(client, headers, user_ids: list[int], note: str = ""):
-    """按当天区间结算分红（班次已取消，结算不再依赖班次）。"""
-    return client.post(
-        "/api/v1/reports/dividends/settle",
-        json={"user_ids": user_ids, "note": note},
-        headers=headers,
-    )
 
 
 def create_superadmin_direct(

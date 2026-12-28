@@ -293,3 +293,52 @@ def test_delete_inactive_user_physical_and_archive(
     player_row = client.get(f"/api/v1/players/{p['id']}", headers=admin_headers).json()
     assert player_row["creator"]["id"] == staff["id"]
     assert player_row["creator"]["display_name"]
+
+
+def test_legacy_custodian_admin_can_be_disabled_and_deleted(
+    client, superadmin_headers, admin_headers, admin
+) -> None:
+    """历史库中曾写入 merchants.custodian_user_id 的首任管理员，在另有启用管理员时允许停用和删除。"""
+    from app import db as dbmod
+    from app.models import Merchant
+
+    with dbmod.write_session() as session:
+        merchant = session.get(Merchant, admin["merchant_id"])
+        assert merchant is not None
+        merchant.custodian_user_id = admin["id"]
+
+    # 创建第二个管理员用于接管操作
+    second = client.post(
+        "/api/v1/users",
+        json={"username": "admin_two", "password": DEFAULT_PASSWORD, "display_name": "二号管理", "role": "admin"},
+        headers=admin_headers,
+    )
+    assert second.status_code == 201
+    second_login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin_two", "password": DEFAULT_PASSWORD},
+    )
+    assert second_login.status_code == 200
+    second_headers = {"Authorization": f"Bearer {second_login.json()['access_token']}"}
+
+    # 开发者和门店管理员均不再被「保管现金，先交班」拦截
+    disabled = client.patch(
+        f"/api/v1/platform/users/{admin['id']}",
+        json={"is_active": False},
+        headers=superadmin_headers,
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["is_active"] is False
+
+    deleted = client.delete(f"/api/v1/users/{admin['id']}", headers=second_headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["mode"] in ("deleted", "archived")
+
+    # 最后一个启用管理员仍受保护，不可停用
+    last_disable = client.patch(
+        f"/api/v1/platform/users/{second.json()['id']}",
+        json={"is_active": False},
+        headers=superadmin_headers,
+    )
+    assert last_disable.status_code == 400
+    assert "最后一个启用的管理员" in last_disable.json()["detail"]

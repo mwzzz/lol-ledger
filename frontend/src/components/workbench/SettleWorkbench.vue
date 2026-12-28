@@ -518,30 +518,6 @@ async function onSearchPick(opt: PlayerOption | null) {
   if (ok) ElMessage.success(`已将「${opt.game_id}」加入「${activeTable.value.name}」`)
 }
 
-async function addPlayerToActiveTable(row: PlayerRow) {
-  if (collapsed.value) {
-    collapsed.value = false
-  }
-  if (!activeTable.value) {
-    await loadTables()
-  }
-  if (!activeTable.value) return
-  if (row.is_blacklisted) {
-    ElMessage.warning(`「${row.game_id}」在黑名单中，不能入房`)
-    return
-  }
-  if (activeTable.value.player_ids.includes(row.id)) {
-    ElMessage.info(`「${row.game_id}」已在「${activeTable.value.name}」中`)
-    return
-  }
-  if (activeTable.value.player_ids.length >= 10) {
-    ElMessage.warning(`「${activeTable.value.name}」已满 10 人，可新建房间或移出一位玩家`)
-    return
-  }
-  const ok = await updateActivePlayers([...activeTable.value.player_ids, row.id])
-  if (ok) ElMessage.success(`已将「${row.game_id}」加入「${activeTable.value.name}」`)
-}
-
 async function removePlayer(playerId: number) {
   if (!activeTable.value) return
   const nextIds = activeTable.value.player_ids.filter((id) => id !== playerId)
@@ -752,7 +728,6 @@ async function onGlobalMatchSettled(_session: SessionRow, syncPlayerIds?: number
 }
 
 defineExpose({
-  addPlayerToActiveTable,
   refreshTables: loadTables,
 })
 

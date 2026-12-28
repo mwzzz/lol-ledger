@@ -1361,13 +1361,3 @@ def get_session_detail(
     data["void_block_reason"] = block_reason
     data["restorable"] = can_restore
     return data
-
-
-def session_preview_rows(
-    session: Session, session_id: int, merchant_id: int
-) -> list[dict]:
-    get_session_model(session, session_id, merchant_id)
-    rows = list(
-        session.scalars(select(SessionPlayer).where(SessionPlayer.session_id == session_id))
-    )
-    return [session_player_row(item) for item in rows]

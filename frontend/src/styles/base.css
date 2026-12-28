@@ -174,27 +174,17 @@ a {
   transition: background-color 0.12s ease;
 }
 
-.el-table .money-cell {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 /* 日期选择器根节点带 el-input__wrapper，flex-grow 会把工具栏撑开 */
 .toolbar > .el-date-editor {
   flex: 0 0 auto;
 }
 
 /* 移动端专用块默认隐藏；加 !important 防止组件内 display 覆盖 */
-.mobile-only,
-.mobile-only-item {
+.mobile-only {
   display: none !important;
 }
 
 @media (max-width: 768px) {
-  .mobile-only-item {
-    display: flex !important;
-  }
-
   .page {
     padding: 14px 14px 88px;
   }
@@ -316,13 +306,4 @@ a {
 
 .clickable {
   cursor: pointer;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.15s ease;
-}
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
 }

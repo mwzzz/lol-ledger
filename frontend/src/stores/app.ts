@@ -4,12 +4,10 @@ import { overviewApi, summaryApi } from '@/api'
 import type { OverviewTodayTotals, SummaryTotals } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { todayText } from '@/utils/datetime'
-import { DEFAULT_OPEN_SESSION_SHORTCUT, isValidShortcut } from '@/utils/shortcuts'
 import {
   getThemeMeta,
   normalizeTheme,
   THEME_ANNOUNCEMENT_VERSION,
-  THEMES,
   type ThemeId,
 } from '@/utils/themes'
 
@@ -67,8 +65,6 @@ export const useAppStore = defineStore('app', {
     summaryRangeDay: (initialStoredSummaryRange?.savedDay ?? null) as string | null,
     changelogVisible: false,
     passwordDialogVisible: false,
-    shortcutDialogVisible: false,
-    openSessionShortcut: DEFAULT_OPEN_SESSION_SHORTCUT,
     posFocusSearchTick: 0,
     today: null as OverviewTodayTotals | null,
     todayLoaded: false,
@@ -118,11 +114,6 @@ export const useAppStore = defineStore('app', {
       }
       this.applyTheme()
     },
-    toggleTheme() {
-      const idx = THEMES.findIndex((t) => t.id === this.theme)
-      const next = THEMES[(idx + 1) % THEMES.length]
-      this.setTheme(next.id)
-    },
     requestFocusSearch() {
       this.posFocusSearchTick += 1
     },
@@ -157,43 +148,6 @@ export const useAppStore = defineStore('app', {
     },
     setSettleModeEnabled(enabled: boolean) {
       this.settleModeEnabled = Boolean(enabled)
-    },
-    loadUserShortcuts() {
-      const auth = useAuthStore()
-      const userId = auth.user?.id
-      if (!userId || auth.isSuperadmin) {
-        this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
-        return
-      }
-      try {
-        const stored = localStorage.getItem(`lol_open_session_shortcut_${userId}`)
-        if (stored === null) {
-          this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
-        } else if (isValidShortcut(stored)) {
-          this.openSessionShortcut = stored
-        } else {
-          this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
-        }
-      } catch {
-        this.openSessionShortcut = DEFAULT_OPEN_SESSION_SHORTCUT
-      }
-    },
-    setOpenSessionShortcut(value: string): boolean {
-      if (!isValidShortcut(value)) return false
-      this.openSessionShortcut = value
-      const auth = useAuthStore()
-      const userId = auth.user?.id
-      if (userId && !auth.isSuperadmin) {
-        try {
-          localStorage.setItem(`lol_open_session_shortcut_${userId}`, value)
-        } catch {
-          // ignore storage quota errors
-        }
-      }
-      return true
-    },
-    resetOpenSessionShortcut() {
-      this.setOpenSessionShortcut(DEFAULT_OPEN_SESSION_SHORTCUT)
     },
     notifySessionCreated() {
       this.sessionTick += 1

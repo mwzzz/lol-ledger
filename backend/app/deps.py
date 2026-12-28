@@ -97,7 +97,7 @@ def get_current_user(
     user = session.get(User, user_id)
     if user is None:
         raise AuthError("账号不存在，请重新登录")
-    if not user.is_active:
+    if not user.is_active or user.deleted_at is not None:
         raise AuthError("账号已停用")
 
     merchant = session.get(Merchant, user.merchant_id)

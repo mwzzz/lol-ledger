@@ -10,7 +10,6 @@ from app.api import (
     channel_finance,
     checkin,
     deposits,
-    dividends,
     honors,
     match_lookup,
     overview,
@@ -34,7 +33,6 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
 api_router.include_router(platform.router)
 api_router.include_router(users.router)
-api_router.include_router(dividends.router)
 api_router.include_router(players.router)
 api_router.include_router(player_groups.router)
 api_router.include_router(player_portal.router)

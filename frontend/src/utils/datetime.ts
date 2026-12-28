@@ -39,33 +39,9 @@ export function relative(iso?: string | null): string {
   return formatShort(iso)
 }
 
-/** Date -> 后端要的 ISO 字符串（带本地时区偏移） */
-export function toIso(value: Date | string | null | undefined): string | null {
-  if (!value) return null
-  const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  const offset = -date.getTimezoneOffset()
-  const sign = offset >= 0 ? '+' : '-'
-  const abs = Math.abs(offset)
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
-    `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
-  )
-}
-
 export function todayText(): string {
   const date = new Date()
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-/** 当前本地时刻：YYYY-MM-DDTHH:mm:ss */
-export function nowMomentText(): string {
-  const date = new Date()
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  )
 }
 
 /** 区间端点：纯日期显示 MM-DD，带时间显示 MM-DD HH:mm，秒非零才追加 :ss */
@@ -88,12 +64,6 @@ export function formatMoment(value?: string | null): string {
 /** 分钟端点补齐成秒级（...T07:03 → ...T07:03:00），已是秒级或纯日期原样返回 */
 export function withSeconds(text: string): string {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text) ? `${text}:00` : text
-}
-
-/** 今天的起止（精确到秒），用作区间筛选的默认值 */
-export function todayMomentRange(): [string, string] {
-  const day = todayText()
-  return [`${day}T00:00:00`, `${day}T23:59:59`]
 }
 
 /** 默认区间：daysBack 天前的 hour:00:00 到今天 hour:00:00（操作人汇总用，按早班交接点切） */

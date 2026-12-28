@@ -150,11 +150,6 @@ html[data-theme='kawaii'] .rail-item.active::before {
   border-radius: 999px;
 }
 
-html[data-theme='kawaii'] .rail-badge {
-  background: #a78bfa;
-  color: #ffffff;
-}
-
 html[data-theme='kawaii'] .rail-tool {
   border-radius: 999px;
   transition: transform 200ms var(--kawaii-bounce), background-color 180ms ease, color 180ms ease;
@@ -248,9 +243,7 @@ html[data-theme='kawaii'] .el-card__header {
 
 html[data-theme='kawaii'] .tool-card,
 html[data-theme='kawaii'] .kpi-card,
-html[data-theme='kawaii'] .stat-card,
-html[data-theme='kawaii'] .summary-card,
-html[data-theme='kawaii'] .cf-card {
+html[data-theme='kawaii'] .summary-card {
   background: #ffffff;
   border: 1px solid #fbcfe8;
   border-radius: 24px;
