@@ -340,6 +340,11 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             )
         if version < 40 and "honor_configs" in statement:
             continue
+        if version < 46 and any(
+            t in statement
+            for t in ("lottery_configs", "lottery_prizes", "lottery_draws")
+        ):
+            continue
         if version < 43 and "checkin_manual_days" in statement:
             continue
         if version < 42 and "honor_reactions" in statement:
@@ -2705,6 +2710,44 @@ def test_v44_to_v45_migration(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_v45_to_v46_migration(tmp_path) -> None:
+    """v45 → v46：新增 lottery_configs / lottery_prizes / lottery_draws 表，幂等非破坏。"""
+    path = tmp_path / "v45.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(45)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, login_code, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, 'jg', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute("PRAGMA user_version = 45")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "lottery_configs")
+        assert _table_exists(path, "lottery_prizes")
+        assert _table_exists(path, "lottery_draws")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert conn.execute("SELECT COUNT(*) FROM lottery_prizes").fetchone()[0] == 0
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v46-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v46-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2775,6 +2818,9 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "honor_configs")
             assert _table_exists(path, "honor_reactions")
             assert _table_exists(path, "checkin_manual_days")
+            assert _table_exists(path, "lottery_configs")
+            assert _table_exists(path, "lottery_prizes")
+            assert _table_exists(path, "lottery_draws")
             assert "honor_motto" in player_columns
             assert "honor_motto_updated_at" in player_columns
             assert _table_exists(path, "zj_users")

@@ -29,6 +29,15 @@
             荣誉榜
           </button>
           <button
+            v-if="myLottery?.enabled"
+            type="button"
+            class="tab-btn"
+            :class="{ active: activeTab === 'lottery' }"
+            @click="switchTab('lottery')"
+          >
+            抽奖
+          </button>
+          <button
             type="button"
             class="tab-btn"
             :class="{ active: activeTab === 'wall' }"
@@ -123,6 +132,47 @@
             </div>
             <span class="hh-go">看榜单 ›</span>
           </template>
+        </section>
+
+        <section
+          v-if="myLottery?.enabled"
+          class="card-panel lottery-hero-card"
+          :class="{ ready: myLottery.can_draw }"
+          @click="switchTab('lottery')"
+        >
+          <div class="lh-card-icon" aria-hidden="true">🎁</div>
+          <div class="hh-body">
+            <div class="hh-top">
+              <span class="panel-title">幸运九宫格抽奖</span>
+              <el-tag v-if="myLottery.has_drawn_today" type="success" size="small" effect="light">
+                今日已抽
+              </el-tag>
+              <el-tag v-else-if="myLottery.can_draw" type="warning" size="small" effect="dark">
+                可抽 1 次
+              </el-tag>
+              <el-tag v-else-if="myLottery.pool_exhausted" type="info" size="small" effect="plain">
+                奖池已空
+              </el-tag>
+              <el-tag v-else type="info" size="small" effect="plain">
+                {{ myLottery.games_today ?? 0 }} / {{ myLottery.min_games ?? 7 }} 局
+              </el-tag>
+            </div>
+            <div class="checkin-tip">
+              <template v-if="myLottery.has_drawn_today && myLottery.today_draw">
+                今日已抽中 <b>{{ myLottery.today_draw.prize_name }}</b>，{{ myLottery.reset_hint || '每天 00:00 重置' }}
+              </template>
+              <template v-else-if="myLottery.can_draw">
+                今日有效对局已达标！点击立即抽 1 次幸运大奖
+              </template>
+              <template v-else-if="myLottery.pool_exhausted">
+                今日奖池已全部抽完，等待店长补货后开放
+              </template>
+              <template v-else>
+                再打 <b>{{ myLottery.remaining_games ?? 0 }}</b> 局（实扣茶水）即可解锁今日抽奖
+              </template>
+            </div>
+          </div>
+          <span class="hh-go lottery-go">{{ myLottery.can_draw ? '去抽奖 ›' : '查看 ›' }}</span>
         </section>
 
         <section v-if="checkin?.enabled" class="card-panel checkin-card">
@@ -277,7 +327,12 @@
         </section>
       </template>
 
-      <!-- Tab 2: 荣誉榜 -->
+      <!-- Tab 2: 幸运抽奖 -->
+      <template v-else-if="activeTab === 'lottery' && myLottery?.enabled">
+        <PlayerLotteryPanel :lottery="myLottery" @drawn="onLotteryDrawn" />
+      </template>
+
+      <!-- Tab 3: 荣誉榜 -->
       <template v-else-if="activeTab === 'honors'">
         <section class="card-panel p-honor-panel">
           <div class="panel-head">
@@ -1102,6 +1157,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import brandIcon from '@/assets/brand-icon.png'
+import PlayerLotteryPanel from '@/components/player/PlayerLotteryPanel.vue'
 import { playerErrorMessage, playerPortalApi } from '@/api/playerPortal'
 import type {
   HonorBoardPayload,
@@ -1115,6 +1171,8 @@ import type {
   PlayerCommentItem,
   PlayerCommentsPayload,
   PlayerHonorStatus,
+  PlayerLotteryDrawResult,
+  PlayerLotteryStatus,
   PlayerPortalLedgerItem,
   PlayerWallItem,
   PlayerWallPayload,
@@ -1130,7 +1188,7 @@ const router = useRouter()
 const playerAuth = usePlayerAuthStore()
 
 const profile = computed(() => playerAuth.profile)
-const activeTab = ref<'account' | 'honors' | 'wall'>('account')
+const activeTab = ref<'account' | 'honors' | 'lottery' | 'wall'>('account')
 
 // 账单 & 流水 & 频道签到 & 荣誉榜
 const accountLoading = ref(false)
@@ -1140,6 +1198,7 @@ const ledgerTotal = ref(0)
 const ledgerPage = ref(1)
 const ledgerPageSize = 30
 const checkin = ref<PlayerCheckinStatus | null>(null)
+const myLottery = ref<PlayerLotteryStatus | null>(null)
 const myHonor = ref<PlayerHonorStatus | null>(null)
 const honorLoading = ref(false)
 const honorPeriod = ref<HonorPeriod>('season')
@@ -1502,6 +1561,21 @@ async function loadCheckin() {
   }
 }
 
+async function loadMyLottery() {
+  try {
+    myLottery.value = await playerPortalApi.myLottery()
+  } catch {
+    myLottery.value = null
+  }
+}
+
+function onLotteryDrawn(res: PlayerLotteryDrawResult) {
+  myLottery.value = res.status
+  if (res.draw.prize_type === 'deposit') {
+    void Promise.all([loadAccount(), loadLedger()])
+  }
+}
+
 async function loadMyHonor() {
   try {
     myHonor.value = await playerPortalApi.myHonor(honorPeriod.value)
@@ -1549,7 +1623,7 @@ function onHonorSearchInput() {
 }
 
 async function loadAccountAndLedger() {
-  await Promise.all([loadAccount(), loadLedger(), loadCheckin(), loadMyHonor()])
+  await Promise.all([loadAccount(), loadLedger(), loadCheckin(), loadMyHonor(), loadMyLottery()])
 }
 
 async function loadWall() {
@@ -1570,13 +1644,16 @@ function onWallSearchInput() {
   }, 220)
 }
 
-function switchTab(next: 'account' | 'honors' | 'wall') {
+function switchTab(next: 'account' | 'honors' | 'lottery' | 'wall') {
   activeTab.value = next
   if (next === 'wall' && !wallData.value.items.length) {
     void loadWall()
   }
   if (next === 'honors' && !honorBoard.value.items.length && !honorBoard.value.unranked_items.length) {
     void loadHonors()
+  }
+  if (next === 'lottery') {
+    void loadMyLottery()
   }
 }
 
@@ -2372,6 +2449,41 @@ onUnmounted(() => {
 .honor-hero-card:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(109, 93, 252, 0.12);
+}
+
+.lottery-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  background: linear-gradient(125deg, #ffffff 0%, #fff7ed 100%);
+  border-color: #fed7aa;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lottery-hero-card.ready {
+  background: linear-gradient(125deg, #fffbeb 0%, #ffedd5 100%);
+  border-color: #fb923c;
+}
+
+.lottery-hero-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(234, 88, 12, 0.14);
+}
+
+.lh-card-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(249, 115, 22, 0.12);
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+}
+
+.lottery-go {
+  color: #c2410c;
 }
 
 .hh-badge {

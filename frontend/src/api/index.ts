@@ -22,6 +22,11 @@ import type {
   HonorPeriod,
   HonorSort,
   LedgerEntryRow,
+  LotteryConfig,
+  LotteryDrawRow,
+  LotteryOverviewPayload,
+  LotteryPrizeSlot,
+  LotteryPrizeType,
   MatchLookupDetailPayload,
   MatchLookupListPayload,
   MatchLookupStatus,
@@ -753,4 +758,46 @@ export const honorsApi = {
     low_min?: number
     season_start_date?: string
   }) => http.put('/honors/config', payload).then((res) => res.data as HonorConfig),
+}
+
+export const lotteryApi = {
+  overview: () =>
+    http.get('/lottery/overview').then((res) => res.data as LotteryOverviewPayload),
+  updateConfig: (payload: {
+    enabled?: boolean
+    min_games?: number
+    reset_hour?: number
+    reward_operator_id?: number | null
+    show_probability?: boolean
+    show_winners?: boolean
+  }) => http.put('/lottery/config', payload).then((res) => res.data as LotteryConfig),
+  savePrizes: (
+    prizes: {
+      slot_index: number
+      name: string
+      prize_type: LotteryPrizeType
+      amount_cents: number
+      weight: number
+      enabled: boolean
+      stock_total: number | null
+      daily_limit: number | null
+      reset_stock_used?: boolean
+    }[],
+  ) =>
+    http
+      .put('/lottery/prizes', { prizes })
+      .then((res) => res.data as { prizes: LotteryPrizeSlot[] }),
+  draws: (params: {
+    lottery_day?: string
+    status?: string
+    prize_type?: string
+    q?: string
+    page?: number
+    page_size?: number
+  } = {}) =>
+    http.get('/lottery/draws', { params }).then((res) => res.data as Paged<LotteryDrawRow>),
+  redeem: (drawId: number, payload: { cost_cents: number; note?: string }) =>
+    http
+      .post(`/lottery/draws/${drawId}/redeem`, payload)
+      .then((res) => res.data as LotteryDrawRow),
 }

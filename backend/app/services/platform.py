@@ -32,6 +32,9 @@ from app.models import (
     GameSession,
     HonorReaction,
     LedgerEntry,
+    LotteryConfig,
+    LotteryDraw,
+    LotteryPrize,
     Merchant,
     Player,
     PlayerComment,
@@ -698,6 +701,15 @@ def purge_merchant_data(
     session_ids = select(GameSession.id).where(GameSession.merchant_id == merchant_id)
     group_ids = select(PlayerGroup.id).where(PlayerGroup.merchant_id == merchant_id)
     # 严格按子表 → 父表顺序清理，避免 PRAGMA foreign_keys=ON 下外键约束报错
+    session.execute(
+        delete(LotteryDraw).where(LotteryDraw.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(LotteryPrize).where(LotteryPrize.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(LotteryConfig).where(LotteryConfig.merchant_id == merchant_id)
+    )
     session.execute(
         delete(CheckinReward).where(CheckinReward.merchant_id == merchant_id)
     )

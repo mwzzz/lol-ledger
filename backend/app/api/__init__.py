@@ -11,6 +11,7 @@ from app.api import (
     checkin,
     deposits,
     honors,
+    lottery,
     match_lookup,
     overview,
     platform,
@@ -45,6 +46,7 @@ api_router.include_router(checkin.router)
 api_router.include_router(checkin.public_router)
 api_router.include_router(honors.router)
 api_router.include_router(honors.public_router)
+api_router.include_router(lottery.router)
 api_router.include_router(records.router)
 api_router.include_router(overview.router)
 api_router.include_router(queue.router)

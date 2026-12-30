@@ -137,6 +137,11 @@ const router = createRouter({
           component: () => import('@/views/HonorsView.vue'),
         },
         {
+          path: 'tools/lottery',
+          name: 'lottery',
+          component: () => import('@/views/LotteryView.vue'),
+        },
+        {
           path: 'platform',
           name: 'platform',
           component: () => import('@/views/PlatformView.vue'),

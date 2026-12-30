@@ -6,7 +6,7 @@ AI 编码助手的开工规范与红线。**改代码前先读本页**；详尽�
 
 多商家隔离的电竞馆 / LOL 内战频道开黑记账系统（已在真实门店跑生产数据）。
 
-- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，读写双引擎），schema 当前 **v45**（本地工作区；线上基线 `e150ab9` / v44）
+- 后端：FastAPI + SQLAlchemy 2.0 + SQLite（WAL，读写双引擎），schema 当前 **v46**（本地工作区；线上基线 `e150ab9` / v44）
 - 前端：Vue 3 + TypeScript + Element Plus + Pinia + Vite（`lol.mwdec25.cn` 后台 SPA，`jg.mwdec25.cn/p` 玩家端）
 - 官网：`jiguang/` 纯静态页（`index.html`、`events.html`、`honors.html` + `horse-icons/`），服务 `jg.mwdec25.cn`
 - Python 环境：本地虚拟环境在**仓库根目录 `.venv/`**（Python 3.13），线上 venv 为 Python 3.11（编码注意 3.11 兼容）
@@ -97,7 +97,7 @@ cd frontend; npm run typecheck; npm run test; npm run build
 ## 小工具约定
 
 工具入口：`frontend/src/views/ToolsView.vue`。新增小工具 = 卡片配置 + `/tools/xxx` 路由 + `services/xxx.py`（及对应 API）。
-已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）、报名名单（`/tools/roster`）、玩家墙（`/tools/player-wall`）、频道签到（`/tools/checkin`）、荣誉榜（`/tools/honors`）。
+已有：排队登记（`/tools/queue`）、常用名单（`/tools/name-lists`）、报名名单（`/tools/roster`）、玩家墙（`/tools/player-wall`）、频道签到（`/tools/checkin`）、荣誉榜（`/tools/honors`）、幸运抽奖（`/tools/lottery`）。
 
 ## AI 协作与长期知识维护
 

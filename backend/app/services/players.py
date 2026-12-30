@@ -10,6 +10,7 @@ from app.errors import AppError, ForbiddenError, NotFoundError
 from app.models import (
     CheckinReward,
     LedgerEntry,
+    LotteryDraw,
     Player,
     PlayerComment,
     PlayerCommentLike,
@@ -274,6 +275,7 @@ def _referenced_player_ids(session: Session, player_ids: list[int]) -> set[int]:
     _collect(select(SalaryPayment.player_id).where(SalaryPayment.player_id.in_(ids_set)).distinct())
     _collect(select(User.salary_player_id).where(User.salary_player_id.in_(ids_set)).distinct())
     _collect(select(CheckinReward.player_id).where(CheckinReward.player_id.in_(ids_set)).distinct())
+    _collect(select(LotteryDraw.player_id).where(LotteryDraw.player_id.in_(ids_set)).distinct())
     _collect(
         select(PlayerCommentLike.player_id).where(PlayerCommentLike.player_id.in_(ids_set)).distinct()
     )

@@ -50,6 +50,7 @@ v42 引入荣誉榜社区互动：players 新增 honor_motto / honor_motto_updat
 v43 频道签到支持管理员手动打卡/补卡：新增 checkin_manual_days 表记录管理员手工补记的打卡自然日（不伪造 sessions/流水，不污染分红/荣誉榜），仅加表、非破坏。
 v44 支持多商家同名账号：merchants 新增可空唯一短码 login_code（平台保留词 platform，存量极光电竞回填 jg，其余回填 m{id}），users 唯一索引从全局 ux_users_username 重建为按商家局部唯一 ux_users_merchant_username(merchant_id, username) WHERE deleted_at IS NULL（已删除账号释放用户名）。非破坏迁移。
 v45 支持归档删除已停用商家：merchants 新增可空列 deleted_at；ux_merchants_name 与 ux_merchants_login_code 重建为 WHERE deleted_at IS NULL 局部唯一索引，删除后隐藏商家并释放名称与编码，保留历史审计记录。非破坏迁移。
+v46 引入玩家端幸运抽奖：新增 lottery_configs / lottery_prizes / lottery_draws 三张表（默认关闭、奖池为空、不含赠金，支持现金押金自动入账+记频道支出、实物待核销+核销填成本记支出、总库存与每日限量、按商家+玩家+抽奖日唯一防重复抽）。仅加表、非破坏。
 
 迁移策略：
 - 全新库：按 v6 直接建表，写入默认商家、平台商家和默认配置。
@@ -85,7 +86,7 @@ from app.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 DEFAULT_MERCHANT_NAME = "默认商家"
 PLATFORM_MERCHANT_NAME = "平台管理"
 DEFAULT_DIVIDEND_RATE = 50
@@ -773,6 +774,86 @@ CHECKIN_MANUAL_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# 玩家端幸运抽奖（v46）：默认关闭、8 格固定槽位初始化为空、不含赠金
+LOTTERY_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS lottery_configs (
+        merchant_id        INTEGER PRIMARY KEY REFERENCES merchants(id),
+        enabled            INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        min_games          INTEGER NOT NULL DEFAULT 7 CHECK (min_games >= 1),
+        reset_hour         INTEGER NOT NULL DEFAULT 0 CHECK (reset_hour >= 0 AND reset_hour <= 23),
+        reward_operator_id INTEGER REFERENCES users(id),
+        show_probability   INTEGER NOT NULL DEFAULT 1 CHECK (show_probability IN (0, 1)),
+        show_winners       INTEGER NOT NULL DEFAULT 1 CHECK (show_winners IN (0, 1)),
+        updated_by         INTEGER REFERENCES users(id),
+        updated_at         TEXT    NOT NULL DEFAULT ''
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS lottery_prizes (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id  INTEGER NOT NULL REFERENCES merchants(id),
+        slot_index   INTEGER NOT NULL CHECK (slot_index >= 0 AND slot_index <= 7),
+        name         TEXT    NOT NULL DEFAULT '',
+        prize_type   TEXT    NOT NULL DEFAULT 'empty'
+                     CHECK (prize_type IN ('empty', 'deposit', 'custom')),
+        amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (amount_cents >= 0),
+        weight       INTEGER NOT NULL DEFAULT 0 CHECK (weight >= 0),
+        enabled      INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+        stock_total  INTEGER CHECK (stock_total IS NULL OR stock_total >= 0),
+        stock_used   INTEGER NOT NULL DEFAULT 0 CHECK (stock_used >= 0),
+        daily_limit  INTEGER CHECK (daily_limit IS NULL OR daily_limit >= 0),
+        updated_at   TEXT    NOT NULL DEFAULT '',
+        UNIQUE (merchant_id, slot_index)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_lottery_prizes_merchant_slot
+        ON lottery_prizes(merchant_id, slot_index)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS lottery_draws (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id      INTEGER NOT NULL REFERENCES merchants(id),
+        player_id        INTEGER NOT NULL REFERENCES players(id),
+        lottery_day      TEXT    NOT NULL,
+        games_count      INTEGER NOT NULL DEFAULT 0 CHECK (games_count >= 0),
+        prize_id         INTEGER REFERENCES lottery_prizes(id),
+        slot_index       INTEGER NOT NULL CHECK (slot_index >= 0 AND slot_index <= 7),
+        prize_name       TEXT    NOT NULL,
+        prize_type       TEXT    NOT NULL CHECK (prize_type IN ('empty', 'deposit', 'custom')),
+        amount_cents     INTEGER NOT NULL DEFAULT 0 CHECK (amount_cents >= 0),
+        cost_cents       INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
+        status           TEXT    NOT NULL DEFAULT 'fulfilled'
+                         CHECK (status IN ('fulfilled', 'pending', 'redeemed')),
+        ledger_entry_id  INTEGER REFERENCES ledger(id),
+        channel_entry_id INTEGER REFERENCES channel_finance_entries(id),
+        operator_id      INTEGER REFERENCES users(id),
+        redeemed_at      TEXT,
+        redeemed_by      INTEGER REFERENCES users(id),
+        redeem_note      TEXT    NOT NULL DEFAULT '',
+        created_at       TEXT    NOT NULL,
+        UNIQUE (merchant_id, player_id, lottery_day)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_lottery_draws_merchant_time
+        ON lottery_draws(merchant_id, id DESC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_lottery_draws_merchant_day_prize
+        ON lottery_draws(merchant_id, lottery_day, prize_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_lottery_draws_ledger
+        ON lottery_draws(merchant_id, ledger_entry_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_lottery_draws_merchant_status
+        ON lottery_draws(merchant_id, status, id DESC)
+    """,
+)
+
 # 荣誉榜（v40）：按商家存储配置；胜负与排位分由有效清包场次动态回放重算
 HONOR_STATEMENTS: tuple[str, ...] = (
     """
@@ -998,6 +1079,7 @@ TABLE_STATEMENTS: tuple[str, ...] = (
     *WORKBENCH_STATEMENTS,
     *HONOR_STATEMENTS,
     *HONOR_COMMUNITY_STATEMENTS,
+    *LOTTERY_STATEMENTS,
 )
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -3135,6 +3217,27 @@ def _upgrade_v44_to_v45(conn: sqlite3.Connection, db_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _upgrade_v45_to_v46(conn: sqlite3.Connection, db_path: Path) -> None:
+    """v45 → v46：新增 lottery_configs / lottery_prizes / lottery_draws 表，非破坏。"""
+    backup = _backup(conn, db_path, "pre-v46")
+    logger.info("迁移前已备份：%s", backup)
+
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for statement in LOTTERY_STATEMENTS:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 46")
+        _assert_foreign_keys(conn)
+        conn.execute("COMMIT")
+        logger.info("v45 → v46 迁移完成：幸运抽奖表结构已就绪")
+    except Exception:
+        _rollback(conn)
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def ensure_schema() -> None:
     path = db.current_path()
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=20)
@@ -3235,6 +3338,8 @@ def ensure_schema() -> None:
             _upgrade_v43_to_v44(conn, path)
         if version < 45:
             _upgrade_v44_to_v45(conn, path)
+        if version < 46:
+            _upgrade_v45_to_v46(conn, path)
     finally:
         conn.close()
 

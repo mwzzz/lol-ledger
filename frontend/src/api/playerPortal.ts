@@ -12,6 +12,8 @@ import type {
   PlayerCommentItem,
   PlayerCommentsPayload,
   PlayerHonorStatus,
+  PlayerLotteryDrawResult,
+  PlayerLotteryStatus,
   PlayerPortalLedgerItem,
   PlayerPortalLoginResult,
   PlayerPortalProfile,
@@ -89,6 +91,10 @@ export const playerPortalApi = {
       .then((res) => res.data as Blob),
   myCheckin: () =>
     playerHttp.get('/me/checkin').then((res) => res.data as PlayerCheckinStatus),
+  myLottery: () =>
+    playerHttp.get('/me/lottery').then((res) => res.data as PlayerLotteryStatus),
+  drawLottery: () =>
+    playerHttp.post('/me/lottery/draw').then((res) => res.data as PlayerLotteryDrawResult),
   myHonor: (period: HonorPeriod = 'season') =>
     playerHttp
       .get('/me/honor', { params: { period } })

@@ -86,7 +86,7 @@ try {
     $distTar = Join-Path $tmp "dist.tar.gz"
     # 显式用系统 bsdtar：PATH 里的 Git MSYS tar 会把 C:\ 路径当远程主机
     $tarExe = Join-Path $env:SystemRoot "System32\tar.exe"
-    & $tarExe -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env backend deploy jiguang
+    & $tarExe -czf $backendTar -C $root --exclude=__pycache__ --exclude=*.pyc --exclude=backend/data --exclude=backend/.env --exclude=backend/.venv --exclude=backend/.pytest_cache backend deploy jiguang
     if ($LASTEXITCODE -ne 0) { throw "打包 backend 失败" }
     & $tarExe -czf $distTar -C (Join-Path $root "frontend") dist
     if ($LASTEXITCODE -ne 0) { throw "打包 dist 失败" }

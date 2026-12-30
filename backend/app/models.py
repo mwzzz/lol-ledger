@@ -675,3 +675,80 @@ class CheckinManualDay(Base):
     note: Mapped[str] = mapped_column(String(200), default="")
     operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[str] = mapped_column(String(40))
+
+
+class LotteryConfig(Base):
+    """玩家端幸运抽奖配置（每商家一行）。"""
+
+    __tablename__ = "lottery_configs"
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchants.id"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    min_games: Mapped[int] = mapped_column(Integer, default=7)
+    reset_hour: Mapped[int] = mapped_column(Integer, default=0)
+    reward_operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    show_probability: Mapped[bool] = mapped_column(Boolean, default=True)
+    show_winners: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    updated_at: Mapped[str] = mapped_column(String(40), default="")
+
+
+class LotteryPrize(Base):
+    """九宫格固定 8 格奖品配置（slot_index 0..7）。"""
+
+    __tablename__ = "lottery_prizes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    slot_index: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    prize_type: Mapped[str] = mapped_column(String(16), default="empty")
+    amount_cents: Mapped[int] = mapped_column(Integer, default=0)
+    weight: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    stock_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stock_used: Mapped[int] = mapped_column(Integer, default=0)
+    daily_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[str] = mapped_column(String(40), default="")
+
+
+class LotteryDraw(Base):
+    """玩家抽奖记录与实物核销记录（按商家+玩家+抽奖日唯一防重）。"""
+
+    __tablename__ = "lottery_draws"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    lottery_day: Mapped[str] = mapped_column(String(16))
+    games_count: Mapped[int] = mapped_column(Integer, default=0)
+    prize_id: Mapped[int | None] = mapped_column(
+        ForeignKey("lottery_prizes.id"), nullable=True
+    )
+    slot_index: Mapped[int] = mapped_column(Integer)
+    prize_name: Mapped[str] = mapped_column(String(64))
+    prize_type: Mapped[str] = mapped_column(String(16))
+    amount_cents: Mapped[int] = mapped_column(Integer, default=0)
+    cost_cents: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="fulfilled")
+    ledger_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ledger.id"), nullable=True
+    )
+    channel_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("channel_finance_entries.id"), nullable=True
+    )
+    operator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    redeemed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    redeemed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    redeem_note: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[str] = mapped_column(String(40))

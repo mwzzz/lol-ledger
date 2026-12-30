@@ -29,6 +29,7 @@ from app.schemas import (
 )
 from app.services import checkin as checkin_service
 from app.services import honors as honors_service
+from app.services import lottery as lottery_service
 from app.services import player_portal as portal_service
 
 router = APIRouter(tags=["玩家端"])
@@ -102,6 +103,27 @@ def player_my_checkin(
 ) -> dict:
     return checkin_service.get_player_status(
         session, player_actor.merchant_id, player_actor.id
+    )
+
+
+@router.get("/player-portal/me/lottery")
+def player_my_lottery(
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return lottery_service.get_player_status(
+        session, player_actor.merchant_id, player_actor.id
+    )
+
+
+@router.post("/player-portal/me/lottery/draw")
+def player_draw_lottery(
+    request: Request,
+    player_actor: PlayerActor = Depends(get_current_player),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return lottery_service.perform_draw(
+        session, player_actor, ip=client_ip(request)
     )
 
 

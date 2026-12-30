@@ -17,6 +17,7 @@ from app.models import (
     CheckinReward,
     GameSession,
     LedgerEntry,
+    LotteryDraw,
     Player,
     SalaryPayment,
     SessionPlayer,
@@ -154,6 +155,12 @@ def operator_summary(
             CheckinReward.ledger_entry_id == LedgerEntry.id,
         )
     )
+    is_lottery_reward = exists(
+        select(1).where(
+            LotteryDraw.merchant_id == merchant_id,
+            LotteryDraw.ledger_entry_id == LedgerEntry.id,
+        )
+    )
 
     cash_rows = session.execute(
         select(
@@ -169,6 +176,7 @@ def operator_summary(
             not_(is_salary_pay),
             not_(is_salary_void),
             not_(is_checkin_reward),
+            not_(is_lottery_reward),
         )
         .group_by(effective_op, LedgerEntry.reason)
     ).all()

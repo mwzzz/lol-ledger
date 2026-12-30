@@ -1164,3 +1164,127 @@ export interface PlayerHonorStatus {
   loss_delta?: number
   season_start_date: string
 }
+
+// ---------------- 玩家端幸运抽奖（v46） ----------------
+
+export type LotteryPrizeType = 'empty' | 'deposit' | 'custom'
+export type LotteryDrawStatus = 'fulfilled' | 'pending' | 'redeemed'
+
+export interface LotteryConfig {
+  enabled: boolean
+  min_games: number
+  reset_hour: number
+  reward_operator_id: number | null
+  reward_operator: UserBrief | null
+  show_probability: boolean
+  show_winners: boolean
+  updated_by?: UserBrief | null
+  updated_at?: string
+}
+
+export interface LotteryPrizeSlot {
+  id: number | null
+  slot_index: number
+  name: string
+  prize_type: LotteryPrizeType
+  amount_cents: number
+  weight: number
+  enabled: boolean
+  active: boolean
+  stock_total: number | null
+  stock_used: number
+  daily_limit: number | null
+  daily_used: number
+  total_remaining: number | null
+  daily_remaining: number | null
+  remaining: number | null
+  is_sold_out: boolean
+  probability_percent: number
+  updated_at: string
+}
+
+export interface LotteryDrawRow {
+  id: number
+  player_id?: number
+  game_id?: string
+  lottery_day: string
+  games_count: number
+  prize_id?: number | null
+  slot_index: number
+  prize_name: string
+  prize_type: LotteryPrizeType
+  amount_cents: number
+  cost_cents?: number
+  status: LotteryDrawStatus
+  ledger_entry_id?: number | null
+  channel_entry_id?: number | null
+  operator?: UserBrief | null
+  redeemed_at: string | null
+  redeemed_by?: UserBrief | null
+  redeem_note: string
+  created_at: string
+}
+
+export interface LotteryOverviewPayload {
+  config: LotteryConfig
+  today_day: string
+  pool_exhausted: boolean
+  operators: UserBrief[]
+  prizes: LotteryPrizeSlot[]
+  stats: {
+    today_draws: number
+    today_wins: number
+    total_draws: number
+    pending_count: number
+    total_deposit_cents: number
+    total_cost_cents: number
+  }
+}
+
+export interface PlayerLotterySlot {
+  slot_index: number
+  name: string
+  prize_type: LotteryPrizeType
+  amount_cents: number
+  enabled: boolean
+  is_sold_out: boolean
+  probability_percent?: number
+  remaining?: number | null
+}
+
+export interface PlayerLotteryWinner {
+  id: number
+  game_id: string
+  prize_name: string
+  prize_type: LotteryPrizeType
+  amount_cents: number
+  lottery_day: string
+  created_at: string
+}
+
+export interface PlayerLotteryStatus {
+  enabled: boolean
+  min_games?: number
+  reset_hour?: number
+  reset_hint?: string
+  lottery_day?: string
+  show_probability?: boolean
+  show_winners?: boolean
+  games_today?: number
+  remaining_games?: number
+  has_drawn_today?: boolean
+  pool_exhausted?: boolean
+  can_draw?: boolean
+  today_draw?: LotteryDrawRow | null
+  slots?: PlayerLotterySlot[]
+  recent_winners?: PlayerLotteryWinner[]
+  my_draws?: LotteryDrawRow[]
+}
+
+export interface PlayerLotteryDrawResult {
+  draw: LotteryDrawRow
+  deposit_cents: number
+  bonus_cents: number
+  total_balance_cents: number
+  status: PlayerLotteryStatus
+}

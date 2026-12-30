@@ -100,6 +100,7 @@ import {
   ChatDotRound,
   Notebook,
   Plus,
+  Present,
   Rank,
   Tickets,
   Trophy,
@@ -169,6 +170,14 @@ const DEFAULT_TOOLS: ToolDef[] = [
     desc: '清包胜负排位榜，自定义积分名与 5 档马匹徽章，支持赛季、群播报与官网公开。',
     iconClass: 'honors',
     iconImg: '/horse-icons/unicorn.png',
+  },
+  {
+    id: 'lottery',
+    routeName: 'lottery',
+    title: '幸运抽奖',
+    desc: '玩家端九宫格抽奖，满局数解锁、自定义 8 格奖池权重与库存，现金自动入账记支出。',
+    iconClass: 'lottery',
+    iconComp: Present,
   },
 ]
 
@@ -444,6 +453,11 @@ watch(
 .tool-icon.honors {
   background: rgba(168, 85, 247, 0.12);
   padding: 2px;
+}
+
+.tool-icon.lottery {
+  background: rgba(249, 115, 22, 0.14);
+  color: #ea580c;
 }
 
 .tool-icon-img {

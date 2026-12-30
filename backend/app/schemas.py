@@ -431,3 +431,36 @@ class HonorMottoIn(BaseModel):
 
 class ToolsOrderIn(BaseModel):
     order: list[str] = Field(default_factory=list, max_length=30)
+
+
+# ---------------- 玩家端幸运抽奖（v46） ----------------
+
+
+class LotteryConfigUpdateIn(BaseModel):
+    enabled: bool | None = None
+    min_games: int | None = Field(default=None, ge=1, le=50)
+    reset_hour: int | None = Field(default=None, ge=0, le=23)
+    reward_operator_id: int | None = None
+    show_probability: bool | None = None
+    show_winners: bool | None = None
+
+
+class LotteryPrizeSlotIn(BaseModel):
+    slot_index: int = Field(ge=0, le=7)
+    name: str = Field(default="", max_length=24)
+    prize_type: Literal["empty", "deposit", "custom"] = "empty"
+    amount_cents: int = Field(default=0, ge=0, le=100_000_000)
+    weight: int = Field(default=0, ge=0, le=1_000_000)
+    enabled: bool = False
+    stock_total: int | None = Field(default=None, ge=0, le=1_000_000)
+    daily_limit: int | None = Field(default=None, ge=0, le=1_000_000)
+    reset_stock_used: bool = False
+
+
+class LotteryPrizesUpdateIn(BaseModel):
+    prizes: list[LotteryPrizeSlotIn] = Field(min_length=8, max_length=8)
+
+
+class LotteryRedeemIn(BaseModel):
+    cost_cents: int = Field(default=0, ge=0, le=100_000_000)
+    note: str = Field(default="", max_length=200)
