@@ -401,6 +401,46 @@ def update_config(
     return _serialize_config(session, config)
 
 
+def _running_balances_for_merchant(
+    session: Session,
+    merchant_id: int,
+    opening_cents: int,
+    target_ids: set[int],
+) -> dict[int, tuple[int, int]]:
+    """按 (occurred_on ASC, id ASC) 从期初结余动态回放全部有效记录，返回 target_ids 的 (变前, 变后) 余额（分）。
+
+    不落库快照，避免补录历史日期、改日期、调期初或作废/恢复后出现历史余额错位。
+    """
+    if not target_ids:
+        return {}
+    rows = session.execute(
+        select(
+            ChannelFinanceEntry.id,
+            ChannelFinanceEntry.kind,
+            ChannelFinanceEntry.amount_cents,
+        )
+        .where(
+            ChannelFinanceEntry.merchant_id == merchant_id,
+            ChannelFinanceEntry.voided_at.is_(None),
+        )
+        .order_by(
+            ChannelFinanceEntry.occurred_on.asc(),
+            ChannelFinanceEntry.id.asc(),
+        )
+    ).all()
+    bal = int(opening_cents)
+    result: dict[int, tuple[int, int]] = {}
+    for eid, kind, amount_cents in rows:
+        raw_id = int(eid)
+        amt = int(amount_cents or 0)
+        before = bal
+        after = bal + amt if kind == "income" else bal - amt
+        if raw_id in target_ids:
+            result[raw_id] = (before, after)
+        bal = after
+    return result
+
+
 def list_entries(
     session: Session,
     merchant_id: int,
@@ -632,8 +672,14 @@ def list_entries(
         session, merchant_id, voided_salary_dates
     )
 
-    items = [
-        _entry_row(
+    live_ids = {int(row.id) for row in rows if row.voided_at is None}
+    running_balances = _running_balances_for_merchant(
+        session, merchant_id, opening_cents, live_ids
+    )
+
+    items = []
+    for row in rows:
+        item = _entry_row(
             row,
             users=users,
             vouchers=vouchers_by_entry.get(int(row.id), []),
@@ -641,8 +687,10 @@ def list_entries(
             live_salary_wage_dates=live_salary_dates,
             live_cf_salary_dates=live_cf_dates,
         )
-        for row in rows
-    ]
+        pair = running_balances.get(int(row.id))
+        item["balance_before_cents"] = pair[0] if pair is not None else None
+        item["balance_after_cents"] = pair[1] if pair is not None else None
+        items.append(item)
     return {
         "config": config_data,
         "balance": balance,

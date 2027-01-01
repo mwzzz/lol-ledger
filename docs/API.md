@@ -305,7 +305,7 @@ Authorization: Bearer <access_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/channel-finance` | 查询 `{config, balance, period_summary, items, total, page, page_size}`；筛选参数 `date_from, date_to (YYYY-MM-DD), kind (all\|income\|expense), status (all\|live\|voided), q, page, page_size` |
+| GET | `/channel-finance` | 查询 `{config, balance, period_summary, items, total, page, page_size}`；`items` 中有效记录动态附带 `balance_before_cents` / `balance_after_cents`（按 `occurred_on ASC, id ASC` 从期初结余回放全量有效流水，已作废为 `null`）；筛选参数 `date_from, date_to (YYYY-MM-DD), kind (all\|income\|expense), status (all\|live\|voided), q, page, page_size` |
 | PUT | `/channel-finance/config` | `{opening_balance_cents?, opening_note?, expense_presets?, default_expense_preset?}` 设置期初结余（支持负数/0/正数）及支出原因下拉预设与默认项（按传入字段局部更新） |
 | POST | `/channel-finance/entries` | `{kind, amount_cents, occurred_on?, reason, handler_name?}` 手动记支出/其他收入 |
 | PATCH | `/channel-finance/entries/{id}` | 编辑手动且未作废记录的 `occurred_on / reason / handler_name`（金额与方向锁死，发薪自动行不可编辑） |

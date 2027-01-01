@@ -784,3 +784,97 @@ def test_salary_channel_income_manual_void_and_restore(
             ).status_code
             == 400
         )
+
+
+def test_channel_finance_running_balance_and_void_backfill(
+    client, admin_headers
+) -> None:
+    # 设置期初结余 100 元
+    assert (
+        client.put(
+            "/api/v1/channel-finance/config",
+            json={"opening_balance_cents": 10000},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    e1 = client.post(
+        "/api/v1/channel-finance/entries",
+        json={
+            "kind": "income",
+            "amount_cents": 5000,
+            "occurred_on": "2026-12-01",
+            "reason": "收入1",
+        },
+        headers=admin_headers,
+    ).json()
+    e2 = client.post(
+        "/api/v1/channel-finance/entries",
+        json={
+            "kind": "expense",
+            "amount_cents": 3000,
+            "occurred_on": "2026-12-03",
+            "reason": "支出2",
+        },
+        headers=admin_headers,
+    ).json()
+    ev = client.post(
+        "/api/v1/channel-finance/entries",
+        json={
+            "kind": "expense",
+            "amount_cents": 9900,
+            "occurred_on": "2026-12-02",
+            "reason": "将作废",
+        },
+        headers=admin_headers,
+    ).json()
+    assert (
+        client.post(
+            f"/api/v1/channel-finance/entries/{ev['id']}/void",
+            json={"note": "录入错误"},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    # 补录 2026-12-02 支出 20 元 → 自动插在 e1 和 e2 之间
+    eb = client.post(
+        "/api/v1/channel-finance/entries",
+        json={
+            "kind": "expense",
+            "amount_cents": 2000,
+            "occurred_on": "2026-12-02",
+            "reason": "补录支出",
+        },
+        headers=admin_headers,
+    ).json()
+
+    all_res = client.get("/api/v1/channel-finance", headers=admin_headers).json()
+    assert all_res["balance"]["current_balance_cents"] == 10000
+    by_id = {row["id"]: row for row in all_res["items"]}
+    assert (by_id[e1["id"]]["balance_before_cents"], by_id[e1["id"]]["balance_after_cents"]) == (10000, 15000)
+    assert (by_id[eb["id"]]["balance_before_cents"], by_id[eb["id"]]["balance_after_cents"]) == (15000, 13000)
+    assert (by_id[e2["id"]]["balance_before_cents"], by_id[e2["id"]]["balance_after_cents"]) == (13000, 10000)
+    assert by_id[ev["id"]]["balance_before_cents"] is None
+    assert by_id[ev["id"]]["balance_after_cents"] is None
+
+    # 筛选单类型（仅支出）与分页时仍按全量有效流水回放真实余额
+    exp_res = client.get(
+        "/api/v1/channel-finance",
+        params={"kind": "expense", "status": "live", "page": 1, "page_size": 1},
+        headers=admin_headers,
+    ).json()
+    assert exp_res["items"][0]["id"] == e2["id"]
+    assert exp_res["items"][0]["balance_before_cents"] == 13000
+    assert exp_res["items"][0]["balance_after_cents"] == 10000
+
+    # 修改期初结余后各行同步重算
+    assert (
+        client.put(
+            "/api/v1/channel-finance/config",
+            json={"opening_balance_cents": 20000},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    res2 = client.get("/api/v1/channel-finance", headers=admin_headers).json()
+    assert res2["items"][0]["balance_after_cents"] == 20000

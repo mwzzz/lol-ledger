@@ -631,6 +631,8 @@ export interface ChannelFinanceEntry {
   editable: boolean
   voidable: boolean
   restorable: boolean
+  balance_before_cents?: number | null
+  balance_after_cents?: number | null
   vouchers: ChannelFinanceVoucher[]
 }
 

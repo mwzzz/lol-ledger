@@ -192,7 +192,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="金额" width="136" align="right">
+        <el-table-column label="金额" width="128" align="right">
           <template #default="{ row }">
             <b
               class="mono amount-text"
@@ -209,7 +209,30 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="原因 / 说明" min-width="260">
+        <el-table-column label="余额（变后 / 变前）" width="142" align="right">
+          <template #default="{ row }">
+            <template
+              v-if="
+                !row.voided &&
+                row.balance_after_cents !== null &&
+                row.balance_after_cents !== undefined
+              "
+            >
+              <div
+                class="cell-main mono"
+                :class="{ 'diff-out': row.balance_after_cents < 0 }"
+              >
+                ¥{{ formatCents(row.balance_after_cents) }}
+              </div>
+              <div class="cell-sub mono">
+                前 ¥{{ formatCents(row.balance_before_cents) }}
+              </div>
+            </template>
+            <span v-else class="muted small">—</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="原因 / 说明" min-width="220">
           <template #default="{ row }">
             <div class="cell-main" :class="{ 'muted line-through': row.voided }">
               {{ row.reason || '-' }}
@@ -315,6 +338,20 @@
               "
             >
               {{ row.kind === 'income' ? '+' : '-' }}¥{{ formatCents(row.amount_cents) }}
+            </b>
+          </div>
+
+          <div
+            v-if="
+              !row.voided &&
+              row.balance_after_cents !== null &&
+              row.balance_after_cents !== undefined
+            "
+            class="mc-balance muted small mono"
+          >
+            余额 ¥{{ formatCents(row.balance_before_cents) }} →
+            <b :class="row.balance_after_cents < 0 ? 'diff-out' : 'bal-after'">
+              ¥{{ formatCents(row.balance_after_cents) }}
             </b>
           </div>
 
@@ -843,6 +880,14 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.mc-balance {
+  margin-bottom: 4px;
+}
+
+.bal-after {
+  color: var(--app-text-main);
 }
 
 .mc-reason {
