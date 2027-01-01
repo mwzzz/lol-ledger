@@ -6,29 +6,37 @@
         <div>
           <div class="lh-title">今日幸运抽奖</div>
           <div class="lh-sub">
-            {{ lottery.reset_hint || '每天 00:00 重置' }} · 每日最多抽 1 次（仅计实扣茶水未撤回对局）
+            打几局抽几局（仅计实扣茶水未撤回对局）· {{ lottery.reset_hint || '每天 00:00 重置（不跨天累加）' }}
           </div>
         </div>
-        <el-tag v-if="lottery.has_drawn_today" type="success" size="small" effect="dark">
-          今日已抽
-        </el-tag>
-        <el-tag v-else-if="lottery.pool_exhausted" type="info" size="small" effect="plain">
+        <el-tag v-if="lottery.pool_exhausted" type="info" size="small" effect="plain">
           奖池已空
         </el-tag>
         <el-tag v-else-if="lottery.can_draw" type="warning" size="small" effect="dark">
-          可抽 1 次
+          可抽 {{ lottery.remaining_draws ?? 0 }} 次
+        </el-tag>
+        <el-tag v-else-if="lottery.daily_cap_reached" type="info" size="small" effect="plain">
+          已达今日上限
+        </el-tag>
+        <el-tag v-else-if="(lottery.games_today ?? 0) > 0" type="success" size="small" effect="light">
+          已全部抽完
         </el-tag>
         <el-tag v-else type="info" size="small" effect="plain">
-          还差 {{ lottery.remaining_games ?? 0 }} 局
+          打 1 局解锁
         </el-tag>
       </div>
 
       <div class="lh-progress-row">
         <span class="lh-prog-label">
-          今日有效对局
-          <b class="mono">{{ lottery.games_today ?? 0 }}</b> / {{ lottery.min_games ?? 7 }} 局
+          今日有效对局 <b class="mono">{{ lottery.games_today ?? 0 }}</b> 局
+          · 已抽 <b class="mono">{{ lottery.today_draws_count ?? 0 }}</b> 次
+          <template v-if="lottery.max_draws_per_day">
+            （每日上限 {{ lottery.max_draws_per_day }} 次）
+          </template>
         </span>
-        <span class="lh-prog-pct mono">{{ progressPercent }}%</span>
+        <span class="lh-prog-pct mono">
+          剩余 {{ lottery.remaining_draws ?? 0 }} 次
+        </span>
       </div>
       <el-progress
         :percentage="progressPercent"
@@ -37,13 +45,16 @@
         color="#0f766e"
       />
       <div v-if="lottery.today_draw" class="lh-today-win">
-        今日结果：<b>{{ lottery.today_draw.prize_name }}</b>
+        最近一次：<b>{{ lottery.today_draw.prize_name }}</b>
         <span v-if="lottery.today_draw.prize_type === 'deposit'" class="win-tag">
           +¥{{ formatYuanShort(lottery.today_draw.amount_cents) }} 已入账
         </span>
         <span v-else-if="lottery.today_draw.prize_type === 'custom'" class="win-tag pending">
           {{ lottery.today_draw.status === 'redeemed' ? '已核销' : '待店长核销' }}
         </span>
+      </div>
+      <div v-else class="lh-expire-tip">
+        当日抽奖机会须在重置前使用，过期自动清零不累计
       </div>
     </section>
 
@@ -72,21 +83,25 @@
               <span class="draw-btn-main">抽奖中</span>
               <span class="draw-btn-sub">祝你好运</span>
             </template>
-            <template v-else-if="lottery.has_drawn_today">
-              <span class="draw-btn-main">今日已抽</span>
-              <span class="draw-btn-sub">明日再来</span>
-            </template>
             <template v-else-if="lottery.pool_exhausted">
               <span class="draw-btn-main">已抽完</span>
               <span class="draw-btn-sub">等店长补货</span>
             </template>
             <template v-else-if="lottery.can_draw">
               <span class="draw-btn-main">立即抽奖</span>
-              <span class="draw-btn-sub">点击开启</span>
+              <span class="draw-btn-sub">剩 {{ lottery.remaining_draws ?? 0 }} 次</span>
+            </template>
+            <template v-else-if="lottery.daily_cap_reached">
+              <span class="draw-btn-main">已达上限</span>
+              <span class="draw-btn-sub">明日再来</span>
+            </template>
+            <template v-else-if="(lottery.games_today ?? 0) > 0">
+              <span class="draw-btn-main">已抽完</span>
+              <span class="draw-btn-sub">再打1局再抽</span>
             </template>
             <template v-else>
-              <span class="draw-btn-main">差 {{ lottery.remaining_games ?? 0 }} 局</span>
-              <span class="draw-btn-sub">达标解锁</span>
+              <span class="draw-btn-main">暂无次数</span>
+              <span class="draw-btn-sub">打1局抽1次</span>
             </template>
           </button>
 
@@ -179,7 +194,7 @@
               </el-tag>
             </div>
             <div class="dh-meta muted small">
-              {{ d.lottery_day }} · 当日 {{ d.games_count }} 局 · {{ formatShort(d.created_at) }}
+              {{ d.lottery_day }}<template v-if="d.draw_seq"> · 第 {{ d.draw_seq }} 次</template> · 当日 {{ d.games_count }} 局 · {{ formatShort(d.created_at) }}
               <span v-if="d.redeem_note"> · {{ d.redeem_note }}</span>
             </div>
           </div>
@@ -224,7 +239,14 @@
         <div v-else class="result-desc muted">差一点点就中大奖啦，明天满局数继续来抽！</div>
       </div>
       <template #footer>
-        <el-button type="primary" @click="resultVisible = false">知道了</el-button>
+        <el-button @click="resultVisible = false">关闭</el-button>
+        <el-button
+          v-if="lottery.can_draw"
+          type="primary"
+          @click="drawAgainFromDialog"
+        >
+          再抽 1 次（剩 {{ lottery.remaining_draws ?? 0 }} 次）
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -292,9 +314,10 @@ const gridLayout = computed(() =>
 )
 
 const progressPercent = computed(() => {
-  const target = Math.max(1, Number(props.lottery.min_games ?? 7))
-  const cur = Math.max(0, Number(props.lottery.games_today ?? 0))
-  return Math.min(100, Math.round((cur / target) * 100))
+  const total = Number(props.lottery.total_chances_today ?? props.lottery.games_today ?? 0)
+  const drawn = Number(props.lottery.today_draws_count ?? 0)
+  if (total <= 0) return 0
+  return Math.min(100, Math.round((drawn / total) * 100))
 })
 
 const canClickDraw = computed(() => Boolean(props.lottery.can_draw) && !spinning.value)
@@ -393,6 +416,11 @@ async function onStartDraw() {
   })
 }
 
+function drawAgainFromDialog() {
+  resultVisible.value = false
+  void onStartDraw()
+}
+
 onUnmounted(() => {
   clearSpinTimer()
 })
@@ -469,6 +497,12 @@ onUnmounted(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.lh-expire-tip {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #7c918e;
 }
 
 .win-tag {

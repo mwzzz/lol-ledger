@@ -174,8 +174,23 @@ def test_lottery_eligibility_deposit_expense_and_summary_exclusion(
     p1_headers = _enable_portal_and_login(client, admin_headers, p1["id"])
     p_free_headers = _enable_portal_and_login(client, admin_headers, p_free["id"])
 
-    # 开 6 局实扣茶水对局 + 1 局后来撤回 + 1 局纯清包（不扣茶水）→ 有效局数应仍为 6
-    for i in range(6):
+    # 昨天的实扣茶水对局不跨天累加到今天
+    yesterday_dt = (now_cn() - timedelta(days=1)).isoformat(timespec="seconds")
+    create_session(
+        client,
+        staff_headers,
+        [p1["id"]],
+        tea_fee_cents=300,
+        played_at=yesterday_dt,
+    )
+    st0 = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
+    assert st0["games_today"] == 0
+    assert st0["remaining_draws"] == 0
+    assert st0["can_draw"] is False
+    assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
+
+    # 开 2 局实扣茶水对局 + 1 局后来撤回 + 1 局纯清包（不扣茶水）→ 当日有效局数应仍为 2
+    for i in range(2):
         create_session(
             client,
             staff_headers,
@@ -222,58 +237,93 @@ def test_lottery_eligibility_deposit_expense_and_summary_exclusion(
     )
     assert settle_res.status_code == 201
 
-    # 校验：6 局不够抽
-    st6 = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
-    assert st6["games_today"] == 6
-    assert st6["remaining_games"] == 1
-    assert st6["can_draw"] is False
-    assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
-
-    # 第 7 局（实扣茶水）→ 解锁抽奖；同时 p_free 仍为 0 局
-    create_session(
-        client,
-        staff_headers,
-        [p1["id"], p_free["id"]],
-        tea_fee_cents=300,
-        played_at=_today_slot_time(30),
-    )
-    st7 = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
-    assert st7["games_today"] == 7
-    assert st7["can_draw"] is True
+    # 校验：2 局实扣茶水 → 可抽 2 次；免茶水玩家仍为 0 次
+    st2 = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
+    assert st2["games_today"] == 2
+    assert st2["today_draws_count"] == 0
+    assert st2["remaining_draws"] == 2
+    assert st2["can_draw"] is True
     assert client.get("/api/v1/player-portal/me/lottery", headers=p_free_headers).json()["games_today"] == 0
 
     before_me = client.get("/api/v1/player-portal/me", headers=p1_headers).json()
     before_dep = before_me["deposit_cents"]
     before_bonus = before_me["bonus_cents"]
 
-    draw_res = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers)
-    assert draw_res.status_code == 200
-    body = draw_res.json()
-    assert body["draw"]["prize_name"] == "幸运押金红包"
-    assert body["draw"]["amount_cents"] == 1800
-    assert body["draw"]["status"] == "fulfilled"
-    # 现金押金精确 +1800，赠金不动（未触发充值活动）
-    assert body["deposit_cents"] == before_dep + 1800
+    # 连抽第 1 次与第 2 次（均成功，draw_seq 为 1 / 2）
+    draw1 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers)
+    assert draw1.status_code == 200
+    b1 = draw1.json()
+    assert b1["draw"]["draw_seq"] == 1
+    assert b1["draw"]["prize_name"] == "幸运押金红包"
+    assert b1["draw"]["amount_cents"] == 1800
+    assert b1["draw"]["status"] == "fulfilled"
+    assert b1["status"]["remaining_draws"] == 1
+    assert b1["status"]["can_draw"] is True
+
+    draw2 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers)
+    assert draw2.status_code == 200
+    body = draw2.json()
+    assert body["draw"]["draw_seq"] == 2
+    # 现金押金精确 +3600（两次），赠金不动（未触发充值活动）
+    assert body["deposit_cents"] == before_dep + 3600
     assert body["bonus_cents"] == before_bonus
+    assert body["status"]["today_draws_count"] == 2
+    assert body["status"]["remaining_draws"] == 0
     assert body["status"]["has_drawn_today"] is True
     assert body["status"]["can_draw"] is False
     assert body["status"]["recent_winners"][0]["game_id"] == "抽奖肝帝"
     assert "player_id" not in body["status"]["recent_winners"][0]
 
-    # 当日重复抽被拒绝
+    # 第 3 次超过今日局数，被拒绝
     assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
 
-    # 自动记一笔频道支出 ¥18
-    cf = client.get("/api/v1/channel-finance", headers=admin_headers).json()
-    assert any(
-        e["kind"] == "expense"
-        and e["amount_cents"] == 1800
-        and "幸运抽奖" in e["reason"]
-        for e in cf["items"]
+    # 设置每日上限 2，再打第 3 局 → 受上限拦住
+    assert (
+        client.put(
+            "/api/v1/lottery/config",
+            json={"max_draws_per_day": 2},
+            headers=admin_headers,
+        ).status_code
+        == 200
     )
+    create_session(
+        client,
+        staff_headers,
+        [p1["id"]],
+        tea_fee_cents=300,
+        played_at=_today_slot_time(30),
+    )
+    st_cap = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
+    assert st_cap["games_today"] == 3
+    assert st_cap["total_chances_today"] == 2
+    assert st_cap["daily_cap_reached"] is True
+    assert st_cap["can_draw"] is False
+    assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
+
+    # 把上限改回 null（不限）→ 解锁第 3 次抽奖
+    assert (
+        client.put(
+            "/api/v1/lottery/config",
+            json={"max_draws_per_day": None},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+    draw3 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers)
+    assert draw3.status_code == 200
+    assert draw3.json()["draw"]["draw_seq"] == 3
+
+    # 自动记 3 笔频道支出 ¥18
+    cf = client.get("/api/v1/channel-finance", headers=admin_headers).json()
+    lottery_expenses = [
+        e
+        for e in cf["items"]
+        if e["kind"] == "expense" and e["amount_cents"] == 1800 and "幸运抽奖" in e["reason"]
+    ]
+    assert len(lottery_expenses) == 3
 
     # 看板操作人汇总应排除抽奖押金（add_deposit_cents 仍为 0）
-    today_day = st7["lottery_day"]
+    today_day = st2["lottery_day"]
     summ = client.get(
         "/api/v1/summary/operators",
         params={"date_from": today_day, "date_to": today_day},

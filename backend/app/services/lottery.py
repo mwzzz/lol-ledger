@@ -141,6 +141,7 @@ def _serialize_config(
         return {
             "enabled": False,
             "min_games": 7,
+            "max_draws_per_day": None,
             "reset_hour": 0,
             "reward_operator_id": int(default_op.id) if default_op else None,
             "reward_operator": user_brief(default_op),
@@ -158,6 +159,9 @@ def _serialize_config(
     return {
         "enabled": bool(config.enabled),
         "min_games": int(config.min_games),
+        "max_draws_per_day": int(config.max_draws_per_day)
+        if config.max_draws_per_day is not None
+        else None,
         "reset_hour": int(config.reset_hour),
         "reward_operator_id": int(config.reward_operator_id)
         if config.reward_operator_id
@@ -342,6 +346,7 @@ def _serialize_draw_row(
     data: dict = {
         "id": int(row.id),
         "lottery_day": row.lottery_day,
+        "draw_seq": int(row.draw_seq or 1),
         "games_count": int(row.games_count),
         "slot_index": int(row.slot_index),
         "prize_name": row.prize_name,
@@ -426,6 +431,8 @@ def update_config(
     *,
     enabled: bool | None = None,
     min_games: int | None = None,
+    max_draws_per_day: int | None = None,
+    update_max_draws_per_day: bool = False,
     reset_hour: int | None = None,
     reward_operator_id: int | None = None,
     update_reward_operator: bool = False,
@@ -445,6 +452,7 @@ def update_config(
             merchant_id=merchant_id,
             enabled=False,
             min_games=7,
+            max_draws_per_day=None,
             reset_hour=0,
             reward_operator_id=int(default_op.id) if default_op else actor.id,
             show_probability=True,
@@ -472,7 +480,16 @@ def update_config(
         if mg < 1 or mg > 50:
             raise AppError("每日对局门槛需在 1 ~ 50 局之间")
         config.min_games = mg
-        changes.append(f"门槛 {mg} 局")
+    if update_max_draws_per_day:
+        if max_draws_per_day is None:
+            config.max_draws_per_day = None
+            changes.append("每日抽奖上限：不限")
+        else:
+            cap = int(max_draws_per_day)
+            if cap < 1 or cap > 200:
+                raise AppError("每日抽奖次数上限需在 1 ~ 200 之间或留空（不限）")
+            config.max_draws_per_day = cap
+            changes.append(f"每日抽奖上限：{cap} 次")
     if reset_hour is not None:
         rh = int(reset_hour)
         if rh < 0 or rh > 23:
@@ -685,12 +702,13 @@ def list_overview(session: Session, merchant_id: int) -> dict:
         session, merchant_id, today_day, for_player=False
     )
 
-    today_draws, today_wins = session.execute(
+    today_draws, today_wins, today_players = session.execute(
         select(
             func.count(LotteryDraw.id),
             func.coalesce(
                 func.sum(case((LotteryDraw.prize_type != "empty", 1), else_=0)), 0
             ),
+            func.count(func.distinct(LotteryDraw.player_id)),
         ).where(
             LotteryDraw.merchant_id == merchant_id,
             LotteryDraw.lottery_day == today_day,
@@ -725,6 +743,7 @@ def list_overview(session: Session, merchant_id: int) -> dict:
         "stats": {
             "today_draws": int(today_draws or 0),
             "today_wins": int(today_wins or 0),
+            "today_players": int(today_players or 0),
             "total_draws": int(total_draws or 0),
             "pending_count": int(pending_count or 0),
             "total_deposit_cents": int(total_deposit_cents or 0),
@@ -921,7 +940,9 @@ def get_player_status(
         return {"enabled": False}
 
     reset_hour = int(config.reset_hour)
-    min_games = int(config.min_games)
+    max_draws_per_day = (
+        int(config.max_draws_per_day) if config.max_draws_per_day is not None else None
+    )
     show_prob = bool(config.show_probability)
     show_winners = bool(config.show_winners)
     today_day = lottery_day_for_dt(now_cn(), reset_hour)
@@ -929,12 +950,25 @@ def get_player_status(
     games_today = count_qualifying_games(
         session, merchant_id, int(player.id), today_day, reset_hour
     )
+    today_draws_count = int(
+        session.scalar(
+            select(func.count(LotteryDraw.id)).where(
+                LotteryDraw.merchant_id == merchant_id,
+                LotteryDraw.player_id == int(player.id),
+                LotteryDraw.lottery_day == today_day,
+            )
+        )
+        or 0
+    )
     today_draw_row = session.scalar(
-        select(LotteryDraw).where(
+        select(LotteryDraw)
+        .where(
             LotteryDraw.merchant_id == merchant_id,
             LotteryDraw.player_id == int(player.id),
             LotteryDraw.lottery_day == today_day,
         )
+        .order_by(desc(LotteryDraw.id))
+        .limit(1)
     )
     slots, _, _, pool_exhausted = _build_slots(
         session,
@@ -952,22 +986,36 @@ def get_player_status(
                 LotteryDraw.player_id == int(player.id),
             )
             .order_by(desc(LotteryDraw.id))
-            .limit(20)
+            .limit(50)
         )
     )
-    has_drawn_today = today_draw_row is not None
-    can_draw = (not has_drawn_today) and games_today >= min_games and (not pool_exhausted)
+    total_chances_today = (
+        games_today
+        if max_draws_per_day is None
+        else min(games_today, max_draws_per_day)
+    )
+    remaining_draws = max(0, total_chances_today - today_draws_count)
+    daily_cap_reached = (
+        max_draws_per_day is not None and today_draws_count >= max_draws_per_day
+    )
+    has_drawn_today = today_draws_count > 0
+    can_draw = remaining_draws > 0 and (not pool_exhausted)
 
     return {
         "enabled": True,
-        "min_games": min_games,
+        "min_games": 1,
+        "max_draws_per_day": max_draws_per_day,
         "reset_hour": reset_hour,
-        "reset_hint": f"每天 {reset_hour:02d}:00 重置",
+        "reset_hint": f"每天 {reset_hour:02d}:00 重置（不跨天累加）",
         "lottery_day": today_day,
         "show_probability": show_prob,
         "show_winners": show_winners,
         "games_today": games_today,
-        "remaining_games": max(0, min_games - games_today),
+        "today_draws_count": today_draws_count,
+        "total_chances_today": total_chances_today,
+        "remaining_draws": remaining_draws,
+        "daily_cap_reached": daily_cap_reached,
+        "remaining_games": 0 if games_today > 0 else 1,
         "has_drawn_today": has_drawn_today,
         "pool_exhausted": pool_exhausted,
         "can_draw": can_draw,
@@ -1057,26 +1105,41 @@ def perform_draw(
         raise ForbiddenError("当前账号暂不可参与抽奖")
 
     reset_hour = int(config.reset_hour)
-    min_games = int(config.min_games)
-    today_day = lottery_day_for_dt(now_cn(), reset_hour)
-
-    already = session.scalar(
-        select(LotteryDraw.id).where(
-            LotteryDraw.merchant_id == merchant_id,
-            LotteryDraw.player_id == int(player.id),
-            LotteryDraw.lottery_day == today_day,
-        )
+    max_draws_per_day = (
+        int(config.max_draws_per_day) if config.max_draws_per_day is not None else None
     )
-    if already is not None:
-        raise AppError("今日已抽过奖，明天再来吧")
+    today_day = lottery_day_for_dt(now_cn(), reset_hour)
 
     games_today = count_qualifying_games(
         session, merchant_id, int(player.id), today_day, reset_hour
     )
-    if games_today < min_games:
-        raise AppError(
-            f"今日已打 {games_today} 局，满 {min_games} 局即可抽奖（仅计实扣茶水未撤回对局）"
+    if games_today <= 0:
+        raise AppError("今日暂无有效对局，打 1 局即可抽 1 次（仅计实扣茶水未撤回对局）")
+
+    drawn_today = int(
+        session.scalar(
+            select(func.count(LotteryDraw.id)).where(
+                LotteryDraw.merchant_id == merchant_id,
+                LotteryDraw.player_id == int(player.id),
+                LotteryDraw.lottery_day == today_day,
+            )
         )
+        or 0
+    )
+    if max_draws_per_day is not None and drawn_today >= max_draws_per_day:
+        raise AppError(f"今日抽奖已达上限（{max_draws_per_day} 次），明天再来吧")
+
+    total_chances_today = (
+        games_today
+        if max_draws_per_day is None
+        else min(games_today, max_draws_per_day)
+    )
+    if drawn_today >= total_chances_today:
+        raise AppError(
+            f"今日 {games_today} 局的抽奖次数已用完（已抽 {drawn_today} 次），再打 1 局即可再抽"
+        )
+
+    next_seq = drawn_today + 1
 
     _, ordered_rows, daily_used_by_prize, pool_exhausted = _build_slots(
         session, merchant_id, today_day, for_player=True, show_probability=False
@@ -1112,6 +1175,7 @@ def perform_draw(
         merchant_id=merchant_id,
         player_id=int(player.id),
         lottery_day=today_day,
+        draw_seq=next_seq,
         games_count=games_today,
         prize_id=int(winner.id),
         slot_index=int(winner.slot_index),
@@ -1127,7 +1191,7 @@ def perform_draw(
     try:
         session.flush()
     except IntegrityError as exc:
-        raise AppError("今日已抽过奖，明天再来吧") from exc
+        raise AppError("手慢了一步，请刷新剩余抽奖次数后再试") from exc
 
     if winner.prize_type == "deposit" and reward_actor is not None:
         yuan_text = _format_yuan(amount_cents)
@@ -1163,7 +1227,7 @@ def perform_draw(
             target_id=int(player.id),
             detail=(
                 f"幸运抽奖自动发奖：{player.game_id} 抽中 {winner.name}"
-                f"（¥{yuan_text}，当日 {games_today} 局），已加押金并记频道支出"
+                f"（¥{yuan_text}，当日第 {next_seq} 次 / 共 {games_today} 局），已加押金并记频道支出"
             ),
             ip=ip,
         )

@@ -687,6 +687,7 @@ class LotteryConfig(Base):
     )
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     min_games: Mapped[int] = mapped_column(Integer, default=7)
+    max_draws_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reset_hour: Mapped[int] = mapped_column(Integer, default=0)
     reward_operator_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
@@ -727,6 +728,7 @@ class LotteryDraw(Base):
     merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
     player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
     lottery_day: Mapped[str] = mapped_column(String(16))
+    draw_seq: Mapped[int] = mapped_column(Integer, default=1)
     games_count: Mapped[int] = mapped_column(Integer, default=0)
     prize_id: Mapped[int | None] = mapped_column(
         ForeignKey("lottery_prizes.id"), nullable=True

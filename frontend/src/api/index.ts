@@ -766,6 +766,7 @@ export const lotteryApi = {
   updateConfig: (payload: {
     enabled?: boolean
     min_games?: number
+    max_draws_per_day?: number | null
     reset_hour?: number
     reward_operator_id?: number | null
     show_probability?: boolean

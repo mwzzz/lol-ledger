@@ -1173,6 +1173,7 @@ export type LotteryDrawStatus = 'fulfilled' | 'pending' | 'redeemed'
 export interface LotteryConfig {
   enabled: boolean
   min_games: number
+  max_draws_per_day: number | null
   reset_hour: number
   reward_operator_id: number | null
   reward_operator: UserBrief | null
@@ -1208,6 +1209,7 @@ export interface LotteryDrawRow {
   player_id?: number
   game_id?: string
   lottery_day: string
+  draw_seq?: number
   games_count: number
   prize_id?: number | null
   slot_index: number
@@ -1234,6 +1236,7 @@ export interface LotteryOverviewPayload {
   stats: {
     today_draws: number
     today_wins: number
+    today_players: number
     total_draws: number
     pending_count: number
     total_deposit_cents: number
@@ -1265,12 +1268,17 @@ export interface PlayerLotteryWinner {
 export interface PlayerLotteryStatus {
   enabled: boolean
   min_games?: number
+  max_draws_per_day?: number | null
   reset_hour?: number
   reset_hint?: string
   lottery_day?: string
   show_probability?: boolean
   show_winners?: boolean
   games_today?: number
+  today_draws_count?: number
+  total_chances_today?: number
+  remaining_draws?: number
+  daily_cap_reached?: boolean
   remaining_games?: number
   has_drawn_today?: boolean
   pool_exhausted?: boolean

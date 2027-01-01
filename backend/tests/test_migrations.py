@@ -345,6 +345,20 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
             for t in ("lottery_configs", "lottery_prizes", "lottery_draws")
         ):
             continue
+        if version < 47 and "ix_lottery_draws_merchant_player_day" in statement:
+            continue
+        if version < 47 and "CREATE TABLE IF NOT EXISTS lottery_configs" in statement:
+            statement = re.sub(
+                r"^\s*max_draws_per_day[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+        if version < 47 and "CREATE TABLE IF NOT EXISTS lottery_draws" in statement:
+            statement = re.sub(
+                r"^\s*draw_seq[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
+            statement = statement.replace(
+                "UNIQUE (merchant_id, player_id, lottery_day, draw_seq)",
+                "UNIQUE (merchant_id, player_id, lottery_day)",
+            )
         if version < 43 and "checkin_manual_days" in statement:
             continue
         if version < 42 and "honor_reactions" in statement:
@@ -2744,6 +2758,91 @@ def test_v45_to_v46_migration(tmp_path) -> None:
         assert len(list((tmp_path / "backups").glob("pre-v46-*.db"))) == 1
         dbmod.ensure_schema()
         assert len(list((tmp_path / "backups").glob("pre-v46-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
+def test_v46_to_v47_migration(tmp_path) -> None:
+    """v46 → v47：lottery_configs 新增 max_draws_per_day，lottery_draws 重建新增 draw_seq 并保留历史行与 ID。"""
+    path = tmp_path / "v46.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(46)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, login_code, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, 'jg', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'admin', 'h', '店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, '旧玩家', 0, 1, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO lottery_configs (merchant_id, enabled, min_games, reset_hour, show_probability, show_winners, updated_at)"
+            " VALUES (1, 1, 7, 0, 1, 1, ?)",
+            (STAMP,),
+        )
+        conn.execute(
+            "INSERT INTO lottery_prizes (id, merchant_id, slot_index, name, prize_type, amount_cents, weight, enabled, stock_used, updated_at)"
+            " VALUES (10, 1, 0, '谢谢参与', 'empty', 0, 10, 1, 0, ?)",
+            (STAMP,),
+        )
+        conn.execute(
+            "INSERT INTO lottery_draws (id, merchant_id, player_id, lottery_day, games_count, prize_id, slot_index,"
+            " prize_name, prize_type, amount_cents, cost_cents, status, created_at)"
+            " VALUES (99, 1, 1, '2026-12-31', 7, 10, 0, '谢谢参与', 'empty', 0, 0, 'fulfilled', ?)",
+            (STAMP,),
+        )
+        conn.execute("PRAGMA user_version = 46")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            cfg_cols = {row[1] for row in conn.execute("PRAGMA table_info(lottery_configs)").fetchall()}
+            assert "max_draws_per_day" in cfg_cols
+            row = conn.execute(
+                "SELECT id, draw_seq, prize_name FROM lottery_draws WHERE id = 99"
+            ).fetchone()
+            assert row == (99, 1, "谢谢参与")
+            # 同一天允许 draw_seq=2
+            conn.execute(
+                "INSERT INTO lottery_draws (merchant_id, player_id, lottery_day, draw_seq, games_count, prize_id, slot_index,"
+                " prize_name, prize_type, amount_cents, cost_cents, status, created_at)"
+                " VALUES (1, 1, '2026-12-31', 2, 8, 10, 0, '谢谢参与', 'empty', 0, 0, 'fulfilled', ?)",
+                (STAMP,),
+            )
+            # 同一天重复 draw_seq=2 必须报 UNIQUE 错误
+            import pytest
+
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO lottery_draws (merchant_id, player_id, lottery_day, draw_seq, games_count, prize_id, slot_index,"
+                    " prize_name, prize_type, amount_cents, cost_cents, status, created_at)"
+                    " VALUES (1, 1, '2026-12-31', 2, 8, 10, 0, '谢谢参与', 'empty', 0, 0, 'fulfilled', ?)",
+                    (STAMP,),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v47-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v47-*.db"))) == 1
     finally:
         dbmod.dispose()
 

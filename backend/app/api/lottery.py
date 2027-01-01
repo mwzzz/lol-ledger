@@ -40,6 +40,8 @@ def update_lottery_config(
         actor,
         enabled=payload.enabled if "enabled" in fields else None,
         min_games=payload.min_games if "min_games" in fields else None,
+        max_draws_per_day=payload.max_draws_per_day,
+        update_max_draws_per_day="max_draws_per_day" in fields,
         reset_hour=payload.reset_hour if "reset_hour" in fields else None,
         reward_operator_id=payload.reward_operator_id,
         update_reward_operator="reward_operator_id" in fields,

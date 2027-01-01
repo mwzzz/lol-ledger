@@ -4,7 +4,7 @@
       <el-button link @click="router.push({ name: 'tools' })">← 返回小工具</el-button>
       <span class="page-title">幸运抽奖</span>
       <span class="page-sub">
-        玩家端九宫格抽奖：满局数解锁，仅计实扣茶水未撤回对局；现金自动入账并记频道支出，实物待核销，不含赠金
+        玩家端九宫格抽奖：打几局抽几局（当日有效不跨天，仅计实扣茶水未撤回对局）；现金自动入账并记频道支出，实物待核销，不含赠金
       </span>
       <div class="spacer"></div>
       <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>
@@ -28,9 +28,11 @@
             {{ config.enabled ? '进行中' : '未开启' }}
           </el-tag>
         </div>
-        <b class="kpi-val">满 {{ config.min_games }} 局抽 1 次</b>
+        <b class="kpi-val">
+          打 1 局抽 1 次
+        </b>
         <small class="kpi-sub">
-          每日 {{ String(config.reset_hour).padStart(2, '0') }}:00 重置 · 经办：{{
+          {{ config.max_draws_per_day ? `每日上限 ${config.max_draws_per_day} 次` : '不限每日上限' }} · {{ String(config.reset_hour).padStart(2, '0') }}:00 重置不累计 · 经办：{{
             config.reward_operator?.display_name || '未设置'
           }}
         </small>
@@ -38,8 +40,10 @@
 
       <div class="kpi-card">
         <span class="kpi-label">今日抽奖（{{ todayDay }}）</span>
-        <b class="kpi-val mono">{{ stats.today_draws }} 人次</b>
-        <small class="kpi-sub">今日中奖 {{ stats.today_wins }} 人次（不含谢谢参与）</small>
+        <b class="kpi-val mono">{{ stats.today_draws }} 次</b>
+        <small class="kpi-sub">
+          参与 {{ stats.today_players ?? 0 }} 人 · 中奖 {{ stats.today_wins }} 次（不含谢谢参与）
+        </small>
       </div>
 
       <div class="kpi-card">
@@ -295,9 +299,9 @@
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="当日局数" width="84" align="center">
+            <el-table-column label="次序 / 局数" width="118" align="center">
               <template #default="{ row }">
-                <span class="mono">{{ row.games_count }} 局</span>
+                <span class="mono">第{{ row.draw_seq ?? 1 }}次 · {{ row.games_count }}局</span>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="96" align="center">
@@ -365,9 +369,14 @@
           <el-switch v-model="configForm.enabled" />
           <span class="muted small ml8">关闭后玩家端自动隐藏「抽奖」入口</span>
         </el-form-item>
-        <el-form-item label="每日对局门槛">
-          <el-input-number v-model="configForm.min_games" :min="1" :max="50" />
-          <span class="muted small ml8">局（默认 7，即打超过 6 把）</span>
+        <el-form-item label="每日次数上限">
+          <el-input
+            v-model="configForm.maxDrawsText"
+            clearable
+            style="width: 140px"
+            placeholder="留空=不限"
+          />
+          <span class="muted small ml8">次（打几局抽几局，当日有效不跨天累计）</span>
         </el-form-item>
         <el-form-item label="重置时间点">
           <el-select v-model="configForm.reset_hour" style="width: 140px">
@@ -480,6 +489,7 @@ const operators = ref<UserBrief[]>([])
 const config = ref<LotteryConfig>({
   enabled: false,
   min_games: 7,
+  max_draws_per_day: null,
   reset_hour: 0,
   reward_operator_id: null,
   reward_operator: null,
@@ -489,6 +499,7 @@ const config = ref<LotteryConfig>({
 const stats = ref({
   today_draws: 0,
   today_wins: 0,
+  today_players: 0,
   total_draws: 0,
   pending_count: 0,
   total_deposit_cents: 0,
@@ -503,7 +514,7 @@ const configVisible = ref(false)
 const savingConfig = ref(false)
 const configForm = reactive({
   enabled: false,
-  min_games: 7,
+  maxDrawsText: '',
   reset_hour: 0,
   reward_operator_id: null as number | null,
   show_probability: true,
@@ -684,7 +695,10 @@ async function savePrizes() {
 
 function openConfig() {
   configForm.enabled = config.value.enabled
-  configForm.min_games = config.value.min_games
+  configForm.maxDrawsText =
+    config.value.max_draws_per_day !== null && config.value.max_draws_per_day !== undefined
+      ? String(config.value.max_draws_per_day)
+      : ''
   configForm.reset_hour = config.value.reset_hour
   configForm.reward_operator_id = config.value.reward_operator_id
   configForm.show_probability = config.value.show_probability
@@ -693,11 +707,21 @@ function openConfig() {
 }
 
 async function saveConfig() {
+  let maxDrawsPerDay: number | null = null
+  const rawMax = configForm.maxDrawsText.trim()
+  if (rawMax) {
+    if (!/^\d+$/.test(rawMax) || Number(rawMax) < 1 || Number(rawMax) > 200) {
+      ElMessage.warning('每日次数上限需为 1 ~ 200 的整数，或留空表示不限')
+      return
+    }
+    maxDrawsPerDay = Number(rawMax)
+  }
+
   savingConfig.value = true
   try {
     config.value = await lotteryApi.updateConfig({
       enabled: configForm.enabled,
-      min_games: configForm.min_games,
+      max_draws_per_day: maxDrawsPerDay,
       reset_hour: configForm.reset_hour,
       reward_operator_id: configForm.reward_operator_id,
       show_probability: configForm.show_probability,

@@ -144,31 +144,37 @@
           <div class="hh-body">
             <div class="hh-top">
               <span class="panel-title">幸运九宫格抽奖</span>
-              <el-tag v-if="myLottery.has_drawn_today" type="success" size="small" effect="light">
-                今日已抽
-              </el-tag>
-              <el-tag v-else-if="myLottery.can_draw" type="warning" size="small" effect="dark">
-                可抽 1 次
-              </el-tag>
-              <el-tag v-else-if="myLottery.pool_exhausted" type="info" size="small" effect="plain">
+              <el-tag v-if="myLottery.pool_exhausted" type="info" size="small" effect="plain">
                 奖池已空
               </el-tag>
+              <el-tag v-else-if="myLottery.can_draw" type="warning" size="small" effect="dark">
+                可抽 {{ myLottery.remaining_draws ?? 0 }} 次
+              </el-tag>
+              <el-tag v-else-if="myLottery.daily_cap_reached" type="info" size="small" effect="plain">
+                已达上限
+              </el-tag>
+              <el-tag v-else-if="(myLottery.games_today ?? 0) > 0" type="success" size="small" effect="light">
+                已抽 {{ myLottery.today_draws_count ?? 0 }} / {{ myLottery.games_today ?? 0 }}
+              </el-tag>
               <el-tag v-else type="info" size="small" effect="plain">
-                {{ myLottery.games_today ?? 0 }} / {{ myLottery.min_games ?? 7 }} 局
+                打 1 局抽 1 次
               </el-tag>
             </div>
             <div class="checkin-tip">
-              <template v-if="myLottery.has_drawn_today && myLottery.today_draw">
-                今日已抽中 <b>{{ myLottery.today_draw.prize_name }}</b>，{{ myLottery.reset_hint || '每天 00:00 重置' }}
-              </template>
-              <template v-else-if="myLottery.can_draw">
-                今日有效对局已达标！点击立即抽 1 次幸运大奖
-              </template>
-              <template v-else-if="myLottery.pool_exhausted">
+              <template v-if="myLottery.pool_exhausted">
                 今日奖池已全部抽完，等待店长补货后开放
               </template>
+              <template v-else-if="myLottery.can_draw">
+                今日已打 <b>{{ myLottery.games_today ?? 0 }}</b> 局，还有 <b>{{ myLottery.remaining_draws ?? 0 }}</b> 次机会，当日有效不累计
+              </template>
+              <template v-else-if="myLottery.daily_cap_reached">
+                今日已达抽奖上限（{{ myLottery.max_draws_per_day }} 次），{{ myLottery.reset_hint || '明天再来' }}
+              </template>
+              <template v-else-if="(myLottery.games_today ?? 0) > 0">
+                今日 {{ myLottery.games_today }} 局次数已用完，再打 1 局即可再抽 1 次
+              </template>
               <template v-else>
-                再打 <b>{{ myLottery.remaining_games ?? 0 }}</b> 局（实扣茶水）即可解锁今日抽奖
+                每打 <b>1</b> 局（实扣茶水）即得 <b>1</b> 次抽奖机会，当日有效不跨天累计
               </template>
             </div>
           </div>

@@ -175,7 +175,7 @@ const DEFAULT_TOOLS: ToolDef[] = [
     id: 'lottery',
     routeName: 'lottery',
     title: '幸运抽奖',
-    desc: '玩家端九宫格抽奖，满局数解锁、自定义 8 格奖池权重与库存，现金自动入账记支出。',
+    desc: '玩家端九宫格抽奖，打几局抽几局（当日有效不累计），现金自动入账记支出。',
     iconClass: 'lottery',
     iconComp: Present,
   },

@@ -439,6 +439,7 @@ class ToolsOrderIn(BaseModel):
 class LotteryConfigUpdateIn(BaseModel):
     enabled: bool | None = None
     min_games: int | None = Field(default=None, ge=1, le=50)
+    max_draws_per_day: int | None = Field(default=None, ge=1, le=200)
     reset_hour: int | None = Field(default=None, ge=0, le=23)
     reward_operator_id: int | None = None
     show_probability: bool | None = None
