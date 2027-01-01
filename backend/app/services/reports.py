@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Player
@@ -14,24 +14,42 @@ from app.services.summary import operator_summary
 
 def overview(session: Session, merchant_id: int, *, is_admin: bool = True) -> dict:
     low, high = thresholds(session, merchant_id)
-    total_deposit = int(
-        session.scalar(
-            select(func.coalesce(func.sum(Player.deposit_cents), 0)).where(
-                Player.merchant_id == merchant_id,
-                Player.deleted_at.is_(None),
-            )
+    (
+        total_deposit,
+        positive_deposit,
+        negative_deposit,
+        negative_count,
+        total_bonus,
+    ) = session.execute(
+        select(
+            func.coalesce(func.sum(Player.deposit_cents), 0),
+            func.coalesce(
+                func.sum(
+                    case((Player.deposit_cents > 0, Player.deposit_cents), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case((Player.deposit_cents < 0, Player.deposit_cents), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Player.deposit_cents < 0, 1), else_=0)),
+                0,
+            ),
+            func.coalesce(func.sum(Player.bonus_cents), 0),
+        ).where(
+            Player.merchant_id == merchant_id,
+            Player.deleted_at.is_(None),
         )
-        or 0
-    )
-    total_bonus = int(
-        session.scalar(
-            select(func.coalesce(func.sum(Player.bonus_cents), 0)).where(
-                Player.merchant_id == merchant_id,
-                Player.deleted_at.is_(None),
-            )
-        )
-        or 0
-    )
+    ).one()
+    total_deposit = int(total_deposit or 0)
+    positive_deposit = int(positive_deposit or 0)
+    negative_deposit = int(negative_deposit or 0)
+    negative_count = int(negative_count or 0)
+    total_bonus = int(total_bonus or 0)
     player_count = int(
         session.scalar(
             select(func.count())
@@ -66,6 +84,9 @@ def overview(session: Session, merchant_id: int, *, is_admin: bool = True) -> di
     data: dict = {
         "date": today["date_from"],
         "total_deposit_cents": total_deposit,
+        "positive_deposit_cents": positive_deposit,
+        "negative_deposit_cents": negative_deposit,
+        "negative_player_count": negative_count,
         "total_bonus_cents": total_bonus,
         "player_count": player_count,
         "low_deposit_count": low_count,

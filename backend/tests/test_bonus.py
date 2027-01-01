@@ -383,8 +383,32 @@ def test_total_balance_controls_level_sort_and_overview(client, admin_headers) -
 
     overview = client.get("/api/v1/overview", headers=admin_headers).json()
     assert overview["total_deposit_cents"] == 4100
+    assert overview["positive_deposit_cents"] == 4100
+    assert overview["negative_deposit_cents"] == 0
+    assert overview["negative_player_count"] == 0
     assert overview["total_bonus_cents"] == 2000
     assert overview["low_deposit_count"] == 2
+
+
+def test_overview_splits_positive_and_negative_deposits(client, admin_headers, staff_headers) -> None:
+    p_pos = new_player(client, admin_headers, "正余额玩家")
+    p_neg = new_player(client, admin_headers, "欠费有赠金")
+    add_money(client, admin_headers, p_pos["id"], 10000)
+    # 先扣茶水成现金负数 -300，再加赠金 500：赠金独立统计，现金欠款仍为 -300
+    sess = client.post(
+        "/api/v1/sessions",
+        json={"player_ids": [p_neg["id"]], "tea_fee_cents": 300},
+        headers=staff_headers,
+    )
+    assert sess.status_code == 201
+    add_bonus(client, admin_headers, p_neg["id"], 500, "测试赠金")
+
+    ov = client.get("/api/v1/overview", headers=admin_headers).json()
+    assert ov["positive_deposit_cents"] == 10000
+    assert ov["negative_deposit_cents"] == -300
+    assert ov["negative_player_count"] == 1
+    assert ov["total_deposit_cents"] == 9700
+    assert ov["total_bonus_cents"] == 500
 
 
 def test_void_bonus_reverts_only_gift(client, admin_headers) -> None:

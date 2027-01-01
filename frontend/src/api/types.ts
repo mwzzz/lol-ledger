@@ -481,6 +481,9 @@ export interface OperatorCashSummary {
 export interface OverviewPayload {
   date: string
   total_deposit_cents: number
+  positive_deposit_cents?: number
+  negative_deposit_cents?: number
+  negative_player_count?: number
   total_bonus_cents: number
   player_count: number
   low_deposit_count: number

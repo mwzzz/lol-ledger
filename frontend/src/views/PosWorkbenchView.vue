@@ -18,7 +18,19 @@
           <div class="wb-metrics">
             <span>玩家 <b>{{ total }}</b></span>
             <span class="sep">·</span>
-            <span>在库押金 <b>¥{{ formatCents(totalDeposit) }}</b></span>
+            <span>净押金 <b>¥{{ formatCents(totalDeposit) }}</b></span>
+            <span class="metric-breakdown">
+              （正余额 <b class="pos-val">¥{{ formatCents(positiveDeposit) }}</b>
+              <span class="sep">/</span>
+              <button
+                type="button"
+                class="neg-link"
+                title="点击筛选所有欠费玩家"
+                @click="selectLevel('negative')"
+              >
+                欠费 <b>¥{{ formatCents(negativeDeposit) }}</b> · {{ negativeCount }}人
+              </button>）
+            </span>
             <template v-if="totalBonus > 0">
               <span class="sep">·</span>
               <span>赠金 <b class="bonus-val">¥{{ formatCents(totalBonus) }}</b></span>
@@ -533,6 +545,9 @@ const groupsDialogVisible = ref(false)
 const loading = ref(false)
 
 const totalDeposit = ref(0)
+const positiveDeposit = ref(0)
+const negativeDeposit = ref(0)
+const negativeCount = ref(0)
 const totalBonus = ref(0)
 const lowCents = ref(3000)
 const highCents = ref(6000)
@@ -656,6 +671,9 @@ async function loadSummary() {
   try {
     const data = await overviewApi.get()
     totalDeposit.value = data.total_deposit_cents
+    positiveDeposit.value = data.positive_deposit_cents ?? Math.max(0, data.total_deposit_cents)
+    negativeDeposit.value = data.negative_deposit_cents ?? 0
+    negativeCount.value = data.negative_player_count ?? 0
     totalBonus.value = data.total_bonus_cents || 0
     lowCents.value = data.deposit_low_cents
     highCents.value = data.deposit_high_cents
@@ -1048,7 +1066,8 @@ onMounted(async () => {
 .wb-metrics {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12.5px;
   color: var(--app-text-muted);
 }
@@ -1061,6 +1080,33 @@ onMounted(async () => {
 
 .wb-metrics .bonus-val {
   color: var(--app-primary);
+}
+
+.wb-metrics .metric-breakdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wb-metrics .pos-val {
+  color: var(--el-color-success);
+}
+
+.wb-metrics .neg-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--el-color-danger);
+  cursor: pointer;
+}
+
+.wb-metrics .neg-link b {
+  color: var(--el-color-danger);
+}
+
+.wb-metrics .neg-link:hover {
+  text-decoration: underline;
 }
 
 .wb-metrics .sep {

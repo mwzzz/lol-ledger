@@ -36,12 +36,17 @@
         </div>
 
         <div class="kpi-card accent-neutral">
-          <span class="kpi-label">在库总押金</span>
+          <span class="kpi-label">在库净押金</span>
           <b class="kpi-val">¥{{ formatCents(overview.total_deposit_cents || 0) }}</b>
-          <small class="kpi-sub">
-            现金在库
+          <small class="kpi-sub kpi-breakdown">
+            <span>正余额 ¥{{ formatCents(overview.positive_deposit_cents ?? 0) }}</span>
+            <span>·</span>
+            <button type="button" class="kpi-neg-link" @click="goNegativePlayers">
+              欠费 ¥{{ formatCents(overview.negative_deposit_cents ?? 0) }}（{{ overview.negative_player_count ?? 0 }}人）
+            </button>
             <template v-if="(overview.total_bonus_cents || 0) > 0">
-              · 另含赠金 ¥{{ formatCents(overview.total_bonus_cents) }}
+              <span>·</span>
+              <span>赠金 ¥{{ formatCents(overview.total_bonus_cents) }}</span>
             </template>
           </small>
         </div>
@@ -635,6 +640,10 @@ function goLowDepositPlayers() {
   router.push({ name: 'pos', query: { level: 'low' } })
 }
 
+function goNegativePlayers() {
+  router.push({ name: 'pos', query: { level: 'negative' } })
+}
+
 function goMissingAccountPlayers() {
   router.push({ name: 'pos', query: { missing_account: '1' } })
 }
@@ -965,6 +974,26 @@ watch(
 .kpi-sub {
   font-size: 11.5px;
   color: var(--app-text-muted);
+}
+
+.kpi-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.kpi-neg-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--el-color-danger);
+  cursor: pointer;
+}
+
+.kpi-neg-link:hover {
+  text-decoration: underline;
 }
 
 .summary-section {

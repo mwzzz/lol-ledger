@@ -201,7 +201,7 @@ Authorization: Bearer <access_token>
 | GET | `/records/operators` | 本店操作人（含已停用），供筛选下拉 |
 | GET | `/records/operator-summary` | `operator_id, date_from, date_to`；返回收押金、退押金、差额、笔数，划转不计入 |
 | GET | `/records/transfers/{group_id}` | 一笔划转的两条流水 |
-| GET | `/overview` | 现金押金合计、赠金合计、在用玩家、低押金人数、今日统计、最近 10 条、`settle_mode_enabled`、`website_url`；非管理员剔除 `today_operators`、`dividend_*` 与 `today.dividend_cents` |
+| GET | `/overview` | 现金押金净额 `total_deposit_cents`（并拆出 `positive_deposit_cents`、`negative_deposit_cents`、`negative_player_count`）、赠金合计 `total_bonus_cents`、在用玩家、低押金人数、今日统计、最近 10 条、`settle_mode_enabled`、`website_url`；非管理员剔除 `today_operators`、`dividend_*` 与 `today.dividend_cents` |
 | GET | `/reconcile` | 对账，仅管理员；同时校验现金押金和赠金两条恒等式 |
 | GET | `/settings` | 读设置；管理员返回含 `dividend_rate_percent`、`dividend_mode`、`dividend_fixed_cents`，店员仅返回基础门店与押金线设置（隐藏所有分红配置） |
 | PATCH | `/settings` | 改设置，仅管理员；含 `dividend_*`、`player_portal_enabled`、`settle_mode_enabled`、`settle_stake_cents`、`website_url` |
