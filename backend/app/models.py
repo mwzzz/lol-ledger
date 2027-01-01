@@ -719,8 +719,23 @@ class LotteryPrize(Base):
     updated_at: Mapped[str] = mapped_column(String(40), default="")
 
 
+class LotteryGrant(Base):
+    """管理员手动赠送的长期有效抽奖次数（按发放顺序 FIFO 消耗，仅留痕不撤回）。"""
+
+    __tablename__ = "lottery_grants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    merchant_id: Mapped[int] = mapped_column(ForeignKey("merchants.id"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    count: Mapped[int] = mapped_column(Integer)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    operator_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
 class LotteryDraw(Base):
-    """玩家抽奖记录与实物核销记录（按商家+玩家+抽奖日唯一防重）。"""
+    """玩家抽奖记录与实物核销记录（按商家+玩家+抽奖日+次序唯一防并发）。"""
 
     __tablename__ = "lottery_draws"
 
@@ -729,6 +744,10 @@ class LotteryDraw(Base):
     player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
     lottery_day: Mapped[str] = mapped_column(String(16))
     draw_seq: Mapped[int] = mapped_column(Integer, default=1)
+    source: Mapped[str] = mapped_column(String(16), default="game")
+    grant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("lottery_grants.id"), nullable=True
+    )
     games_count: Mapped[int] = mapped_column(Integer, default=0)
     prize_id: Mapped[int | None] = mapped_column(
         ForeignKey("lottery_prizes.id"), nullable=True

@@ -24,6 +24,7 @@ import type {
   LedgerEntryRow,
   LotteryConfig,
   LotteryDrawRow,
+  LotteryGrantRow,
   LotteryOverviewPayload,
   LotteryPrizeSlot,
   LotteryPrizeType,
@@ -804,4 +805,8 @@ export const lotteryApi = {
     http
       .post(`/lottery/draws/${drawId}/redeem`, payload)
       .then((res) => res.data as LotteryDrawRow),
+  createGrant: (payload: { player_id: number; count: number; note?: string }) =>
+    http.post('/lottery/grants', payload).then((res) => res.data as LotteryGrantRow),
+  grants: (params: { q?: string; page?: number; page_size?: number } = {}) =>
+    http.get('/lottery/grants', { params }).then((res) => res.data as Paged<LotteryGrantRow>),
 }

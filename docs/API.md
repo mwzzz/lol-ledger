@@ -370,6 +370,8 @@ Authorization: Bearer <access_token>
 | PUT | `/lottery/prizes` | 仅门店管理员原子更新全部 8 格 `{prizes: [{slot_index, name, prize_type, amount_cents, weight, enabled, stock_total, daily_limit, reset_stock_used}]}`（`prize_type`: `empty\|deposit\|custom`，不含赠金） |
 | GET | `/lottery/draws?lottery_day&status&prize_type&q&page&page_size` | 店员/管理员分页查看抽奖与核销记录（含 `draw_seq` 当日第几次） |
 | POST | `/lottery/draws/{draw_id}/redeem` | 仅门店管理员核销实物/自定义奖品 `{cost_cents, note?}`；`cost_cents > 0` 时同事务自动记一笔频道支出 |
+| POST | `/lottery/grants` | 仅门店管理员手动赠送长期有效抽奖次数 `{player_id, count (1~100), note?}`（不受每日上限限制，仅留痕不撤回） |
+| GET | `/lottery/grants?q&page&page_size` | 店员/管理员分页查看手动加次记录（含 `count / used_count / remaining_count / operator / note`） |
 | GET | `/player-portal/me/lottery` | 玩家端获取本人今日对局数、已抽/剩余次数、可选每日上限、8 格奖池（按开关决定是否含概率/剩余库存）、近期中奖播报（无 `player_id`）及个人抽奖记录 |
 | POST | `/player-portal/me/lottery/draw` | 玩家执行 1 次当日抽奖（打几局抽几局，当日有效不跨天；服务端 `secrets` 随机，DB 按 `(merchant_id, player_id, lottery_day, draw_seq)` 唯一防并发重复扣次；押金型自动入账并记频道支出，不触发充值活动、不计入看板差额） |
 

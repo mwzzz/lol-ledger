@@ -13,7 +13,12 @@ from app.deps import (
     get_write_db,
     require_admin,
 )
-from app.schemas import LotteryConfigUpdateIn, LotteryPrizesUpdateIn, LotteryRedeemIn
+from app.schemas import (
+    LotteryConfigUpdateIn,
+    LotteryGrantCreateIn,
+    LotteryPrizesUpdateIn,
+    LotteryRedeemIn,
+)
 from app.services import lottery as lottery_service
 
 router = APIRouter(prefix="/lottery", tags=["幸运抽奖"])
@@ -105,4 +110,38 @@ def redeem_lottery_draw(
         cost_cents=payload.cost_cents,
         note=payload.note,
         ip=client_ip(request),
+    )
+
+
+@router.post("/grants", status_code=201)
+def create_lottery_grant(
+    payload: LotteryGrantCreateIn,
+    request: Request,
+    actor: Actor = Depends(require_admin),
+    session: Session = Depends(get_write_db),
+) -> dict:
+    return lottery_service.create_grant(
+        session,
+        actor,
+        player_id=payload.player_id,
+        count=payload.count,
+        note=payload.note,
+        ip=client_ip(request),
+    )
+
+
+@router.get("/grants")
+def list_lottery_grants(
+    q: str = Query(default="", max_length=64),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=30, ge=1, le=100),
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return lottery_service.list_grants(
+        session,
+        actor.merchant_id,
+        q=q,
+        page=page,
+        page_size=page_size,
     )

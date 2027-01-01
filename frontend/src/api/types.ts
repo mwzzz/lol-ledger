@@ -1222,6 +1222,7 @@ export interface LotteryDrawRow {
   game_id?: string
   lottery_day: string
   draw_seq?: number
+  source?: 'game' | 'grant'
   games_count: number
   prize_id?: number | null
   slot_index: number
@@ -1239,6 +1240,18 @@ export interface LotteryDrawRow {
   created_at: string
 }
 
+export interface LotteryGrantRow {
+  id: number
+  player_id: number
+  game_id: string
+  count: number
+  used_count: number
+  remaining_count: number
+  note: string
+  operator: UserBrief | null
+  created_at: string
+}
+
 export interface LotteryOverviewPayload {
   config: LotteryConfig
   today_day: string
@@ -1253,6 +1266,7 @@ export interface LotteryOverviewPayload {
     pending_count: number
     total_deposit_cents: number
     total_cost_cents: number
+    bonus_draws_remaining_total?: number
   }
 }
 
@@ -1288,6 +1302,9 @@ export interface PlayerLotteryStatus {
   show_winners?: boolean
   games_today?: number
   today_draws_count?: number
+  game_drawn_today?: number
+  game_remaining_draws?: number
+  bonus_draws_remaining?: number
   total_chances_today?: number
   remaining_draws?: number
   daily_cap_reached?: boolean

@@ -10,6 +10,15 @@
       <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>
       <el-button
         v-if="auth.isAdmin"
+        type="warning"
+        size="small"
+        :icon="Plus"
+        @click="openGrantDialog"
+      >
+        增加次数
+      </el-button>
+      <el-button
+        v-if="auth.isAdmin"
         type="primary"
         size="small"
         :icon="Setting"
@@ -42,7 +51,10 @@
         <span class="kpi-label">今日抽奖（{{ todayDay }}）</span>
         <b class="kpi-val mono">{{ stats.today_draws }} 次</b>
         <small class="kpi-sub">
-          参与 {{ stats.today_players ?? 0 }} 人 · 中奖 {{ stats.today_wins }} 次（不含谢谢参与）
+          参与 {{ stats.today_players ?? 0 }} 人 · 中奖 {{ stats.today_wins }} 次
+          <template v-if="(stats.bonus_draws_remaining_total ?? 0) > 0">
+            · 待抽赠送 {{ stats.bonus_draws_remaining_total }} 次
+          </template>
         </small>
       </div>
 
@@ -299,9 +311,18 @@
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="次序 / 局数" width="118" align="center">
+            <el-table-column label="次序 / 局数" width="144" align="center">
               <template #default="{ row }">
                 <span class="mono">第{{ row.draw_seq ?? 1 }}次 · {{ row.games_count }}局</span>
+                <el-tag
+                  v-if="row.source === 'grant'"
+                  size="small"
+                  type="primary"
+                  effect="plain"
+                  class="ml6"
+                >
+                  赠送
+                </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="96" align="center">
@@ -360,7 +381,123 @@
           </div>
         </section>
       </el-tab-pane>
+
+      <!-- Tab 3: 手动加次记录（仅留痕，无撤回） -->
+      <el-tab-pane label="加次记录" name="grants">
+        <section class="panel">
+          <div class="filter-bar">
+            <el-input
+              v-model="grantQuery"
+              size="small"
+              placeholder="搜玩家 ID / 备注"
+              clearable
+              style="width: 200px"
+              @keyup.enter="onGrantFilterChange"
+              @clear="onGrantFilterChange"
+            />
+            <el-button size="small" @click="onGrantFilterChange">查询</el-button>
+            <div class="spacer"></div>
+            <el-button
+              v-if="auth.isAdmin"
+              type="warning"
+              size="small"
+              :icon="Plus"
+              @click="openGrantDialog"
+            >
+              增加次数
+            </el-button>
+          </div>
+
+          <el-table v-loading="grantsLoading" :data="grants" stripe size="small" empty-text="暂无手动加次记录">
+            <el-table-column label="时间" width="140">
+              <template #default="{ row }">
+                <span class="muted small">{{ formatShort(row.created_at) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="game_id" label="玩家" min-width="130" />
+            <el-table-column label="赠送次数" width="96" align="center">
+              <template #default="{ row }">
+                <b class="mono amt-in">+{{ row.count }}</b>
+              </template>
+            </el-table-column>
+            <el-table-column label="已用 / 剩余" width="112" align="center">
+              <template #default="{ row }">
+                <span class="mono">{{ row.used_count }} / <b>{{ row.remaining_count }}</b></span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作人" width="120">
+              <template #default="{ row }">
+                <span>{{ row.operator?.display_name || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="备注" min-width="180">
+              <template #default="{ row }">
+                <span class="muted small">{{ row.note || '—' }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-if="grantsTotal > grantsPageSize" class="pager-wrap">
+            <el-pagination
+              v-model:current-page="grantsPage"
+              :page-size="grantsPageSize"
+              :total="grantsTotal"
+              layout="total, prev, pager, next"
+              small
+              @current-change="loadGrants"
+            />
+          </div>
+        </section>
+      </el-tab-pane>
     </el-tabs>
+
+    <!-- 手动增加抽奖次数弹窗 -->
+    <el-dialog v-model="grantVisible" title="手动增加抽奖次数" width="min(440px, 94vw)">
+      <div class="muted small mb12">
+        赠送的抽奖次数<b>长期有效</b>直到抽完，不受每日次数上限限制；玩家抽奖时优先消耗今日对局次数。仅记录留痕，不可撤回。
+      </div>
+      <el-form label-width="90px" size="small">
+        <el-form-item label="选择玩家">
+          <el-select
+            v-model="grantForm.player_id"
+            filterable
+            remote
+            reserve-keyword
+            placeholder="输入游戏 ID 搜索"
+            :remote-method="searchGrantPlayers"
+            :loading="grantPlayersLoading"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="p in grantPlayerOptions"
+              :key="p.id"
+              :label="p.game_id"
+              :value="p.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="增加次数">
+          <el-input-number v-model="grantForm.count" :min="1" :max="100" :step="1" />
+          <span class="muted small ml8">次（1 ~ 100）</span>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input
+            v-model="grantForm.note"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            placeholder="选填，如：活动补偿 / 连胜奖励"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="grantVisible = false">取消</el-button>
+        <el-button type="primary" :loading="grantSubmitting" @click="submitGrant">
+          确认赠送
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 活动设置弹窗 -->
     <el-dialog v-model="configVisible" title="幸运抽奖活动设置" width="min(460px, 94vw)">
@@ -448,17 +585,19 @@
 </template>
 
 <script setup lang="ts">
-import { Setting } from '@element-plus/icons-vue'
+import { Plus, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { lotteryApi } from '@/api'
+import { lotteryApi, playerApi } from '@/api'
 import type {
   LotteryConfig,
   LotteryDrawRow,
+  LotteryGrantRow,
   LotteryPrizeSlot,
   LotteryPrizeType,
+  PlayerOption,
   UserBrief,
 } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
@@ -483,7 +622,7 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
-const activeTab = ref<'prizes' | 'draws'>('prizes')
+const activeTab = ref<'prizes' | 'draws' | 'grants'>('prizes')
 const todayDay = ref('')
 const operators = ref<UserBrief[]>([])
 const config = ref<LotteryConfig>({
@@ -504,6 +643,7 @@ const stats = ref({
   pending_count: 0,
   total_deposit_cents: 0,
   total_cost_cents: 0,
+  bonus_draws_remaining_total: 0,
 })
 const savedPrizes = ref<LotteryPrizeSlot[]>([])
 const prizeDraft = ref<DraftSlot[]>([])
@@ -798,12 +938,90 @@ async function copyBroadcast() {
   }
 }
 
+// 手动增加抽奖次数与加次记录
+const grantsLoading = ref(false)
+const grants = ref<LotteryGrantRow[]>([])
+const grantsTotal = ref(0)
+const grantsPage = ref(1)
+const grantsPageSize = 30
+const grantQuery = ref('')
+
+const grantVisible = ref(false)
+const grantSubmitting = ref(false)
+const grantPlayersLoading = ref(false)
+const grantPlayerOptions = ref<PlayerOption[]>([])
+const grantForm = reactive({
+  player_id: null as number | null,
+  count: 1,
+  note: '',
+})
+
+async function searchGrantPlayers(keyword: string) {
+  grantPlayersLoading.value = true
+  try {
+    grantPlayerOptions.value = await playerApi.options({ keyword: keyword.trim(), limit: 20 })
+  } finally {
+    grantPlayersLoading.value = false
+  }
+}
+
+function openGrantDialog() {
+  grantForm.player_id = null
+  grantForm.count = 1
+  grantForm.note = ''
+  grantVisible.value = true
+  void searchGrantPlayers('')
+}
+
+async function submitGrant() {
+  if (!grantForm.player_id) {
+    ElMessage.warning('请选择要增加次数的玩家')
+    return
+  }
+  grantSubmitting.value = true
+  try {
+    const res = await lotteryApi.createGrant({
+      player_id: grantForm.player_id,
+      count: grantForm.count,
+      note: grantForm.note.trim(),
+    })
+    grantVisible.value = false
+    ElMessage.success(`已为「${res.game_id}」赠送 ${res.count} 次抽奖机会（长期有效）`)
+    await Promise.all([loadOverview(), loadGrants()])
+  } finally {
+    grantSubmitting.value = false
+  }
+}
+
+async function loadGrants() {
+  grantsLoading.value = true
+  try {
+    const res = await lotteryApi.grants({
+      q: grantQuery.value.trim() || undefined,
+      page: grantsPage.value,
+      page_size: grantsPageSize,
+    })
+    grants.value = res.items
+    grantsTotal.value = res.total
+  } finally {
+    grantsLoading.value = false
+  }
+}
+
+function onGrantFilterChange() {
+  grantsPage.value = 1
+  void loadGrants()
+}
+
 async function loadOverview() {
   const res = await lotteryApi.overview()
   config.value = res.config
   todayDay.value = res.today_day
   operators.value = res.operators
-  stats.value = res.stats
+  stats.value = {
+    ...res.stats,
+    bonus_draws_remaining_total: res.stats.bonus_draws_remaining_total ?? 0,
+  }
   savedPrizes.value = res.prizes
   resetDraft()
 }
@@ -834,7 +1052,7 @@ function onFilterChange() {
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([loadOverview(), loadDraws()])
+    await Promise.all([loadOverview(), loadDraws(), loadGrants()])
   } finally {
     loading.value = false
   }

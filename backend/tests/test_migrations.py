@@ -359,6 +359,15 @@ def _ddl_for(version: int) -> tuple[list[str], list[str]]:
                 "UNIQUE (merchant_id, player_id, lottery_day, draw_seq)",
                 "UNIQUE (merchant_id, player_id, lottery_day)",
             )
+        if version < 48 and (
+            "CREATE TABLE IF NOT EXISTS lottery_grants" in statement
+            or "ix_lottery_grants_" in statement
+        ):
+            continue
+        if version < 48 and "CREATE TABLE IF NOT EXISTS lottery_draws" in statement:
+            statement = re.sub(
+                r"^\s*(source|grant_id)[^\n]*\n", "", statement, flags=re.MULTILINE
+            )
         if version < 43 and "checkin_manual_days" in statement:
             continue
         if version < 42 and "honor_reactions" in statement:
@@ -2847,6 +2856,67 @@ def test_v46_to_v47_migration(tmp_path) -> None:
         dbmod.dispose()
 
 
+def test_v47_to_v48_migration(tmp_path) -> None:
+    """v47 → v48：新增 lottery_grants 表，lottery_draws 新增 source 与 grant_id 列，幂等非破坏。"""
+    path = tmp_path / "v47.db"
+    conn = sqlite3.connect(path)
+    try:
+        tables, indexes = _ddl_for(47)
+        for statement in (*tables, *indexes):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO merchants (id, name, note, status, is_system, login_code, created_at, updated_at)"
+            " VALUES (1, '极光电竞', '', 'active', 0, 'jg', ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO users (id, merchant_id, username, password_hash, display_name, role,"
+            " is_active, is_superadmin, password_changed_at, created_at, updated_at)"
+            " VALUES (1, 1, 'admin', 'h', '店长', 'admin', 1, 0, ?, ?, ?)",
+            (STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO players (id, merchant_id, game_id, deposit_cents, games_played, creator_id, created_at, updated_at)"
+            " VALUES (1, 1, '旧玩家', 0, 1, 1, ?, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO lottery_prizes (id, merchant_id, slot_index, name, prize_type, amount_cents, weight, enabled, stock_used, updated_at)"
+            " VALUES (10, 1, 0, '谢谢参与', 'empty', 0, 10, 1, 0, ?)",
+            (STAMP,),
+        )
+        conn.execute(
+            "INSERT INTO lottery_draws (id, merchant_id, player_id, lottery_day, draw_seq, games_count, prize_id, slot_index,"
+            " prize_name, prize_type, amount_cents, cost_cents, status, created_at)"
+            " VALUES (55, 1, 1, '2027-01-01', 1, 2, 10, 0, '谢谢参与', 'empty', 0, 0, 'fulfilled', ?)",
+            (STAMP,),
+        )
+        conn.execute("PRAGMA user_version = 47")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dbmod.configure_db(path)
+    try:
+        dbmod.ensure_schema()
+        assert _table_exists(path, "lottery_grants")
+        conn = sqlite3.connect(path)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+            row = conn.execute(
+                "SELECT id, source, grant_id FROM lottery_draws WHERE id = 55"
+            ).fetchone()
+            assert row == (55, "game", None)
+        finally:
+            conn.close()
+        assert len(list((tmp_path / "backups").glob("pre-v48-*.db"))) == 1
+        dbmod.ensure_schema()
+        assert len(list((tmp_path / "backups").glob("pre-v48-*.db"))) == 1
+    finally:
+        dbmod.dispose()
+
+
 def test_fresh_database_is_v7(tmp_path) -> None:
     path = tmp_path / "fresh.db"
     dbmod.configure_db(path)
@@ -2920,6 +2990,7 @@ def test_fresh_database_is_v7(tmp_path) -> None:
             assert _table_exists(path, "lottery_configs")
             assert _table_exists(path, "lottery_prizes")
             assert _table_exists(path, "lottery_draws")
+            assert _table_exists(path, "lottery_grants")
             assert "honor_motto" in player_columns
             assert "honor_motto_updated_at" in player_columns
             assert _table_exists(path, "zj_users")

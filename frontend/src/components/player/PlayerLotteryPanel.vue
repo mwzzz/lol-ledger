@@ -28,14 +28,17 @@
 
       <div class="lh-progress-row">
         <span class="lh-prog-label">
-          今日有效对局 <b class="mono">{{ lottery.games_today ?? 0 }}</b> 局
-          · 已抽 <b class="mono">{{ lottery.today_draws_count ?? 0 }}</b> 次
+          今日对局 <b class="mono">{{ lottery.games_today ?? 0 }}</b> 局
+          · 已抽 <b class="mono">{{ lottery.game_drawn_today ?? lottery.today_draws_count ?? 0 }}</b> 次
           <template v-if="lottery.max_draws_per_day">
-            （每日上限 {{ lottery.max_draws_per_day }} 次）
+            （上限 {{ lottery.max_draws_per_day }}）
           </template>
+          <span v-if="(lottery.bonus_draws_remaining ?? 0) > 0" class="bonus-grant-pill">
+            赠 {{ lottery.bonus_draws_remaining }} 次 · 长期有效
+          </span>
         </span>
         <span class="lh-prog-pct mono">
-          剩余 {{ lottery.remaining_draws ?? 0 }} 次
+          共剩 {{ lottery.remaining_draws ?? 0 }} 次
         </span>
       </div>
       <el-progress
@@ -53,8 +56,13 @@
           {{ lottery.today_draw.status === 'redeemed' ? '已核销' : '待店长核销' }}
         </span>
       </div>
-      <div v-else class="lh-expire-tip">
-        当日抽奖机会须在重置前使用，过期自动清零不累计
+      <div class="lh-expire-tip">
+        <template v-if="(lottery.bonus_draws_remaining ?? 0) > 0">
+          优先消耗今日对局次数（重置清零），再消耗管理赠送次数（长期有效）
+        </template>
+        <template v-else>
+          对局次数须在重置前使用不跨天；支持联系管理手动添加抽奖次数（长期有效）
+        </template>
       </div>
     </section>
 
@@ -101,7 +109,7 @@
             </template>
             <template v-else>
               <span class="draw-btn-main">暂无次数</span>
-              <span class="draw-btn-sub">打1局抽1次</span>
+              <span class="draw-btn-sub">打1局或找管理加</span>
             </template>
           </button>
 
@@ -191,6 +199,9 @@
                 :effect="d.status === 'pending' ? 'dark' : 'light'"
               >
                 {{ statusLabel(d) }}
+              </el-tag>
+              <el-tag v-if="d.source === 'grant'" size="small" type="primary" effect="plain">
+                管理赠送
               </el-tag>
             </div>
             <div class="dh-meta muted small">
@@ -315,7 +326,7 @@ const gridLayout = computed(() =>
 
 const progressPercent = computed(() => {
   const total = Number(props.lottery.total_chances_today ?? props.lottery.games_today ?? 0)
-  const drawn = Number(props.lottery.today_draws_count ?? 0)
+  const drawn = Number(props.lottery.game_drawn_today ?? props.lottery.today_draws_count ?? 0)
   if (total <= 0) return 0
   return Math.min(100, Math.round((drawn / total) * 100))
 })
@@ -503,6 +514,17 @@ onUnmounted(() => {
   margin-top: 8px;
   font-size: 12px;
   color: #7c918e;
+}
+
+.bonus-grant-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0369a1;
+  background: #e0f2fe;
 }
 
 .win-tag {

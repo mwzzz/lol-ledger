@@ -465,3 +465,9 @@ class LotteryPrizesUpdateIn(BaseModel):
 class LotteryRedeemIn(BaseModel):
     cost_cents: int = Field(default=0, ge=0, le=100_000_000)
     note: str = Field(default="", max_length=200)
+
+
+class LotteryGrantCreateIn(BaseModel):
+    player_id: int = Field(ge=1)
+    count: int = Field(ge=1, le=100)
+    note: str = Field(default="", max_length=200)

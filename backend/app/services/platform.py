@@ -34,6 +34,7 @@ from app.models import (
     LedgerEntry,
     LotteryConfig,
     LotteryDraw,
+    LotteryGrant,
     LotteryPrize,
     Merchant,
     Player,
@@ -703,6 +704,9 @@ def purge_merchant_data(
     # 严格按子表 → 父表顺序清理，避免 PRAGMA foreign_keys=ON 下外键约束报错
     session.execute(
         delete(LotteryDraw).where(LotteryDraw.merchant_id == merchant_id)
+    )
+    session.execute(
+        delete(LotteryGrant).where(LotteryGrant.merchant_id == merchant_id)
     )
     session.execute(
         delete(LotteryPrize).where(LotteryPrize.merchant_id == merchant_id)

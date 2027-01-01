@@ -462,3 +462,92 @@ def test_lottery_tenant_isolation_and_player_purge_guard(client, admin_headers, 
         headers=superadmin["headers"],
     )
     assert purge_res.status_code == 200
+
+
+def test_lottery_manual_grants_fifo_cap_bypass_and_priority(
+    client, admin_headers, staff_headers
+) -> None:
+    p1 = new_player(client, admin_headers, "获赠玩家")
+    p1_headers = _enable_portal_and_login(client, admin_headers, p1["id"])
+    slots = _empty_slots()
+    slots[0].update({"name": "谢谢参与", "prize_type": "empty", "weight": 10, "enabled": True})
+    assert client.put("/api/v1/lottery/prizes", json={"prizes": slots}, headers=admin_headers).status_code == 200
+    # 设每日上限 1 局，测试手动赠送绕过上限
+    assert (
+        client.put(
+            "/api/v1/lottery/config",
+            json={"enabled": True, "max_draws_per_day": 1},
+            headers=admin_headers,
+        ).status_code
+        == 200
+    )
+
+    # 店员不能手动赠送（403）
+    assert (
+        client.post(
+            "/api/v1/lottery/grants",
+            json={"player_id": p1["id"], "count": 2, "note": "店员误点"},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
+
+    # 管理员先赠 1 次，再赠 2 次（共 3 次长期有效）
+    g1 = client.post(
+        "/api/v1/lottery/grants",
+        json={"player_id": p1["id"], "count": 1, "note": "第一笔"},
+        headers=admin_headers,
+    )
+    assert g1.status_code == 201
+    g2 = client.post(
+        "/api/v1/lottery/grants",
+        json={"player_id": p1["id"], "count": 2, "note": "第二笔"},
+        headers=admin_headers,
+    )
+    assert g2.status_code == 201
+
+    # 今日打 2 局（受上限 1 限制，game_remaining=1，bonus_remaining=3，总剩余=4）
+    for i in range(2):
+        create_session(client, staff_headers, [p1["id"]], tea_fee_cents=300, played_at=_today_slot_time(i + 1))
+
+    st = client.get("/api/v1/player-portal/me/lottery", headers=p1_headers).json()
+    assert st["game_remaining_draws"] == 1
+    assert st["bonus_draws_remaining"] == 3
+    assert st["remaining_draws"] == 4
+    assert st["daily_cap_reached"] is False
+    assert st["can_draw"] is True
+
+    # 第 1 抽：优先扣今日对局次数（source=game），赠送次数 3 保持不动
+    d1 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).json()
+    assert d1["draw"]["source"] == "game"
+    assert d1["draw"]["draw_seq"] == 1
+    assert d1["status"]["game_remaining_draws"] == 0
+    assert d1["status"]["bonus_draws_remaining"] == 3
+    assert d1["status"]["daily_cap_reached"] is False
+
+    # 第 2 抽：绕过每日上限 1，按 FIFO 消耗第一笔赠次（source=grant）
+    d2 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).json()
+    assert d2["draw"]["source"] == "grant"
+    assert d2["draw"]["draw_seq"] == 2
+    assert d2["status"]["bonus_draws_remaining"] == 2
+
+    # 第 3 抽：消耗第二笔赠次
+    d3 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).json()
+    assert d3["draw"]["source"] == "grant"
+    assert d3["status"]["bonus_draws_remaining"] == 1
+
+    # 校验 FIFO 使用计数与总览待抽数
+    grants = client.get("/api/v1/lottery/grants", headers=staff_headers).json()["items"]
+    by_note = {g["note"]: g for g in grants}
+    assert (by_note["第一笔"]["used_count"], by_note["第一笔"]["remaining_count"]) == (1, 0)
+    assert (by_note["第二笔"]["used_count"], by_note["第二笔"]["remaining_count"]) == (1, 1)
+    ov = client.get("/api/v1/lottery/overview", headers=admin_headers).json()
+    assert ov["stats"]["bonus_draws_remaining_total"] == 1
+
+    # 抽光最后 1 次后应提示已达上限且不可再抽
+    d4 = client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).json()
+    assert d4["draw"]["source"] == "grant"
+    assert d4["status"]["bonus_draws_remaining"] == 0
+    assert d4["status"]["remaining_draws"] == 0
+    assert d4["status"]["daily_cap_reached"] is True
+    assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400

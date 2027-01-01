@@ -165,16 +165,16 @@
                 今日奖池已全部抽完，等待店长补货后开放
               </template>
               <template v-else-if="myLottery.can_draw">
-                今日已打 <b>{{ myLottery.games_today ?? 0 }}</b> 局，还有 <b>{{ myLottery.remaining_draws ?? 0 }}</b> 次机会，当日有效不累计
+                今日 <b>{{ myLottery.games_today ?? 0 }}</b> 局，还有 <b>{{ myLottery.remaining_draws ?? 0 }}</b> 次可抽<template v-if="(myLottery.bonus_draws_remaining ?? 0) > 0">（含管理赠送 <b>{{ myLottery.bonus_draws_remaining }}</b> 次，长期有效）</template>
               </template>
               <template v-else-if="myLottery.daily_cap_reached">
-                今日已达抽奖上限（{{ myLottery.max_draws_per_day }} 次），{{ myLottery.reset_hint || '明天再来' }}
+                今日对局已达上限（{{ myLottery.max_draws_per_day }} 次），可联系管理添加额外次数
               </template>
               <template v-else-if="(myLottery.games_today ?? 0) > 0">
-                今日 {{ myLottery.games_today }} 局次数已用完，再打 1 局即可再抽 1 次
+                今日 {{ myLottery.games_today }} 局次数已用完，再打 1 局或联系管理添加
               </template>
               <template v-else>
-                每打 <b>1</b> 局（实扣茶水）即得 <b>1</b> 次抽奖机会，当日有效不跨天累计
+                每打 <b>1</b> 局得 <b>1</b> 次（当日有效）；也支持找管理手动加次数
               </template>
             </div>
           </div>

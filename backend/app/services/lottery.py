@@ -15,6 +15,7 @@ from app.models import (
     GameSession,
     LotteryConfig,
     LotteryDraw,
+    LotteryGrant,
     LotteryPrize,
     Merchant,
     Player,
@@ -347,6 +348,7 @@ def _serialize_draw_row(
         "id": int(row.id),
         "lottery_day": row.lottery_day,
         "draw_seq": int(row.draw_seq or 1),
+        "source": row.source or "game",
         "games_count": int(row.games_count),
         "slot_index": int(row.slot_index),
         "prize_name": row.prize_name,
@@ -734,6 +736,20 @@ def list_overview(session: Session, merchant_id: int) -> dict:
         ).where(LotteryDraw.merchant_id == merchant_id)
     ).one()
 
+    bonus_draws_remaining_total = int(
+        session.scalar(
+            select(
+                func.coalesce(
+                    func.sum(LotteryGrant.count - LotteryGrant.used_count), 0
+                )
+            ).where(
+                LotteryGrant.merchant_id == merchant_id,
+                LotteryGrant.used_count < LotteryGrant.count,
+            )
+        )
+        or 0
+    )
+
     return {
         "config": config_data,
         "today_day": today_day,
@@ -748,7 +764,166 @@ def list_overview(session: Session, merchant_id: int) -> dict:
             "pending_count": int(pending_count or 0),
             "total_deposit_cents": int(total_deposit_cents or 0),
             "total_cost_cents": int(total_cost_cents or 0),
+            "bonus_draws_remaining_total": bonus_draws_remaining_total,
         },
+    }
+
+
+def _bonus_draws_remaining(
+    session: Session, merchant_id: int, player_id: int
+) -> int:
+    total = session.scalar(
+        select(
+            func.coalesce(
+                func.sum(LotteryGrant.count - LotteryGrant.used_count), 0
+            )
+        ).where(
+            LotteryGrant.merchant_id == merchant_id,
+            LotteryGrant.player_id == player_id,
+            LotteryGrant.used_count < LotteryGrant.count,
+        )
+    )
+    return int(total or 0)
+
+
+def _serialize_grant_row(
+    row: LotteryGrant,
+    *,
+    players_map: dict[int, Player],
+    users_map: dict[int, User],
+) -> dict:
+    player = players_map.get(int(row.player_id))
+    op = users_map.get(int(row.operator_id))
+    cnt = int(row.count)
+    used = int(row.used_count)
+    return {
+        "id": int(row.id),
+        "player_id": int(row.player_id),
+        "game_id": player.game_id if player else "已删除玩家",
+        "count": cnt,
+        "used_count": used,
+        "remaining_count": max(0, cnt - used),
+        "note": row.note or "",
+        "operator": user_brief(op),
+        "created_at": row.created_at,
+    }
+
+
+def create_grant(
+    session: Session,
+    actor: Actor,
+    *,
+    player_id: int,
+    count: int,
+    note: str = "",
+    ip: str = "",
+) -> dict:
+    """管理员手动为玩家增加长期有效抽奖次数（不受每日上限限制，仅留痕不撤回）。"""
+    if not actor.is_admin:
+        raise ForbiddenError("只有门店管理员可以手动增加抽奖次数")
+
+    merchant_id = int(actor.merchant_id)
+    player = session.get(Player, int(player_id))
+    if (
+        player is None
+        or int(player.merchant_id) != merchant_id
+        or player.deleted_at is not None
+    ):
+        raise NotFoundError("找不到该玩家")
+    if player.is_blacklisted:
+        raise AppError("黑名单玩家无法获赠抽奖次数")
+
+    cnt = int(count or 0)
+    if cnt < 1 or cnt > 100:
+        raise AppError("每次赠送次数需在 1 ~ 100 之间")
+
+    clean_note = (note or "").strip()[:200]
+    stamp = now_text()
+    grant = LotteryGrant(
+        merchant_id=merchant_id,
+        player_id=int(player.id),
+        count=cnt,
+        used_count=0,
+        note=clean_note,
+        operator_id=actor.id,
+        created_at=stamp,
+    )
+    session.add(grant)
+    session.flush()
+
+    write_audit(
+        session,
+        merchant_id=merchant_id,
+        user_id=actor.id,
+        action="lottery_manual_grant",
+        target_type="player",
+        target_id=int(player.id),
+        detail=(
+            f"手动赠送抽奖次数：{player.game_id} +{cnt} 次（长期有效）"
+            + (f"（备注：{clean_note}）" if clean_note else "")
+        ),
+        ip=ip,
+    )
+    op = session.get(User, int(actor.id))
+    users_map = {int(op.id): op} if op else {}
+    return _serialize_grant_row(
+        grant, players_map={int(player.id): player}, users_map=users_map
+    )
+
+
+def list_grants(
+    session: Session,
+    merchant_id: int,
+    *,
+    q: str = "",
+    page: int = 1,
+    page_size: int = 30,
+) -> dict:
+    conds = [LotteryGrant.merchant_id == merchant_id]
+    keyword = (q or "").strip()
+    stmt = select(LotteryGrant).where(*conds)
+    count_stmt = select(func.count()).select_from(LotteryGrant).where(*conds)
+    if keyword:
+        player_sub = select(Player.id).where(
+            Player.merchant_id == merchant_id,
+            Player.game_id.contains(keyword),
+        )
+        kw_cond = or_(
+            LotteryGrant.note.contains(keyword),
+            LotteryGrant.player_id.in_(player_sub),
+        )
+        stmt = stmt.where(kw_cond)
+        count_stmt = count_stmt.where(kw_cond)
+
+    total = int(session.scalar(count_stmt) or 0)
+    if total == 0:
+        return {"items": [], "total": 0, "page": page, "page_size": page_size}
+
+    rows = list(
+        session.scalars(
+            stmt.order_by(desc(LotteryGrant.id))
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    pids = {int(r.player_id) for r in rows}
+    uids = {int(r.operator_id) for r in rows}
+    players_map = {
+        int(p.id): p
+        for p in session.scalars(select(Player).where(Player.id.in_(pids)))
+    }
+    users_map = {
+        int(u.id): u
+        for u in session.scalars(select(User).where(User.id.in_(uids)))
+    }
+    return {
+        "items": [
+            _serialize_grant_row(r, players_map=players_map, users_map=users_map)
+            for r in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
     }
 
 
@@ -960,6 +1135,20 @@ def get_player_status(
         )
         or 0
     )
+    game_drawn_today = int(
+        session.scalar(
+            select(func.count(LotteryDraw.id)).where(
+                LotteryDraw.merchant_id == merchant_id,
+                LotteryDraw.player_id == int(player.id),
+                LotteryDraw.lottery_day == today_day,
+                LotteryDraw.source == "game",
+            )
+        )
+        or 0
+    )
+    bonus_draws_remaining = _bonus_draws_remaining(
+        session, merchant_id, int(player.id)
+    )
     today_draw_row = session.scalar(
         select(LotteryDraw)
         .where(
@@ -994,9 +1183,12 @@ def get_player_status(
         if max_draws_per_day is None
         else min(games_today, max_draws_per_day)
     )
-    remaining_draws = max(0, total_chances_today - today_draws_count)
+    game_remaining_draws = max(0, total_chances_today - game_drawn_today)
+    remaining_draws = game_remaining_draws + bonus_draws_remaining
     daily_cap_reached = (
-        max_draws_per_day is not None and today_draws_count >= max_draws_per_day
+        max_draws_per_day is not None
+        and game_drawn_today >= max_draws_per_day
+        and bonus_draws_remaining == 0
     )
     has_drawn_today = today_draws_count > 0
     can_draw = remaining_draws > 0 and (not pool_exhausted)
@@ -1006,12 +1198,15 @@ def get_player_status(
         "min_games": 1,
         "max_draws_per_day": max_draws_per_day,
         "reset_hour": reset_hour,
-        "reset_hint": f"每天 {reset_hour:02d}:00 重置（不跨天累加）",
+        "reset_hint": f"每天 {reset_hour:02d}:00 重置（对局次数不跨天累加）",
         "lottery_day": today_day,
         "show_probability": show_prob,
         "show_winners": show_winners,
         "games_today": games_today,
         "today_draws_count": today_draws_count,
+        "game_drawn_today": game_drawn_today,
+        "game_remaining_draws": game_remaining_draws,
+        "bonus_draws_remaining": bonus_draws_remaining,
         "total_chances_today": total_chances_today,
         "remaining_draws": remaining_draws,
         "daily_cap_reached": daily_cap_reached,
@@ -1113,10 +1308,7 @@ def perform_draw(
     games_today = count_qualifying_games(
         session, merchant_id, int(player.id), today_day, reset_hour
     )
-    if games_today <= 0:
-        raise AppError("今日暂无有效对局，打 1 局即可抽 1 次（仅计实扣茶水未撤回对局）")
-
-    drawn_today = int(
+    total_drawn_today = int(
         session.scalar(
             select(func.count(LotteryDraw.id)).where(
                 LotteryDraw.merchant_id == merchant_id,
@@ -1126,20 +1318,65 @@ def perform_draw(
         )
         or 0
     )
-    if max_draws_per_day is not None and drawn_today >= max_draws_per_day:
-        raise AppError(f"今日抽奖已达上限（{max_draws_per_day} 次），明天再来吧")
-
+    game_drawn_today = int(
+        session.scalar(
+            select(func.count(LotteryDraw.id)).where(
+                LotteryDraw.merchant_id == merchant_id,
+                LotteryDraw.player_id == int(player.id),
+                LotteryDraw.lottery_day == today_day,
+                LotteryDraw.source == "game",
+            )
+        )
+        or 0
+    )
     total_chances_today = (
         games_today
         if max_draws_per_day is None
         else min(games_today, max_draws_per_day)
     )
-    if drawn_today >= total_chances_today:
-        raise AppError(
-            f"今日 {games_today} 局的抽奖次数已用完（已抽 {drawn_today} 次），再打 1 局即可再抽"
-        )
+    game_remaining_draws = max(0, total_chances_today - game_drawn_today)
 
-    next_seq = drawn_today + 1
+    # 优先消耗当日会过期的对局次数；不足时再按 FIFO 消耗管理赠送的长期有效次数
+    draw_source = "game"
+    used_grant_id: int | None = None
+    if game_remaining_draws <= 0:
+        bonus_remaining = _bonus_draws_remaining(session, merchant_id, int(player.id))
+        if bonus_remaining <= 0:
+            if games_today <= 0:
+                raise AppError("今日暂无有效对局，打 1 局即可抽 1 次（也可联系管理添加次数）")
+            if max_draws_per_day is not None and game_drawn_today >= max_draws_per_day:
+                raise AppError(
+                    f"今日对局抽奖已达上限（{max_draws_per_day} 次），明天再来或联系管理添加"
+                )
+            raise AppError(
+                f"今日 {games_today} 局的抽奖次数已用完（已抽 {game_drawn_today} 次），再打 1 局即可再抽"
+            )
+        grant_row = session.scalar(
+            select(LotteryGrant)
+            .where(
+                LotteryGrant.merchant_id == merchant_id,
+                LotteryGrant.player_id == int(player.id),
+                LotteryGrant.used_count < LotteryGrant.count,
+            )
+            .order_by(LotteryGrant.id.asc())
+            .limit(1)
+        )
+        if grant_row is None:
+            raise AppError("赠送次数已用完，请刷新后再试")
+        gres = session.execute(
+            update(LotteryGrant)
+            .where(
+                LotteryGrant.id == grant_row.id,
+                LotteryGrant.used_count < LotteryGrant.count,
+            )
+            .values(used_count=LotteryGrant.used_count + 1)
+        )
+        if gres.rowcount != 1:
+            raise AppError("手慢了一步，赠送次数已变动，请刷新后再试")
+        draw_source = "grant"
+        used_grant_id = int(grant_row.id)
+
+    next_seq = total_drawn_today + 1
 
     _, ordered_rows, daily_used_by_prize, pool_exhausted = _build_slots(
         session, merchant_id, today_day, for_player=True, show_probability=False
@@ -1176,6 +1413,8 @@ def perform_draw(
         player_id=int(player.id),
         lottery_day=today_day,
         draw_seq=next_seq,
+        source=draw_source,
+        grant_id=used_grant_id,
         games_count=games_today,
         prize_id=int(winner.id),
         slot_index=int(winner.slot_index),
