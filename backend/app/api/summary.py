@@ -49,3 +49,11 @@ def account_maintenance(
         date_to,
         only_user_id=None if actor.is_admin else actor.id,
     )
+
+
+@router.get("/since-last-pay")
+def since_last_pay(
+    actor: Actor = Depends(get_current_user),
+    session: Session = Depends(get_read_db),
+) -> dict:
+    return summary_service.since_last_pay_window(session, actor.merchant_id)

@@ -209,6 +209,7 @@ Authorization: Bearer <access_token>
 | PUT | `/settings/tools-order` | 保存当前商家的小工具卡片云端排序 `{order: string[]}`（传空数组恢复默认，同商家全员同步） |
 | GET | `/summary/operators` | 时段操作人汇总；管理员返回全员行与各人 `dividend_rate_percent` / `dividend_rate_custom` 及全店默认比例/模式，非管理员仅返回本人一行与分红金额（彻底隐藏 `dividend_rate_percent`、`dividend_rate_custom`、`dividend_mode`、`dividend_fixed_cents` 及其他人数据） |
 | GET | `/summary/account-maintenance` | 按操作人统计玩家段位位置（`account`）维护数量（v28） |
+| GET | `/summary/since-last-pay` | 任意登录账号（含店员）获取「上次发薪结束 +1 秒 ～ 现在」区间 `{start, end, source, anchor_end}`（无未撤销发薪记录回落昨天 `08:00:00`；不含早晚班交接事件或他人发薪金额） |
 | GET | `/settings/recharge-campaigns` | 充值活动档位列表，任意登录账号可读 |
 | POST | `/settings/recharge-campaigns` | 新增档位 `{threshold_cents, bonus_cents}`，仅管理员 |
 | PATCH | `/settings/recharge-campaigns/{id}` | 修改档位，仅管理员 |

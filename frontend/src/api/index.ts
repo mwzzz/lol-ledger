@@ -64,6 +64,7 @@ import type {
   SessionRow,
   SettingsPayload,
   SettlePreviewPayload,
+  SinceLastPayWindow,
   ToolItemRow,
   ToolListRow,
   ToolListsPayload,
@@ -246,6 +247,8 @@ export const summaryApi = {
     http
       .get('/summary/account-maintenance', { params: { date_from, date_to } })
       .then((res) => res.data as AccountMaintenanceSummary),
+  sinceLastPay: () =>
+    http.get('/summary/since-last-pay').then((res) => res.data as SinceLastPayWindow),
 }
 
 export const salaryApi = {

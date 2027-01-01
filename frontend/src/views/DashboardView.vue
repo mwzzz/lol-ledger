@@ -113,7 +113,15 @@
               :style="{ width: '326px' }"
               @change="onManualRangeChange"
             />
-            <el-button size="small" @click="applyRangeUntilNow">
+            <el-button
+              v-if="!auth.isAdmin"
+              size="small"
+              :loading="sinceLastPayLoading"
+              @click="viewSinceLastPay"
+            >
+              看一下上次发薪时间到现在我的汇总
+            </el-button>
+            <el-button v-else size="small" @click="applyRangeUntilNow">
               截止现在
             </el-button>
             <el-button v-if="auth.canPaySalary" size="small" @click="continueFromLastPay">
@@ -584,6 +592,7 @@ const data = ref<OperatorSummary>({
 const sessions = ref<SessionRow[]>([])
 const accountMaint = ref<AccountMaintenanceSummary | null>(null)
 const payVisible = ref(false)
+const sinceLastPayLoading = ref(false)
 const quickLinkVisible = ref(false)
 const quickLinkLoading = ref(false)
 const quickLinkToken = ref('')
@@ -679,6 +688,27 @@ async function loadSummary() {
 
 async function loadAll() {
   await Promise.all([loadOverview(), loadSummary()])
+}
+
+async function viewSinceLastPay() {
+  if (sinceLastPayLoading.value) return
+  sinceLastPayLoading.value = true
+  try {
+    const w = await summaryApi.sinceLastPay()
+    range.value = [w.start, w.end]
+    handover.value = null
+    handoverEventsVisible.value = false
+    await loadSummary()
+    ElMessage.success(
+      w.source === 'last_paid'
+        ? `已切换至上次发薪到现在：${w.start} ~ ${w.end}`
+        : `暂无发薪记录，已用默认区间：${w.start} ~ ${w.end}`,
+    )
+  } catch {
+    // http 拦截器已提示错误
+  } finally {
+    sinceLastPayLoading.value = false
+  }
 }
 
 async function continueFromLastPay() {

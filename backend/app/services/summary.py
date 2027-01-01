@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import and_, case, exists, func, literal, not_, select
 from sqlalchemy.orm import Session
@@ -26,7 +26,7 @@ from app.models import (
 from app.serializers import user_brief
 from app.services import options
 from app.services.dividend_math import dividend_by_mode, effective_dividend_rate
-from app.timeutil import moment_bounds, now_cn, parse_moment
+from app.timeutil import CN_TZ, moment_bounds, now_cn, parse_moment, parse_text
 
 CASH_REASONS = ("add_deposit", "refund")
 MAX_DAYS = 366
@@ -373,4 +373,48 @@ def account_maintenance_summary(
         "missing_count": missing_count,
         "period_filled_count": period_filled_count,
         "rows": rows,
+    }
+
+
+def since_last_pay_window(
+    session: Session, merchant_id: int, now_dt: datetime | None = None
+) -> dict:
+    """店员「看一下上次发薪时间到现在我的汇总」建议区间。
+
+    - 起点：本店最近一次未撤销发薪的 period_end + 1 秒（与「续接上次发薪」一致）；
+      暂无未撤销发薪记录时回落到昨天 08:00:00。
+    - 终点：当前时间（若起点已晚于当前时间，取起点避免起止倒挂）。
+    - 不返回早晚班交接事件或他人发薪信息，严格最小暴露。
+    """
+    now_cn_dt = (now_dt or now_cn()).astimezone(CN_TZ).replace(microsecond=0)
+    today = now_cn_dt.date()
+    default_start = datetime(today.year, today.month, today.day, 8, 0, tzinfo=CN_TZ) - timedelta(
+        days=1
+    )
+
+    anchor_end = session.scalar(
+        select(func.max(SalaryPayment.period_end)).where(
+            SalaryPayment.merchant_id == merchant_id,
+            SalaryPayment.voided_at.is_(None),
+        )
+    )
+
+    start_dt: datetime | None = None
+    source = "default"
+    if anchor_end:
+        try:
+            start_dt = parse_text(anchor_end) + timedelta(seconds=1)
+        except ValueError:
+            start_dt = None
+        else:
+            source = "last_paid"
+    if start_dt is None:
+        start_dt = default_start
+
+    end_dt = max(start_dt, now_cn_dt)
+    return {
+        "start": start_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+        "end": end_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+        "source": source,
+        "anchor_end": anchor_end,
     }

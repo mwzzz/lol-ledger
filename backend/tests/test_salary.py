@@ -242,6 +242,57 @@ def test_next_window_endpoint(client, admin_headers, staff_headers) -> None:
     )
 
 
+def test_since_last_pay_window_for_staff_and_isolation(
+    client, admin, admin_headers, staff_headers
+) -> None:
+    from app.services import summary as summary_service
+
+    # 无历史发薪：回落昨天 08:00 ~ 现在，且不返回 handover
+    now_dt = datetime(2026, 11, 20, 16, 10, 5, tzinfo=CN)
+    with dbmod.write_session() as session:
+        empty_w = summary_service.since_last_pay_window(
+            session, admin["merchant_id"], now_dt
+        )
+    assert empty_w["source"] == "default"
+    assert empty_w["start"] == "2026-11-19T08:00:00"
+    assert empty_w["end"] == "2026-11-20T16:10:05"
+    assert "handover" not in empty_w
+
+    # 有未撤销发薪：起点精确接上次发薪结束 +1 秒，终点为现在（不截到 08:00）
+    wallet = new_player(client, admin_headers, "店员查询钱包")
+    _insert_payment(
+        admin["merchant_id"], admin["id"], wallet["id"],
+        "2026-11-20T08:58:00+08:00", "2026-11-20", "sp1",
+    )
+    # 已撤销的更晚批次应忽略
+    _insert_payment(
+        admin["merchant_id"], admin["id"], wallet["id"],
+        "2026-11-20T12:00:00+08:00", "2026-11-20", "sp_void", voided=True,
+    )
+    # 其他商家的发薪记录不得串过来
+    other_mid = create_merchant_direct("另一门店")
+    other_admin = create_user_direct("other_sp_admin", merchant_id=other_mid)
+    other_wallet = new_player(client, other_admin["headers"], "他店钱包")
+    _insert_payment(
+        other_mid, other_admin["id"], other_wallet["id"],
+        "2026-11-20T15:00:00+08:00", "2026-11-20", "sp_other",
+    )
+
+    with dbmod.write_session() as session:
+        w = summary_service.since_last_pay_window(session, admin["merchant_id"], now_dt)
+    assert w["source"] == "last_paid"
+    assert w["start"] == "2026-11-20T08:58:01"
+    assert w["end"] == "2026-11-20T16:10:05"
+
+    # 店员接口可读、无 handover 敏感字段
+    res = client.get("/api/v1/summary/since-last-pay", headers=staff_headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["source"] == "last_paid"
+    assert body["start"] == "2026-11-20T08:58:01"
+    assert "handover" not in body
+
+
 def test_records_list_filters_void_and_isolation(
     client, admin_headers, admin, staff, staff_headers
 ) -> None:

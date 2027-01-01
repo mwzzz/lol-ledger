@@ -394,6 +394,13 @@ export interface SalaryNextWindow {
   handover?: SalaryHandoverInfo
 }
 
+export interface SinceLastPayWindow {
+  start: string
+  end: string
+  source: 'last_paid' | 'default'
+  anchor_end: string | null
+}
+
 export interface SalaryPayResult {
   batch_id: string
   wage_date: string
