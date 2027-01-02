@@ -1287,8 +1287,6 @@ export interface PlayerLotteryWinner {
   prize_name: string
   prize_type: LotteryPrizeType
   amount_cents: number
-  lottery_day: string
-  created_at: string
 }
 
 export interface PlayerLotteryStatus {

@@ -272,7 +272,10 @@ def test_lottery_eligibility_deposit_expense_and_summary_exclusion(
     assert body["status"]["has_drawn_today"] is True
     assert body["status"]["can_draw"] is False
     assert body["status"]["recent_winners"][0]["game_id"] == "抽奖肝帝"
+    assert body["status"]["recent_winners"][0]["amount_cents"] == 1800
     assert "player_id" not in body["status"]["recent_winners"][0]
+    assert "created_at" not in body["status"]["recent_winners"][0]
+    assert "lottery_day" not in body["status"]["recent_winners"][0]
 
     # 第 3 次超过今日局数，被拒绝
     assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
@@ -551,3 +554,8 @@ def test_lottery_manual_grants_fifo_cap_bypass_and_priority(
     assert d4["status"]["remaining_draws"] == 0
     assert d4["status"]["daily_cap_reached"] is True
     assert client.post("/api/v1/player-portal/me/lottery/draw", headers=p1_headers).status_code == 400
+    # 近期播报不展示谢谢参与，但个人记录完整保留（含时间与抽奖日）
+    assert d4["status"]["recent_winners"] == []
+    assert len(d4["status"]["my_draws"]) == 4
+    assert d4["status"]["my_draws"][0]["created_at"]
+    assert d4["status"]["my_draws"][0]["lottery_day"]

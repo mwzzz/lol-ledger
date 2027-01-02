@@ -384,13 +384,14 @@ def _serialize_draw_row(
 def _recent_winners(
     session: Session, merchant_id: int, *, limit: int = 15
 ) -> list[dict]:
-    """玩家端中奖播报（跳过谢谢参与，不透出 player_id/余额等敏感字段）。"""
+    """玩家端中奖播报：仅展示有实际现金入账的中奖记录，不透出时间/player_id/余额等字段。"""
     rows = list(
         session.scalars(
             select(LotteryDraw)
             .where(
                 LotteryDraw.merchant_id == merchant_id,
-                LotteryDraw.prize_type != "empty",
+                LotteryDraw.prize_type == "deposit",
+                LotteryDraw.amount_cents > 0,
             )
             .order_by(desc(LotteryDraw.id))
             .limit(limit)
@@ -412,8 +413,6 @@ def _recent_winners(
             "prize_name": r.prize_name,
             "prize_type": r.prize_type,
             "amount_cents": int(r.amount_cents),
-            "lottery_day": r.lottery_day,
-            "created_at": r.created_at,
         }
         for r in rows
     ]

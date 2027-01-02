@@ -168,7 +168,7 @@
     >
       <div class="panel-head">
         <span class="panel-title">近期手气播报</span>
-        <span class="muted small">最近 {{ lottery.recent_winners.length }} 条中奖</span>
+        <span class="muted small">最近 {{ lottery.recent_winners.length }} 笔现金入账</span>
       </div>
       <div class="winners-list">
         <div v-for="w in lottery.recent_winners" :key="w.id" class="winner-row">
@@ -177,7 +177,7 @@
             <span class="w-verb">抽中</span>
             <b class="w-prize">{{ w.prize_name }}</b>
           </div>
-          <span class="w-time muted small">{{ formatShort(w.created_at) }}</span>
+          <b class="w-amt amt-in mono">+¥{{ formatYuanShort(w.amount_cents) }}</b>
         </div>
       </div>
     </section>
